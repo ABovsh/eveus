@@ -10,7 +10,7 @@ from homeassistant.core import callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 
 from .common_base import BaseEveusEntity, OptimisticControlMixin
-from .common_command import REVE_NOT_ANSWERING, REVE_RELEASE_PARTIAL
+from .common_command import REVE_NOT_ANSWERING, REVE_REFUSED, REVE_RELEASE_PARTIAL
 from .const import OPTIMISTIC_CONTROL_TTL
 
 _LOGGER = logging.getLogger(__name__)
@@ -28,6 +28,8 @@ def command_failure(updater: Any, rejected_message: str) -> HomeAssistantError:
     failure = getattr(updater, "last_command_failure", None)
     if failure == REVE_NOT_ANSWERING:
         return HomeAssistantError(REVE_NOT_ANSWERING_MESSAGE)
+    if failure == REVE_REFUSED and isinstance(reason := getattr(updater, "last_command_refusal", None), str):
+        return HomeAssistantError(reason)
     if failure == REVE_RELEASE_PARTIAL:
         return HomeAssistantError(
             "The charger released Stop or One Charge. Could not confirm exit from REVE manual mode."

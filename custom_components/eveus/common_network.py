@@ -824,6 +824,12 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         return self._command_manager.last_failure
 
     @property
+    def last_command_refusal(self) -> str | None:
+        """The reason REVE's limit rules refused the last command after it
+        was queued, when ``last_command_failure`` says so; else ``None``."""
+        return self._command_manager.last_refusal
+
+    @property
     def reve_missing_fields(self) -> tuple[str, ...]:
         """Fields a REVE charger's firmware stopped reporting; empty otherwise."""
         return self._reve.missing_fields if self._reve_seen else ()

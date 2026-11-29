@@ -11,7 +11,7 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 
 from .const import ERROR_LOG_RATE_LIMIT
 from .client import COMMAND_TIMEOUT_OBJ, post_ocpp_event, post_page_event
-from .reve import FAMILY_CLASSIC
+from .reve import FAMILY_CLASSIC, ReveCommandUnsupported
 from .utils import RateLog
 
 _COMMAND_TIMEOUT_OBJ: aiohttp.ClientTimeout = COMMAND_TIMEOUT_OBJ
@@ -47,6 +47,8 @@ _COMMAND_RETRY_ATTEMPTS = 2
 # CommandManager.last_failure for a REVE GraphQL write that got no reply.
 REVE_NOT_ANSWERING = "reve_not_answering"
 REVE_RELEASE_PARTIAL = "reve_release_partial"
+# A REVE write the charger's own limit rules refused after it had queued.
+REVE_REFUSED = "reve_refused"
 _COMMAND_RETRY_BACKOFF: tuple[float, ...] = (0.5, 1.5)
 _COMMAND_RETRY_JITTER = 0.25
 
@@ -71,6 +73,7 @@ class CommandManager:
         # be told rather than "the charger did not accept it". Whether the
         # attempt went to REVE's GraphQL decides it.
         self._last_failure: str | None = None
+        self._refusal: str | None = None
         self._graphql_write = False
 
     @property
@@ -83,6 +86,12 @@ class CommandManager:
         """``REVE_NOT_ANSWERING`` when the last command was a REVE GraphQL
         write that got no usable reply after its retries, else ``None``."""
         return self._last_failure
+
+    @property
+    def last_refusal(self) -> str | None:
+        """The reason REVE's limit rules gave when ``last_failure`` is
+        ``REVE_REFUSED``, else ``None``."""
+        return self._refusal
 
     def _should_log_error(self) -> bool:
         """Rate limit error logging."""
@@ -130,6 +139,7 @@ class CommandManager:
             # touches no network, so it must not delay a user's next write.
             attempted = False
             self._last_failure = None
+            self._refusal = None
             self._graphql_write = False
             follow_up: Callable[[], Awaitable[None]] | None = None
             try:
@@ -194,6 +204,8 @@ class CommandManager:
                 raise
             except Exception as err:
                 self._consecutive_failures += 1
+                if isinstance(err, ReveCommandUnsupported):
+                    self._note_refusal(command)
                 if self._should_log_error():
                     _LOGGER.debug(
                         "Command %s unexpected error: %s",
@@ -208,6 +220,15 @@ class CommandManager:
                     self._last_failure = REVE_RELEASE_PARTIAL
                     if not self._updater._shutting_down:
                         self._updater._schedule_post_command_refresh()
+
+    def _note_refusal(self, command: str) -> None:
+        """Keep the reason when the write was refused by REVE's limit rules
+        (the window closed while the command waited in the queue)."""
+        refusal = getattr(self._updater, "command_refusal", None)
+        reason = refusal(command) if callable(refusal) else None
+        if isinstance(reason, str):
+            self._last_failure = REVE_REFUSED
+            self._refusal = reason
 
     async def _post_command(
         self, command: str, value: Any, extra: dict[str, Any] | None = None
