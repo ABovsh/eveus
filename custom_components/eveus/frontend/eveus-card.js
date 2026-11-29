@@ -1642,18 +1642,38 @@ class EveusCard extends HTMLElement {
   _nextScheduleStart() {
     if (this._ignoring) return null;
     const n = this._nextSchedule();
-    return n ? this._timeShown(`schedule_${n}_start`) : null;
+    return n ? this._scheduleSpan(n).start : null;
   }
-  // The enabled schedule whose start comes next on the charger's clock.
+  // The start and stop (HH:MM) of an enabled schedule: 1 and 2 from their entities, REVE's others from its schedule list.
+  _scheduleSpan(n) {
+    if (n <= 2) {
+      if (!this._ids?.[`schedule_${n}_enabled`] || !this._limitOn(`schedule_${n}_enabled`)) return null;
+      const start = this._timeShown(`schedule_${n}_start`);
+      return start ? {start, stop: this._timeShown(`schedule_${n}_stop`)} : null;
+    }
+    const item = this._reveSchedules?.[n - 1];
+    const hm = (minutes) => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+    return item && item.enabled && item.start !== item.end && Number.isFinite(item.start) && Number.isFinite(item.end) ? {start: hm(item.start), stop: hm(item.end)} : null;
+  }
+  // The enabled schedule whose start comes next on the charger's clock, looking up to a week ahead:
+  // a REVE schedule that runs on some days only starts on the next of them. The minute of a start still counts.
   _nextSchedule() {
     const clock = this._scheduleHM();
     if (clock === null) return null;
     const now = minutesOf(clock), day = this._scheduleDay();
-    // Its next start is today or, once passed, tomorrow: on a REVE schedule that has to be one of its days.
-    const startsOnItsDay = (n) => day === null || this._runsOn(n, minutesOf(this._timeShown(`schedule_${n}_start`)) > now ? day : (day + 1) % 7);
-    const next = [1, 2].filter((n) => this._ids?.[`schedule_${n}_enabled`] && this._limitOn(`schedule_${n}_enabled`) && this._timeShown(`schedule_${n}_start`) && startsOnItsDay(n))
-      .sort((a, b) => (minutesOf(this._timeShown(`schedule_${a}_start`)) - now + 1440) % 1440 - (minutesOf(this._timeShown(`schedule_${b}_start`)) - now + 1440) % 1440);
-    return next[0] ?? null;
+    let best = null, bestWait = Infinity;
+    for (let n = 1; n <= Math.max(2, this._reveSchedules?.length ?? 0); n++) {
+      const span = this._scheduleSpan(n);
+      if (!span) continue;
+      const start = minutesOf(span.start);
+      for (let ahead = 0; ahead <= 7; ahead++) {
+        const wait = ahead * 1440 + start - now;
+        if (wait < 0 || !this._runsOn(n, day === null ? null : (day + ahead) % 7)) continue;
+        if (wait < bestWait) { best = n; bestWait = wait; }
+        break;
+      }
+    }
+    return best;
   }
   _schedulesShown() { return [1, 2].filter((n) => this._ids?.[`schedule_${n}_enabled`] && this._shows('schedules', `schedule_${n}`)); }
   // One charge charges at once whatever the schedules say; only worth saying while one is on.
@@ -2161,16 +2181,16 @@ class EveusCard extends HTMLElement {
     const loss = this._num('soc_correction') ?? 0;
     if ([need, soc, target, capacity].includes(null) || need <= 0 || soc >= target || capacity <= 0) return null;
     const n = this._nextSchedule();
-    const start = n && this._timeShown(`schedule_${n}_start`), stop = n && this._timeShown(`schedule_${n}_stop`);
+    const span = n && this._scheduleSpan(n), start = span?.start, stop = span?.stop;
     let current = this._num('charging_current');
     if (!start || !stop || current === null) return null;
     const mins = (minutesOf(stop) - minutesOf(start) + 1440) % 1440;
     if (!mins) return null;
-    const capA = this._num(`schedule_${n}_current_limit`);
-    if (capA !== null && this._limitOn(`schedule_${n}_current_limit_enabled`)) current = Math.min(current, capA);
+    const capA = n <= 2 ? this._num(`schedule_${n}_current_limit`) : this._reveSchedules[n - 1].current_limit;
+    if (Number.isFinite(capA) && (n > 2 || this._limitOn(`schedule_${n}_current_limit_enabled`))) current = Math.min(current, capA);
     const volts = this._num('voltage') ?? 230, phases = this._ids.current_phase_3 ? 3 : 1;
     let kwh = current * volts * phases / 1000 * mins / 60;
-    const capE = this._num(`schedule_${n}_energy_limit`);
+    const capE = n <= 2 ? this._num(`schedule_${n}_energy_limit`) : null;
     if (capE !== null && capE > 0 && this._limitOn(`schedule_${n}_energy_limit_enabled`)) kwh = Math.min(kwh, capE);
     return kwh >= need ? {n, target} : {n, kwh, soc: Math.min(100, soc + kwh * (1 - loss / 100) / capacity * 100)};
   }

@@ -2383,7 +2383,7 @@ test('REVE: a schedule is now, and next, only on its own days; a window past mid
   assert.match(at('06:00', 2), /^ on"/, 'Tuesday morning: that window began on Monday');
   x.card._nowHM = () => '20:00';
   x.card._scheduleDay = () => 3;
-  assert.equal(x.card._nextSchedule(), null, 'no start tonight on a Wednesday');
+  assert.equal(x.card._nextSchedule(), 3, 'no start tonight on a Wednesday: schedule 1 waits for Tuesday, the Weekend one starts on Saturday');
   x.card._scheduleDay = () => 2;
   assert.equal(x.card._nextSchedule(), 1);
 });
@@ -3515,4 +3515,36 @@ test('F037: Target SOC can be stepped and edited while the charger is offline; c
   assert.equal(card._editingLimit, null);
   await card._commitLimitEdit('target_soc', '90');
   assert.equal(calls.at(-1)[2].value, 90);
+});
+
+// ---------- F011: the next start is looked for over the whole week and in every enabled schedule ----------
+test('F011: a schedule that runs on some days is found on its next day, however far away', async () => {
+  const x = await setupReve({over:{...SCHED, schedule_1_enabled:['switch.s1','on'], not_charging_reason:['sensor.reason','Waiting for Schedule']}});
+  x.card._reveSchedules = x.card._reveSchedules.map((item, i) => i === 0 ? {...item, weekdays:[6]} : i === 1 ? {...item, weekdays:[1]} : {...item, enabled:false});
+  x.card._nowHM = () => '20:00'; x.card._scheduleDay = () => 3; // Wednesday evening: Saturday 23:00, not tomorrow
+  assert.equal(x.card._nextSchedule(), 1);
+  const status = setupAll({sections:['status'], charging:false, over:{...SCHED, not_charging_reason:['sensor.reason','Waiting for Schedule']}});
+  status.card._reveSchedules = x.card._reveSchedules; status.card._nowHM = () => '20:00'; status.card._scheduleDay = () => 3; status.card.hass = status.hass;
+  assert.match(status.html(), /status-note">Waiting for Schedule · from 23:00</);
+});
+test('F011: the minute a schedule starts it is still the next one', async () => {
+  const x = await setupReve({over:{...SCHED, schedule_1_enabled:['switch.s1','on']}});
+  x.card._reveSchedules = x.card._reveSchedules.map((item, i) => i === 0 ? {...item, weekdays:[2]} : item);
+  x.card._nowHM = () => '23:00'; x.card._scheduleDay = () => 2;
+  assert.equal(x.card._nextSchedule(), 1);
+  assert.equal(x.card._nextScheduleStart(), '23:00');
+});
+test('F011: REVE schedules beyond the second count, and feed the battery plan', async () => {
+  const over = {...SCHED, schedule_1_enabled:['switch.s1','off'], schedule_2_enabled:['switch.s2','off'], not_charging_reason:['sensor.reason','Waiting for Schedule']};
+  const x = await setupReve({over});
+  x.card._nowHM = () => '08:00'; x.card._scheduleDay = () => 1;
+  // The fixture's third schedule is the Weekend one, 10:00-12:00 on Sunday and Saturday.
+  assert.equal(x.card._nextSchedule(), 3);
+  assert.equal(x.card._nextScheduleStart(), '10:00');
+  x.card._scheduleDay = () => 6; // Saturday morning: today, two hours ahead
+  assert.equal(x.card._nextScheduleStart(), '10:00');
+  const planned = await setupReve({over:{...plan({schedule_1_enabled:['switch.s1','off']}), reve_api:['binary_sensor.api','on'], manual_mode:['binary_sensor.manual','off'],
+    soc_percent:['sensor.soc',44,{unit_of_measurement:'%'}], energy_to_target_soc:['sensor.etts',26.32,{unit_of_measurement:'kWh'}], battery_capacity:['number.cap',75,{min:10,max:160,step:1,unit_of_measurement:'kWh'}]}});
+  planned.card._nowHM = () => '08:00'; planned.card._scheduleDay = () => 6;
+  assert.equal(planned.card._plan()?.n, 3);
 });
