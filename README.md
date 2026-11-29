@@ -179,7 +179,7 @@ browser or reset the app's frontend cache.
 In Basic mode the two SOC sections are hidden and Limits has no SOC limit.
 A reading the charger's firmware does not report is not shown.
 
-- **Red values:** voltage below 205 V or above 253 V; temperature from 80 °C and, on Eveus firmware, leakage from 30 mA, where the charger's own protection trips; Time Drift from 10 minutes. On REVE, leakage is shown without colour.
+- **Red values:** voltage below 205 V or above 253 V; temperature from 80 °C, where the charger's own protection trips; Time Drift from 10 minutes. Leakage current is shown without colour: the charger's own leakage protection is the alarm.
 - **Offline:** a card with Status shows only the status and the last session: `Offline · since 14:02 | 3h ago`. The time comes from Home Assistant's recorder, so a restart does not reset it. A card without Status keeps its sections and disables the controls.
 - **Standby and Stopped:** a card with **Status** uses the same compact layout in both states: it hides **Battery SOC** and **Meter**, while **Charger clock**, **Safety**, the session and section order stay. Set `adapt: false` or turn off **Fit to the charger's state** in the editor to keep every section in every state.
 - **Compact readings:** energy and cost totals show whole kWh and whole currency amounts; session values share one font size that fits the row. On narrow cards, the readings move below the session label when needed, and **Charger clock** keeps the time zone whole by first hiding its icons, its label and the **Sync** text.
@@ -519,7 +519,7 @@ automation:
 
 Open **Settings → System → Repairs** for the cause and what to do. These
 notices report problems; they do not replace the charger's own protection.
-Temperature, leakage and ground readings must repeat before a notice appears;
+Temperature and ground readings must repeat before a notice appears;
 known charger fault codes raise one at once.
 
 ### Safety conditions
@@ -529,7 +529,7 @@ known charger fault codes raise one at once.
 | Ground is missing | Stop charging and have an electrician check the grounding |
 | Ground protection is disabled | Turn on **Ground Protection**; without it the charger charges without confirmed ground |
 | Box or plug overheating | Stop using the charger and let it cool; contact the manufacturer if it repeats. Raised at a sustained **80 °C or higher** or a charger overheat fault |
-| Current leakage (GFCI) | Stop using the charger and contact the manufacturer. Raised by a fault or a sustained leakage of **30 mA or more** |
+| Current leakage (GFCI) | Stop using the charger and contact the manufacturer. Raised when the charger reports a leakage fault |
 | Charger protection fault | Stop or avoid charging and contact the manufacturer |
 | Charger error with unknown cause | Check the charger's display or app; include the error in a support request if it persists |
 | Charger backup battery is low | Replace the internal CR2032 cell |
@@ -848,7 +848,7 @@ Each schedule has its own current and energy caps with separate enable switches.
 | `sensor.eveus_ev_charger_box_temperature` | °C | Charger body temperature |
 | `sensor.eveus_ev_charger_plug_temperature` | °C | Plug temperature |
 | `sensor.eveus_ev_charger_battery_voltage` | V | Charger backup battery voltage |
-| `sensor.eveus_ev_charger_leakage_current` | mA | Current leakage reading |
+| `sensor.eveus_ev_charger_leakage_current` | mA | Leakage current, two decimals; Eveus firmware reports hundredths of a milliampere, shown here as mA |
 | `sensor.eveus_ev_charger_leakage_current_peak` | mA | Fast leakage reading: the charger's quick estimate, not a stored maximum |
 | `sensor.eveus_ev_charger_wifi_signal` | dBm | Charger Wi-Fi signal |
 | `select.eveus_ev_charger_time_zone` | Select | Charger time-zone offset, `-12` to `+14` |

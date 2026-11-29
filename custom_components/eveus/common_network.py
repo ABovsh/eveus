@@ -65,7 +65,6 @@ from .reve import (
     FAMILY_CLASSIC,
     FAMILY_REVE,
     LEAKAGE_KEY,
-    REVE_INFORMATIONAL_FIELDS,
     REVE_LIMIT_STORE_VERSION,
     ReveApi,
     is_reve_payload,
@@ -1986,7 +1985,6 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
                         self._save_reve_limits()
                 self._snapshot = EveusSnapshot.parse(
                     new_data, self._model, unsupported=unsupported,
-                    informational=REVE_INFORMATIONAL_FIELDS if self._reve_seen else frozenset(),
                     legacy_firmware=legacy,
                     state_ambiguous=state_ambiguous,
                 )

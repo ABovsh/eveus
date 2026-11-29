@@ -131,7 +131,6 @@ def test_the_verified_pair_shows_its_leakage(monkeypatch: pytest.MonkeyPatch) ->
     assert len(queries) == 1 and "serviceData" in queries[0]
     assert charger.calls[0][1]["operationName"] == "StationData"
     assert data["leakValue"] == 2
-    assert updater.snapshot.informational == frozenset({"leakValue"})
     assert updater.snapshot.supports("leakValue")
     assert not updater.snapshot.supports("leakValueH")
 
@@ -375,29 +374,12 @@ def test_a_firmware_change_stops_the_leakage_reads(monkeypatch: pytest.MonkeyPat
 # ---------------------------------------------------------------------------
 
 
-def _snapshot(leak: int, *, informational: bool) -> EveusSnapshot:
-    return EveusSnapshot.parse(
-        {"state": 2, "subState": 0, "leakValue": leak},
-        "16A",
-        informational=frozenset({"leakValue"}) if informational else frozenset(),
-    )
-
-
 _LEAK_POLICY = next(policy for policy in POLICIES if policy.key == "leakage_detected")
-
-
-def test_reve_leakage_never_raises_a_warning() -> None:
-    assert evaluate_policy_signals(_LEAK_POLICY, _snapshot(300, informational=True)) == (False, True)
-
-
-def test_classic_leakage_warning_is_unchanged() -> None:
-    assert evaluate_policy_signals(_LEAK_POLICY, _snapshot(300, informational=False)) == (True, False)
-    assert evaluate_policy_signals(_LEAK_POLICY, _snapshot(0, informational=False)) == (False, True)
 
 
 def test_a_reve_firmware_leak_fault_still_warns() -> None:
     for code in (2, 4):
         snapshot = EveusSnapshot.parse(
-            {"state": 7, "subState": code, "leakValue": 0}, "16A", informational=frozenset({"leakValue"})
+            {"state": 7, "subState": code, "leakValue": 0}, "16A"
         )
         assert evaluate_policy_signals(_LEAK_POLICY, snapshot)[0] is True

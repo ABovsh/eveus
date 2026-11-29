@@ -376,7 +376,6 @@ async def test_identification_maps_the_reply_it_follows(monkeypatch):
     assert updater.data[LEGACY_RAW_STATE_KEY] == 4
     await _poll(updater, session, **fields)
     assert updater.snapshot.state == 7
-    assert updater.snapshot.informational == frozenset()
 
 
 async def test_identification_keeps_an_already_translated_code(monkeypatch):

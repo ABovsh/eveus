@@ -23,7 +23,6 @@ from custom_components.eveus.const import (
     GROUND_CONTROL_CLEAR_POLLS,
     GROUND_CONTROL_TRIGGER_POLLS,
     GROUND_TRIGGER_POLLS,
-    LEAKAGE_RECOVERED_MA,
     MAX_VALID_TEMPERATURE_C,
     TEMPERATURE_HIGH_C,
     TEMPERATURE_RECOVERY_POLLS,
@@ -314,10 +313,10 @@ def test_temperature_warns_at_80_before_85_stop_and_uses_75_recovery_hysteresis(
     assert _signals("box_overheat", {"state": 2, "temperature1": 75}) == (False, True)
 
 
-def test_leakage_peak_never_triggers_without_live_leakage() -> None:
+def test_leakage_readings_never_trigger_without_a_charger_fault() -> None:
     assert _signals(
         "leakage_detected",
-        {"state": 2, "leakValue": 0, "leakValueH": 90},
+        {"state": 2, "leakValue": 3400, "leakValueH": 9000},
     ) == (False, True)
 
 
@@ -330,12 +329,8 @@ def test_temperature_boundary_at_max_valid_value_still_signals() -> None:
     ) == (True, False)
 
 
-def test_leakage_recovery_boundary_is_strict() -> None:
-    # Recovery requires strictly below the recovered threshold; a reading
-    # exactly at LEAKAGE_RECOVERED_MA has not yet recovered.
-    assert _signals(
-        "leakage_detected", {"state": 2, "leakValue": LEAKAGE_RECOVERED_MA}
-    ) == (False, False)
+def test_leakage_recovers_when_the_charger_fault_clears() -> None:
+    assert _signals("leakage_detected", {"state": 2, "leakValue": 3400}) == (False, True)
 
 
 def test_bare_fault_code_policy_recovers_when_no_raw_recovery_defined() -> None:
@@ -435,14 +430,14 @@ def test_healthy_reading_resets_partial_trigger_streak() -> None:
 
 
 def test_unknown_reading_neither_advances_nor_resets_streak() -> None:
-    hass, entry, updater, manager = _manager({"state": 2, "leakValue": 30})
+    hass, entry, updater, manager = _manager({"state": 2, "temperature1": 80})
     manager.process()
     updater.data = {"state": 2}
     manager.process()
-    assert _issue(hass, entry, "leakage_detected") is None
-    updater.data = {"state": 2, "leakValue": 30}
+    assert _issue(hass, entry, "box_overheat") is None
+    updater.data = {"state": 2, "temperature1": 80}
     manager.process()
-    assert _issue(hass, entry, "leakage_detected") is not None
+    assert _issue(hass, entry, "box_overheat") is not None
 
 
 def test_failed_poll_does_not_replay_stale_data_into_debounce() -> None:

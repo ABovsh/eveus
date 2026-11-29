@@ -351,8 +351,6 @@ MEASUREMENTS_AND_SETTINGS_QUERY: Final = _station_query(
 # colour is derived from it, the charger's own leakage trip stays the alarm.
 _LEAKAGE_PAIR: Final = ("REVE_PLUS_1.0.5", "GRM070A-R3.05.7")
 LEAKAGE_KEY: Final = "leakValue"
-# Readings REVE reports for display only: no Home Assistant warning uses them.
-REVE_INFORMATIONAL_FIELDS: Final[frozenset[str]] = frozenset({LEAKAGE_KEY})
 _LEAKAGE_ROOT: Final = """
         serviceData {
             adc_plug_temperature

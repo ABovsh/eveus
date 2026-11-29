@@ -776,7 +776,8 @@ def test_leak_current_getters_key_precision_and_minimum_boundary() -> None:
     for key, getter in cases:
         assert getter is not None
         assert getter(_updater({key: "0"}), None) == 0
-        assert getter(_updater({key: "5.6"}), None) == 6
+        # Classic words are hundredths of a milliampere (issue #25).
+        assert getter(_updater({key: "561"}), None) == pytest.approx(5.61)
 
 
 def test_wifi_rssi_precision_minimum_and_maximum_boundaries() -> None:
@@ -1131,9 +1132,9 @@ def test_diagnostic_measurement_specs_are_unchanged_by_the_refactor() -> None:
         "battery_voltage": ("Battery Voltage", "mdi:battery",
                             SensorDeviceClass.VOLTAGE, UnitOfElectricPotential.VOLT, 2, MEASURED),
         "leak_current": ("Leakage Current", "mdi:current-dc",
-                         SensorDeviceClass.CURRENT, UnitOfElectricCurrent.MILLIAMPERE, 0, None),
+                         SensorDeviceClass.CURRENT, UnitOfElectricCurrent.MILLIAMPERE, 2, None),
         "leak_current_peak": ("Leakage Current Peak", "mdi:current-dc",
-                              SensorDeviceClass.CURRENT, UnitOfElectricCurrent.MILLIAMPERE, 0, None),
+                              SensorDeviceClass.CURRENT, UnitOfElectricCurrent.MILLIAMPERE, 2, None),
         "wifi_signal": ("WiFi Signal", "mdi:wifi",
                         SensorDeviceClass.SIGNAL_STRENGTH, SIGNAL_STRENGTH_DECIBELS_MILLIWATT, 0, None),
     }

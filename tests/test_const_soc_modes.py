@@ -135,10 +135,7 @@ def test_temperature_thresholds():
 
 
 def test_leakage_thresholds():
-    assert const.LEAKAGE_HIGH_MA == 30.0
-    assert const.LEAKAGE_RECOVERED_MA == 15.0
-    assert const.LEAKAGE_TRIGGER_POLLS == 2
-    assert const.LEAKAGE_RECOVERY_POLLS == 3
+    assert not hasattr(const, "LEAKAGE_HIGH_MA")  # leakage notices follow the charger's fault codes
     assert const.MAX_VALID_LEAKAGE_CURRENT_MA == 100_000.0
 
 
