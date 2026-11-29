@@ -849,13 +849,19 @@ def _is_no_sensor_reading(value: Any) -> bool:
 
 
 def normalize_reve_payload(
-    main: Mapping[str, Any], extras: ReveExtras | None
+    main: Mapping[str, Any],
+    extras: ReveExtras | None,
+    *,
+    charging_command: int | None = None,
 ) -> tuple[dict[str, Any], frozenset[str]]:
     """Return the payload the entities read, and the fields REVE cannot provide.
 
     The input is never mutated. Without ``extras`` (GraphQL not read yet, or no
     longer answering) the schedule and tariff fields are simply unsupported, so
     their entities are unavailable rather than showing ``/main``'s projection.
+    ``charging_command`` is the one the measurements carried; it stands in for
+    the settings' own while those are not read, so Stop and One Charge do not
+    depend on the schedules and tariffs.
     """
     payload = {key: value for key, value in main.items() if key not in REVE_UNRELIABLE_FIELDS}
     if _is_no_sensor_reading(payload.get("temperature2")):
@@ -874,11 +880,16 @@ def normalize_reve_payload(
             if active and extras.rates[active - 1]["name"]:
                 payload["activeTarifName"] = extras.rates[active - 1]["name"]
         if extras.charging_command is not None:
-            payload[STOP_COMMAND] = int(extras.charging_command == _COMMAND_STOP)
-            payload[ONE_CHARGE_COMMAND] = int(
-                extras.charging_command == _COMMAND_CHARGE_NOW
-                or (extras.charging_command == _COMMAND_STOP and extras.one_charge_held)
-            )
+            charging_command = extras.charging_command
+    if charging_command is not None:
+        # Stop outranks One Charge: a One Charge asked for during a Stop is
+        # remembered (ReveExtras.one_charge_held) and shown as on.
+        held = extras is not None and extras.one_charge_held
+        payload[STOP_COMMAND] = int(charging_command == _COMMAND_STOP)
+        payload[ONE_CHARGE_COMMAND] = int(
+            charging_command == _COMMAND_CHARGE_NOW
+            or (charging_command == _COMMAND_STOP and held)
+        )
     unsupported = frozenset(key for key in FIELD_KEYS if key not in payload)
     return payload, unsupported
 
@@ -1164,6 +1175,9 @@ class ReveApi:
         self._one_charge_held = False
         self._measured_command_mark: object | None = None
         self._measured_command: int | None = None
+        # The newest usable command a measurement read carried, and when; it
+        # stands for the command while the settings cache has none.
+        self._noted_command: tuple[int, float] | None = None
         self.manual_mode = ManualMode()
         self._station_system: dict[str, Any] = {}
         self._started_at: int | None = None
@@ -1181,6 +1195,18 @@ class ReveApi:
         if time.monotonic() - self._fetched_at > EXTRAS_MAX_AGE_SECONDS:
             return None
         return self._extras
+
+    @property
+    def charging_command(self) -> int | None:
+        """The charging command as last known: the settings' own while they
+        stand, else the last one a measurement read carried, while recent."""
+        extras = self.extras
+        if extras is not None and extras.charging_command is not None:
+            return extras.charging_command
+        noted = self._noted_command
+        if noted is None or time.monotonic() - noted[1] > EXTRAS_MAX_AGE_SECONDS:
+            return None
+        return noted[0]
 
     async def refresh_if_due(self) -> None:
         """Re-read schedules and rates when due. Never raises: ``/main`` decides
@@ -1255,7 +1281,6 @@ class ReveApi:
         document = MEASUREMENTS_AND_SETTINGS_QUERY if with_settings else MEASUREMENTS_QUERY
         try:
             station, main, service = await self._station_with_leakage(document, validate)
-            extras = parse_extras({"stationData": station}) if with_settings else None
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as err:
             self._measurement_failures += 1
             self._measurements_retry_at = time.monotonic() + MEASUREMENTS_RETRY_SECONDS
@@ -1267,13 +1292,21 @@ class ReveApi:
             raise
         self._measurement_reads += 1
         self._failure_streak = 0
-        self._answered = True
         self._leakage_pair = leakage_pair(station)
         if service is not None and self._leakage_pair:
             self._leakage = leakage_ma(service.get("adc_plug_temperature"))
         self._check_fields(station)
         self._last_error = None
         self._last_source = "graphql"
+        extras = None
+        self._answered = self._answered or not with_settings
+        if with_settings:
+            try:
+                extras = parse_extras({"stationData": station})
+            except ValueError as err:
+                # A settings reply that does not parse (one schedule it
+                # cannot read) costs the settings only, not the measurements.
+                self._settings_failed(err)
         current = self._read_current(mark)
         command = station.get("chargingCommand")
         if type(command) is not int or command not in _CHARGING_COMMANDS:
@@ -1455,14 +1488,16 @@ class ReveApi:
             self._extras = replace(extras, active_rate=price)
 
     def _note_charging_command(self, command: Any) -> None:
-        extras = self._extras
-        if extras is None or type(command) is not int or command not in _CHARGING_COMMANDS:
+        if type(command) is not int or command not in _CHARGING_COMMANDS:
             return
         if command != _COMMAND_STOP:
             self._one_charge_held = False
-        self._extras = replace(
-            extras, charging_command=command, one_charge_held=self._one_charge_held
-        )
+        self._noted_command = (command, time.monotonic())
+        extras = self._extras
+        if extras is not None:
+            self._extras = replace(
+                extras, charging_command=command, one_charge_held=self._one_charge_held
+            )
 
     def route(
         self, command: str

@@ -1,0 +1,57 @@
+"""F005: Stop and One Charge come from every poll's measurements.
+
+The charging command rides along with each GraphQL measurement read. The
+schedule and tariff cache only decides the schedule and tariff fields: a read
+of the settings that fails (for an hour, or from the start) must not take Stop
+and One Charge away.
+"""
+from __future__ import annotations
+
+import asyncio
+import time
+
+from custom_components.eveus.reve import normalize_reve_payload
+from test_reve_firmware import _reve_main
+from test_reve_graphql_writes import _WritableCharger, _known
+
+
+def _poll(updater):
+    data = asyncio.run(updater._async_update_data())
+    return data, updater.snapshot
+
+
+def test_stop_survives_an_hour_without_settings(monkeypatch) -> None:
+    charger, updater = _known(monkeypatch)
+    api = updater._reve
+    # The settings read has been failing for over an hour.
+    api._fetched_at = time.monotonic() - 4000
+    api._retry_at = time.monotonic() + 1000
+    assert api.extras is None
+    charger.charging_command = 2
+    data, snapshot = _poll(updater)
+    assert data["evseEnabled"] == 1
+    assert data["oneCharge"] == 0
+    assert snapshot.supports("evseEnabled") is True
+    assert snapshot.supports("oneCharge") is True
+    charger.charging_command = 0
+    data, _ = _poll(updater)
+    assert data["evseEnabled"] == 0
+    assert data["oneCharge"] == 1
+
+
+def test_stop_is_known_when_the_first_settings_read_failed(monkeypatch) -> None:
+    charger = _WritableCharger(_reve_main())
+    charger.schedules = [{"name": "broken"}]  # not a schedule: the settings read fails
+    charger.charging_command = 2
+    _, updater = _known(monkeypatch, charger)
+    assert updater._reve.extras is None
+    data, snapshot = _poll(updater)
+    assert data["evseEnabled"] == 1
+    assert snapshot.supports("evseEnabled") is True
+    assert snapshot.supports("oneCharge") is True
+
+
+def test_normalize_prefers_a_measured_command_to_the_cached_one() -> None:
+    payload, unsupported = normalize_reve_payload(_reve_main(), None, charging_command=2)
+    assert payload["evseEnabled"] == 1
+    assert "evseEnabled" not in unsupported

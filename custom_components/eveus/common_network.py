@@ -2163,7 +2163,8 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
             # and tariff fields unsupported, it does not fail this poll.
             await self._reve.refresh_if_due()
             new_data, unsupported = normalize_reve_payload(
-                new_data, self._reve.extras
+                new_data, self._reve.extras,
+                charging_command=self._reve.charging_command,
             )
             leakage = self._reve.leakage
             if leakage is not None:

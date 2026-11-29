@@ -551,7 +551,12 @@ def test_reve_api_stays_off_when_the_first_settings_read_fails(monkeypatch: pyte
     asyncio.run(updater._async_update_data())
     assert updater.reve_api_answering is False
 
+    # The measurements read on their own (F005); the settings retry is not due.
     now[0] += 30
+    asyncio.run(updater._async_update_data())
+    assert updater.reve_api_answering is True
+
+    now[0] += reve.EXTRAS_RETRY_SECONDS
     asyncio.run(updater._async_update_data())
     assert updater.reve_api_answering is False
 
