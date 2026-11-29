@@ -31,6 +31,8 @@ jobs:
         if: env.HAS_PROFILES == 'true'
         with:
           persist-credentials: false
+          # Contracts for unreleased behavior name the commit that introduced it.
+          fetch-depth: 0
 
       - name: Check out firmware profiles
         if: env.HAS_PROFILES == 'true'
