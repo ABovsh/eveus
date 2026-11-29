@@ -7,7 +7,9 @@ blueprint:
 
 
     It only stops; add your own automation if you want charging to resume once
-    the battery recovers.
+    the battery recovers. If the charger does not take the stop, it tries again
+    every five minutes while the battery stays low. If the sensor the chosen
+    mode needs is not selected, a notification in Home Assistant says so.
   domain: automation
   source_url: https://github.com/ABovsh/eveus/blob/main/blueprints/automation/eveus/stop_on_low_house_battery.yaml
   input:
@@ -75,6 +77,14 @@ blueprint:
             integration: eveus
 
 mode: single
+max_exceeded: silent
+
+variables:
+  mode: !input stop_mode
+  soc_sensor: !input battery_soc
+  soc_limit: !input threshold
+  volt_sensor: !input battery_voltage
+  volt_limit: !input voltage_threshold
 
 trigger_variables:
   mode: !input stop_mode
@@ -84,25 +94,121 @@ trigger_variables:
   volt_limit: !input voltage_threshold
 
 triggers:
-  # Held for two minutes so an inrush sag — a well pump, a kettle — cannot end
-  # the charging session on its own. A sensor that has no number counts as not
-  # low, so an unavailable one never stops the charge. Voltage is converted to
-  # volts from the sensor's unit (none means V); a non-voltage unit has no number.
+  # Each reading is held for two minutes on its own, so an inrush sag — a well
+  # pump, a kettle — cannot end the charging session, and two short dips in
+  # turn cannot add up to one. A sensor that has no number counts as not low,
+  # so an unavailable one never stops the charge. A percentage outside 0-100 is
+  # not a reading. Voltage is converted to volts from the sensor's unit (none
+  # means V); a non-voltage unit has no number.
   - trigger: template
+    id: soc_low
     value_template: >-
       {% set soc = states(soc_sensor) if soc_sensor else none %}
+      {{ mode in ['soc', 'either'] and is_number(soc)
+         and 0 <= soc | float <= 100 and soc | float < soc_limit | float }}
+    for: "00:02:00"
+  - trigger: template
+    id: volt_low
+    value_template: >-
       {% set scale = {'V': 1, 'mV': 0.001, 'μV': 0.000001, 'µV': 0.000001, 'kV': 1000, 'MV': 1000000} %}
       {% set unit = (state_attr(volt_sensor, 'unit_of_measurement') if volt_sensor else none) or 'V' %}
       {% set raw = states(volt_sensor) if volt_sensor else none %}
-      {% set volt = (raw | float) * scale[unit] if is_number(raw) and unit in scale else none %}
-      {% set soc_low = mode in ['soc', 'either'] and is_number(soc)
-         and soc | float < soc_limit | float %}
-      {% set volt_low = mode in ['voltage', 'either'] and volt is not none
-         and volt < volt_limit | float %}
-      {{ soc_low or volt_low }}
+      {% set volt = ((raw | float) * scale[unit]) | round(3) if is_number(raw) and unit in scale else none %}
+      {{ mode in ['voltage', 'either'] and volt is not none and volt < volt_limit | float }}
     for: "00:02:00"
+  # A sensor the chosen mode needs but that was never selected makes the rule
+  # silently do nothing, so check the choice whenever Home Assistant starts
+  # and whenever automations are reloaded or saved.
+  - trigger: homeassistant
+    event: start
+    id: check_choice
+  - trigger: event
+    event_type: automation_reloaded
+    id: check_choice
 
 actions:
-  - action: switch.turn_on
-    target:
-      entity_id: !input stop_switch
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: check_choice
+        sequence:
+          - variables:
+              missing: >-
+                {% set names = [] %}
+                {% if mode in ['soc', 'either'] and not soc_sensor %}
+                {% set names = names + ['Battery % sensor'] %}
+                {% endif %}
+                {% if mode in ['voltage', 'either'] and not volt_sensor %}
+                {% set names = names + ['Battery voltage sensor'] %}
+                {% endif %}
+                {{ names | join(' and ') }}
+          - if:
+              - condition: template
+                value_template: "{{ missing != '' }}"
+            then:
+              - action: persistent_notification.create
+                data:
+                  title: Eveus — stop charging on low house battery
+                  notification_id: "eveus_low_battery_{{ this.entity_id }}"
+                  message: >-
+                    {{ this.attributes.friendly_name }} cannot work: the {{ missing }}
+                    is not selected. Open the automation, choose the sensor or
+                    change "Stop when", and save it.
+            else:
+              - action: persistent_notification.dismiss
+                data:
+                  notification_id: "eveus_low_battery_{{ this.entity_id }}"
+    default:
+      # Until the charger holds the stop: the state is read again right before
+      # each command, so a stop that is on, or a battery that recovered, ends
+      # it. A charger that is away gets the stop when it comes back, for up to
+      # two hours.
+      - repeat:
+          sequence:
+            - if:
+                - condition: state
+                  entity_id: !input stop_switch
+                  state: "off"
+                - condition: template
+                  value_template: >-
+                    {% set soc = states(soc_sensor) if soc_sensor else none %}
+                    {% set scale = {'V': 1, 'mV': 0.001, 'μV': 0.000001, 'µV': 0.000001, 'kV': 1000, 'MV': 1000000} %}
+                    {% set unit = (state_attr(volt_sensor, 'unit_of_measurement') if volt_sensor else none) or 'V' %}
+                    {% set raw = states(volt_sensor) if volt_sensor else none %}
+                    {% set volt = ((raw | float) * scale[unit]) | round(3) if is_number(raw) and unit in scale else none %}
+                    {{ (mode in ['soc', 'either'] and is_number(soc)
+                        and 0 <= soc | float <= 100 and soc | float < soc_limit | float)
+                       or (mode in ['voltage', 'either'] and volt is not none
+                           and volt < volt_limit | float) }}
+              then:
+                - action: switch.turn_on
+                  continue_on_error: true
+                  target:
+                    entity_id: !input stop_switch
+            - if:
+                - condition: not
+                  conditions:
+                    - condition: state
+                      entity_id: !input stop_switch
+                      state: "on"
+              then:
+                - delay: "00:05:00"
+          until:
+            - condition: or
+              conditions:
+                - condition: state
+                  entity_id: !input stop_switch
+                  state: "on"
+                - condition: template
+                  value_template: "{{ repeat.index >= 24 }}"
+                - condition: template
+                  value_template: >-
+                    {% set soc = states(soc_sensor) if soc_sensor else none %}
+                    {% set scale = {'V': 1, 'mV': 0.001, 'μV': 0.000001, 'µV': 0.000001, 'kV': 1000, 'MV': 1000000} %}
+                    {% set unit = (state_attr(volt_sensor, 'unit_of_measurement') if volt_sensor else none) or 'V' %}
+                    {% set raw = states(volt_sensor) if volt_sensor else none %}
+                    {% set volt = ((raw | float) * scale[unit]) | round(3) if is_number(raw) and unit in scale else none %}
+                    {{ not ((mode in ['soc', 'either'] and is_number(soc)
+                             and 0 <= soc | float <= 100 and soc | float < soc_limit | float)
+                            or (mode in ['voltage', 'either'] and volt is not none
+                                and volt < volt_limit | float)) }}

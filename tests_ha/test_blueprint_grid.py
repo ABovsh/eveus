@@ -285,6 +285,7 @@ async def test_stop_retries_end_when_the_grid_returns(hass, clock):
     await _set(hass, VOLTAGE, 230)
     await clock.advance(hass, RETRY * 3)
     assert len(on) == 1
+    assert hass.states.get("automation.automation_0").attributes["current"] == 0
 
 
 async def test_stop_a_second_outage_waits_its_own_five_minutes(hass, clock):

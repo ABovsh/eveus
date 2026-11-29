@@ -6,12 +6,14 @@ is missing, nor on a dip shorter than two minutes.
 """
 from __future__ import annotations
 
+import asyncio
 import shutil
 from datetime import timedelta
 from pathlib import Path
 
 import pytest
-from homeassistant.core import HomeAssistant
+from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
+from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import (
@@ -32,6 +34,7 @@ async def _setup(hass: HomeAssistant, **inputs: object):
     target.mkdir(parents=True, exist_ok=True)
     shutil.copy(BLUEPRINT, target / BLUEPRINT.name)
     calls = async_mock_service(hass, "switch", "turn_on")
+    hass.states.async_set(STOP, "off")
     assert await async_setup_component(
         hass,
         "automation",
@@ -50,8 +53,16 @@ def _stopped(calls) -> list[str]:
 
 
 async def _wait(hass: HomeAssistant, delta: timedelta) -> None:
+    await _settle()
     async_fire_time_changed(hass, dt_util.utcnow() + delta)
-    await hass.async_block_till_done()
+    await _settle()
+
+
+async def _settle() -> None:
+    """Let pending events run. A blueprint run that waits for a retry is a running
+    task, so ``async_block_till_done`` would wait for it as well."""
+    for _ in range(30):
+        await asyncio.sleep(0)
 
 
 def _set(hass: HomeAssistant, soc: object = 80, volt: object = 52.0) -> None:
@@ -66,7 +77,7 @@ async def test_a_blueprint_set_up_before_the_voltage_option_still_stops_on_perce
     _set(hass)
     calls = await _setup(hass, battery_soc=SOC, threshold=40)
     _set(hass, soc=35)
-    await hass.async_block_till_done()
+    await _settle()
     assert calls == []
     await _wait(hass, HOLD + timedelta(seconds=5))
     assert _stopped(calls) == [STOP]
@@ -76,10 +87,10 @@ async def test_a_dip_shorter_than_two_minutes_stops_nothing(hass):
     _set(hass)
     calls = await _setup(hass, battery_soc=SOC, threshold=40)
     _set(hass, soc=35)
-    await hass.async_block_till_done()
+    await _settle()
     await _wait(hass, timedelta(seconds=90))
     _set(hass, soc=45)
-    await hass.async_block_till_done()
+    await _settle()
     await _wait(hass, HOLD + timedelta(minutes=1))
     assert calls == []
 
@@ -89,7 +100,7 @@ async def test_a_missing_reading_stops_nothing(hass, reading):
     _set(hass)
     calls = await _setup(hass, battery_soc=SOC, threshold=40)
     _set(hass, soc=reading)
-    await hass.async_block_till_done()
+    await _settle()
     await _wait(hass, HOLD + timedelta(minutes=1))
     assert calls == []
 
@@ -103,11 +114,11 @@ async def test_voltage_mode_stops_on_voltage_and_ignores_the_percent(hass):
         hass, stop_mode="voltage", battery_voltage=VOLT, voltage_threshold=49,
     )
     _set(hass, soc=5, volt=52.0)  # % drifted to empty, voltage is fine
-    await hass.async_block_till_done()
+    await _settle()
     await _wait(hass, HOLD + timedelta(seconds=5))
     assert calls == []
     _set(hass, soc=5, volt=48.5)
-    await hass.async_block_till_done()
+    await _settle()
     await _wait(hass, HOLD + timedelta(minutes=1))
     assert _stopped(calls) == [STOP]
 
@@ -119,7 +130,7 @@ async def test_percent_mode_ignores_the_voltage(hass):
         battery_voltage=VOLT, voltage_threshold=49,
     )
     _set(hass, soc=80, volt=47.0)
-    await hass.async_block_till_done()
+    await _settle()
     await _wait(hass, HOLD + timedelta(seconds=5))
     assert calls == []
 
@@ -132,7 +143,7 @@ async def test_either_mode_stops_on_whichever_is_reached_first(hass, soc, volt):
         battery_voltage=VOLT, voltage_threshold=49,
     )
     _set(hass, soc=soc, volt=volt)
-    await hass.async_block_till_done()
+    await _settle()
     await _wait(hass, HOLD + timedelta(seconds=5))
     assert _stopped(calls) == [STOP]
 
@@ -144,7 +155,7 @@ async def test_either_mode_stops_once_when_both_are_low(hass):
         battery_voltage=VOLT, voltage_threshold=49,
     )
     _set(hass, soc=30, volt=48.0)
-    await hass.async_block_till_done()
+    await _settle()
     await _wait(hass, HOLD + timedelta(minutes=1))
     assert len(calls) == 1
 
@@ -156,7 +167,7 @@ async def test_either_mode_with_one_sensor_missing_still_uses_the_other(hass):
         battery_voltage=VOLT, voltage_threshold=49,
     )
     _set(hass, soc="unavailable", volt=48.0)
-    await hass.async_block_till_done()
+    await _settle()
     await _wait(hass, HOLD + timedelta(seconds=5))
     assert len(calls) == 1
 
@@ -173,6 +184,154 @@ async def test_low_battery_voltage_is_compared_in_volts(hass: HomeAssistant, hea
     await _wait(hass, timedelta(minutes=2, seconds=5))
     assert _stopped(calls) == []
     hass.states.async_set(VOLT, low, attributes)
-    await hass.async_block_till_done()
+    await _settle()
     await _wait(hass, timedelta(minutes=2, seconds=5))
     assert _stopped(calls) == [STOP]
+
+
+# --- Audit F013: the stop is retried until the charger holds it ---------------
+
+RETRY = timedelta(minutes=5)
+
+
+async def test_a_stop_the_charger_did_not_take_is_sent_again(hass):
+    _set(hass)
+    calls = await _setup(hass, battery_soc=SOC, threshold=40)
+    _set(hass, soc=35)
+    await _wait(hass, HOLD + timedelta(seconds=5))
+    assert len(calls) == 1  # the mocked switch stays off
+    await _wait(hass, HOLD + RETRY)
+    assert len(calls) == 2
+
+
+async def test_a_stop_the_charger_holds_is_not_repeated(hass):
+    _set(hass)
+    calls = await _setup(hass, battery_soc=SOC, threshold=40)
+    _set(hass, soc=35)
+    await _wait(hass, HOLD + timedelta(seconds=5))
+    hass.states.async_set(STOP, "on")
+    await _wait(hass, HOLD + RETRY * 3)
+    assert len(calls) == 1
+
+
+async def test_a_stop_already_on_is_left_alone(hass):
+    _set(hass)
+    calls = await _setup(hass, battery_soc=SOC, threshold=40)
+    hass.states.async_set(STOP, "on")
+    _set(hass, soc=35)
+    await _wait(hass, HOLD + timedelta(seconds=5))
+    assert calls == []
+
+
+async def test_retries_end_when_the_battery_recovers(hass):
+    _set(hass)
+    calls = await _setup(hass, battery_soc=SOC, threshold=40)
+    _set(hass, soc=35)
+    await _wait(hass, HOLD + timedelta(seconds=5))
+    _set(hass, soc=60)
+    await _wait(hass, HOLD + RETRY)
+    assert len(calls) == 1
+    assert hass.states.get("automation.automation_0").attributes["current"] == 0
+
+
+async def test_a_charger_that_comes_back_still_gets_the_stop(hass):
+    _set(hass)
+    calls = await _setup(hass, battery_soc=SOC, threshold=40)
+    hass.states.async_set(STOP, "unavailable")
+    _set(hass, soc=35)
+    await _wait(hass, HOLD + timedelta(seconds=5))
+    assert calls == []
+    hass.states.async_set(STOP, "off")
+    await _wait(hass, HOLD + RETRY)
+    assert len(calls) == 1
+
+
+# --- Either: each reading has to hold for two minutes on its own --------------
+
+
+async def test_either_mode_does_not_chain_two_short_dips_into_one(hass, freezer):
+    async def advance(seconds: int) -> None:
+        await _settle()  # a state change starts its two minutes before the clock moves
+        freezer.tick(timedelta(seconds=seconds))
+        async_fire_time_changed(hass, dt_util.utcnow())
+        await _settle()
+
+    _set(hass)
+    calls = await _setup(
+        hass, stop_mode="either", battery_soc=SOC, threshold=40,
+        battery_voltage=VOLT, voltage_threshold=49,
+    )
+    _set(hass, soc=35, volt=52.0)
+    await advance(90)
+    _set(hass, soc=80, volt=48.5)  # the voltage takes over before the % held for two minutes
+    await advance(90)
+    assert calls == []
+    await advance(40)  # the voltage alone has now held for two minutes
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("soc", ["-1", "101", "250"])
+async def test_a_percent_outside_zero_to_hundred_is_not_a_reading(hass, soc):
+    _set(hass)
+    calls = await _setup(hass, battery_soc=SOC, threshold=40)
+    _set(hass, soc=soc)
+    await _wait(hass, HOLD + timedelta(minutes=1))
+    assert calls == []
+
+
+# --- Audit F062: a missing sensor is reported, not silent ---------------------
+
+
+def _notifications(hass: HomeAssistant):
+    return (
+        async_mock_service(hass, "persistent_notification", "create"),
+        async_mock_service(hass, "persistent_notification", "dismiss"),
+    )
+
+
+@pytest.mark.parametrize(
+    "inputs",
+    [
+        {"battery_voltage": VOLT},                                 # % mode, no % sensor
+        {"stop_mode": "voltage", "battery_soc": SOC},              # voltage mode, no voltage sensor
+        {"stop_mode": "either", "battery_soc": SOC},               # half a rule
+        {"stop_mode": "either", "battery_voltage": VOLT},
+        {},
+    ],
+)
+async def test_a_missing_sensor_is_reported_when_automations_reload(hass, inputs):
+    create, dismiss = _notifications(hass)
+    await _setup(hass, **inputs)
+    hass.bus.async_fire("automation_reloaded")
+    await _settle()
+    assert len(create) == 1
+    assert "sensor" in create[0].data["message"].lower()
+    assert dismiss == []
+
+
+async def test_a_missing_sensor_is_reported_at_start(hass):
+    create, _ = _notifications(hass)
+    hass.set_state(CoreState.not_running)
+    await _setup(hass, battery_voltage=VOLT)
+    assert create == []
+    hass.set_state(CoreState.running)
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await _settle()
+    assert len(create) == 1
+
+
+@pytest.mark.parametrize(
+    "inputs",
+    [
+        {"battery_soc": SOC},
+        {"stop_mode": "voltage", "battery_voltage": VOLT},
+        {"stop_mode": "either", "battery_soc": SOC, "battery_voltage": VOLT},
+    ],
+)
+async def test_a_complete_choice_reports_nothing(hass, inputs):
+    create, dismiss = _notifications(hass)
+    await _setup(hass, **inputs)
+    hass.bus.async_fire("automation_reloaded")
+    await _settle()
+    assert create == []
+    assert len(dismiss) == 1  # a notice left from an earlier mistake goes away

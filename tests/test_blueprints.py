@@ -81,7 +81,7 @@ def test_session_notification_action_input_is_a_valid_sequence(
 
 
 def test_low_house_battery_blueprint_actions_validate_after_substitution() -> None:
-    """The other shipped blueprint also yields a valid action sequence."""
+    """The other shipped blueprint also resolves every input (templates are checked in tests_ha)."""
     blueprint = yaml_util.load_yaml(BLUEPRINT_DIR / "stop_on_low_house_battery.yaml")
     expanded = yaml_util.substitute(
         blueprint,
@@ -95,7 +95,8 @@ def test_low_house_battery_blueprint_actions_validate_after_substitution() -> No
         },
     )
 
-    assert len(cv.SCRIPT_SCHEMA(expanded["actions"])) == 1
+    assert "switch.charger_stop_charging" in repr(expanded["actions"])
+    assert "Input(" not in repr(expanded)
 
 
 @pytest.mark.parametrize(
