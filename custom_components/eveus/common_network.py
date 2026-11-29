@@ -479,6 +479,9 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         # Where its last accepted readings are kept, and what was last saved.
         self._meter_store: Store | None = None
         self._meter_saved: dict[str, float] = {}
+        # A reset being written right now: the shutdown flush saves it, not
+        # the guard's older count, which would land on disk after it.
+        self._meter_reset_saving: dict[str, float] | None = None
         self._meter_saved_at: float | None = None
         self._reve = ReveApi(self)
         self._reve.on_limit_values_changed = self._save_reve_limits
@@ -719,11 +722,14 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         saved = self._meter_saved
         if not any(key in saved and value < saved[key] for key, value in baseline.items()):
             return False
+        self._meter_reset_saving = baseline
         try:
             await store.async_save(baseline)
         except Exception as err:  # noqa: BLE001 - a poll must not fail on storage
             _LOGGER.debug("Could not save the meter readings: %s", type(err).__name__)
             return False
+        finally:
+            self._meter_reset_saving = None
         self._meter_saved, self._meter_saved_at = baseline, time.monotonic()
         return True
 
@@ -754,7 +760,7 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         replaces that pending save and finishes before the removal runs.
         """
         store = self._meter_store
-        baseline = self._meter_guard.baseline()
+        baseline = self._meter_reset_saving or self._meter_guard.baseline()
         if store is None or not baseline:
             return
         try:
@@ -1972,7 +1978,6 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         """Fetch current device data."""
         if self._poll_stopping:
             raise asyncio.CancelledError
-        self.polls_started += 1
         # Every deadline here is on the monotonic clock, so a wall-clock step
         # during the request can't record a negative or absurd latency sample
         # or stretch the offline backoff.
@@ -1993,6 +1998,9 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         async with self._poll_lock:
             if self._poll_stopping:
                 raise asyncio.CancelledError
+            # Counted only for a poll that asks the charger: one handed the
+            # held data or skipped in a backoff read nothing new.
+            self.polls_started += 1
             socket_write = self._legacy_socket_write
             try:
                 new_data, response_time, unsupported, state_ambiguous = await self._poll_charger()

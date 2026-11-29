@@ -119,13 +119,15 @@ class CommandManager:
 
     @contextlib.asynccontextmanager
     async def _queued(self) -> AsyncIterator[None]:
-        """Hold the command lock. A command cancelled while it waits sent
-        nothing, so it does not pass on the previous command's lost reply."""
+        """Hold the command lock. A command cancelled while it waits, for the
+        lock or in the spacing pause, sent nothing, so it does not pass on the
+        previous command's lost reply."""
         try:
             await self._lock.acquire()
         except asyncio.CancelledError:
             self._reply_lost = False
             raise
+        self._reply_lost = False
         try:
             yield
         finally:

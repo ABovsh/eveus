@@ -205,3 +205,23 @@ def test_a_command_cancelled_in_the_queue_reports_no_lost_reply(monkeypatch) -> 
         return manager.reply_lost
 
     assert asyncio.run(scenario()) is False
+
+
+def test_review_r2_a_command_cancelled_in_the_spacing_pause_reports_no_lost_reply() -> None:
+    """The 1 s pause between commands comes before the request: a command
+    cancelled there sent nothing either."""
+    import time
+
+    manager = CommandManager(_Updater(_Session(_Response())))
+
+    async def scenario() -> bool:
+        manager._reply_lost = True
+        manager._last_command_time = time.monotonic()  # spacing pause applies
+        waiting = asyncio.ensure_future(manager.send_command("rstEM1", 1))
+        await asyncio.sleep(0.05)
+        waiting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiting
+        return manager.reply_lost
+
+    assert asyncio.run(scenario()) is False

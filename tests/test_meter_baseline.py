@@ -555,3 +555,59 @@ async def test_a_reset_saved_while_stopping_is_what_the_shutdown_keeps(monkeypat
 
     assert store.saves[-1]["IEM1"] == 0
     assert updater._meter_guard.baseline()["IEM1"] == 0
+
+
+async def test_review_r3_a_poll_handed_the_held_data_is_not_a_new_poll(monkeypatch):
+    """The SOC limit's Disable-limits hold ends only on a poll that read the
+    charger after the write; a call answered with the data already held, or a
+    skipped one, read nothing."""
+    charger = _Charger({**_classic_main(), "IEM1": 5})
+    updater = _updater(monkeypatch, charger)
+    updater.data = await updater._async_update_data()
+    started = updater.polls_started
+    await updater._poll_lock.acquire()  # a poll is still waiting for the charger
+    try:
+        assert await updater._async_update_data() is updater.data
+    finally:
+        updater._poll_lock.release()
+    assert updater.polls_started == started
+    await updater._async_update_data()
+    assert updater.polls_started == started + 1
+
+
+async def test_review_r4_the_shutdown_save_does_not_write_the_old_count_after_a_reset(monkeypatch):
+    """The shutdown flush runs while the reset is still being written: what it
+    saves last must be the reset, not the guard's old count."""
+    monkeypatch.setattr(_FakeStore, "loaded", {"IEM1": 100})
+    charger = _Charger({**_classic_main(), "IEM1": 0})
+    updater = _updater(monkeypatch, charger)
+    await updater.async_load_meter_baseline()
+    for _ in range(2):
+        await updater._async_update_data()
+
+    store = _FakeStore.instances[-1]
+    entered, release = asyncio.Event(), asyncio.Event()
+    save = store.async_save
+    first = True
+
+    async def slow_first_save(data):
+        # Home Assistant's Store writes in call order: the reset is on disk
+        # before a later call's data, however long the call takes to return.
+        nonlocal first
+        await save(data)
+        if first:
+            first = False
+            entered.set()
+            await release.wait()
+
+    monkeypatch.setattr(store, "async_save", slow_first_save)
+    poll = asyncio.create_task(updater._async_update_data())
+    await asyncio.wait_for(entered.wait(), 1)
+    updater._shutting_down = True
+    flush = asyncio.create_task(updater._flush_meter_baseline())
+    await asyncio.sleep(0)
+    release.set()
+    await flush
+    with pytest.raises(asyncio.CancelledError):
+        await poll
+    assert store.saves[-1]["IEM1"] == 0

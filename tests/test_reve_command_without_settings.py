@@ -103,3 +103,23 @@ def test_one_charge_asked_during_a_stop_shows_on_without_settings(monkeypatch) -
     assert (data["evseEnabled"], data["oneCharge"]) == (1, 1)
     assert _send(updater, "evseEnabled", 0) is True
     assert charger.charging_command == 0
+
+
+def test_review_r1_one_charge_then_stop_without_a_poll_keeps_it(monkeypatch) -> None:
+    from test_reve_graphql_writes import _send
+    charger, updater = _known_without_settings(monkeypatch)
+    assert _send(updater, "oneCharge", 1) is True
+    assert _send(updater, "evseEnabled", 1) is True
+    assert _send(updater, "evseEnabled", 0) is True
+    assert charger.charging_command == 0
+
+
+def test_review_r1_one_charge_off_then_stop_releases_to_normal(monkeypatch) -> None:
+    from test_reve_graphql_writes import _send
+    charger, updater = _known_without_settings(monkeypatch)
+    assert _send(updater, "oneCharge", 1) is True
+    _poll(updater)
+    assert _send(updater, "oneCharge", 0) is True
+    assert _send(updater, "evseEnabled", 1) is True
+    assert _send(updater, "evseEnabled", 0) is True
+    assert charger.charging_command == 1

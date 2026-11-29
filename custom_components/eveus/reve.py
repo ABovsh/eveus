@@ -1821,6 +1821,9 @@ class ReveApi:
             self._charging_write = object()
         self.manual_mode.command(command)
         self._one_charge_held = one_charge_held and command == _COMMAND_STOP
+        # The command now in force, also for a charger whose settings were
+        # never read: the next Stop decides from it what its release restores.
+        self._noted_command = (command, time.monotonic())
         extras = self._extras
         if extras is not None:
             # A successful write says nothing about the schedules/rates age
