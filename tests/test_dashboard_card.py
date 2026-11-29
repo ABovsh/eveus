@@ -337,3 +337,17 @@ def test_card_entities_hide_entities_the_user_cannot_read():
     assert result["device_id"] == "dev2"
     assert set(result["entities"].values()) == {"sensor.second_state"}
     assert result["reve"] is True
+
+
+# --- F093: the resource comes back when a charger is added again without a restart ---
+
+
+async def test_the_card_is_served_once_but_its_resource_is_restored_on_a_later_registration():
+    resources = FakeResources()
+    hass = _hass(resources)
+    await eveus._async_register_card(hass)
+    for item in list(resources.items):  # the last charger was removed: the resource went with it
+        await resources.async_delete_item(item["id"])
+    await eveus._async_register_card(hass)
+    assert hass.http.async_register_static_paths.await_count == 1, "a second route would be refused"
+    assert [i["url"].split("?")[0] for i in resources.items] == [eveus.CARD_URL]

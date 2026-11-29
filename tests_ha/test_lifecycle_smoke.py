@@ -697,3 +697,22 @@ async def test_a_schedule_write_waiting_on_its_read_sends_nothing_after_unload(
     (outcome,) = await asyncio.wait_for(asyncio.gather(command, return_exceptions=True), 2)
     assert aioclient_mock.mock_calls[calls_at_unload:] == []
     assert isinstance(outcome, Exception), "a write that was never sent must not report success"
+
+
+async def test_setting_up_a_charger_registers_the_dashboard_card_again(hass, aioclient_mock) -> None:
+    """F093: removing the last charger drops the card resource; adding one again later,
+    without a restart, must bring it back (async_setup of the component runs only once)."""
+    from unittest.mock import patch
+
+    first = _entry(hass, HOST_A)
+    _mock_charger(aioclient_mock, HOST_A)
+    with patch.object(eveus, "_async_register_card", AsyncMock()) as register:
+        await _setup(hass, first)
+        before = register.await_count
+        assert before >= 1  # the component's own setup
+        assert await hass.config_entries.async_remove(first.entry_id)
+        await hass.async_block_till_done()
+        again = _entry(hass, HOST_B)
+        _mock_charger(aioclient_mock, HOST_B)
+        await _setup(hass, again)
+    assert register.await_count > before

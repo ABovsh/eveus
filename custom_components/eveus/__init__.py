@@ -112,6 +112,7 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 # The dashboard card ships with the integration: nothing to add by hand.
 CARD_URL = f"/{DOMAIN}/eveus-card.js"
 CARD_PATH = Path(__file__).parent / "frontend" / "eveus-card.js"
+_CARD_SERVED_KEY = f"{DOMAIN}_card_served"
 # unique_id is "eveus<device suffix>_<entity key>"; the card needs the key only.
 _UNIQUE_ID_KEY = re.compile(r"^eveus\d*_(.+)$")
 
@@ -280,10 +281,7 @@ async def async_setup(hass: HomeAssistant, _config: dict[str, Any]) -> bool:
 
     async def _register_card(_event=None) -> None:
         # Lovelace resources exist only once the frontend has set up.
-        try:
-            await _async_register_card(hass)
-        except Exception as err:  # noqa: BLE001 - the card must never block the charger
-            _LOGGER.warning("Eveus card was not registered: %s", type(err).__name__)
+        await _async_register_card_safely(hass)
 
     websocket_api.async_register_command(hass, _ws_card_entities)
     websocket_api.async_register_command(hass, _ws_reve_schedules)
@@ -462,6 +460,13 @@ _ws_reve_schedule_weekdays = websocket_api.websocket_command(
 )(websocket_api.async_response(_async_reve_schedule_weekdays))
 
 
+async def _async_register_card_safely(hass: HomeAssistant) -> None:
+    try:
+        await _async_register_card(hass)
+    except Exception as err:  # noqa: BLE001 - the card must never block the charger
+        _LOGGER.warning("Eveus card was not registered: %s", type(err).__name__)
+
+
 async def _async_register_card(hass: HomeAssistant) -> None:
     """Serve the card and have every dashboard load it, with a cache-busting hash.
 
@@ -476,9 +481,13 @@ async def _async_register_card(hass: HomeAssistant) -> None:
     digest = await hass.async_add_executor_job(
         lambda: hashlib.sha256(CARD_PATH.read_bytes()).hexdigest()[:8]
     )
-    await hass.http.async_register_static_paths(
-        [StaticPathConfig(CARD_URL, str(CARD_PATH), True)]
-    )
+    # Safe to call again for every charger set up: the route can be added once, the resource is
+    # created only when missing (removing the last charger deletes it).
+    if not hass.data.get(_CARD_SERVED_KEY):
+        await hass.http.async_register_static_paths(
+            [StaticPathConfig(CARD_URL, str(CARD_PATH), True)]
+        )
+        hass.data[_CARD_SERVED_KEY] = True
     url = f"{CARD_URL}?v={digest}"
     lovelace = hass.data.get("lovelace")
     resources = getattr(lovelace, "resources", None)
@@ -1015,6 +1024,12 @@ async def _finish_setup(
         3 if phases_were_invalid else phases,
         FAMILY_REVE if built_for_reve(entry) else FAMILY_CLASSIC,
     )
+
+    # A charger added after the last one was removed: the component's own setup does not run
+    # again, so the card's dashboard resource is put back here. Before start it is the
+    # component's start listener that registers it.
+    if getattr(hass, "is_running", False):
+        await _async_register_card_safely(hass)
 
     return True
 
