@@ -20,6 +20,7 @@ from .common_base import (
     WriteOnChangeMixin,
 )
 from .control_base import command_failure
+from .reve import FAMILY_REVE
 from .const import (
     CONF_FOLLOW_HA_TIME_ZONE,
     CONF_MODEL,
@@ -42,6 +43,9 @@ def _format_tz(offset: int) -> str:
 TIMEZONE_OPTIONS: tuple[str, ...] = tuple(_format_tz(i) for i in range(-12, 15))
 ADAPTIVE_OPTIONS = {0: "Off", 1: "Voltage", 2: "Auto", 3: "Power"}
 ADAPTIVE_TO_DEVICE = {option: value for value, option in ADAPTIVE_OPTIONS.items()}
+# REVE has no Power mode: its write refuses it.
+_REVE_ADAPTIVE_OPTIONS = {value: option for value, option in ADAPTIVE_OPTIONS.items() if value != 3}
+_REVE_ADAPTIVE_TO_DEVICE = {option: value for value, option in _REVE_ADAPTIVE_OPTIONS.items()}
 _LEGACY_ADAPTIVE_OPTIONS = {**ADAPTIVE_OPTIONS, 4: "Auto 2"}
 _LEGACY_ADAPTIVE_TO_DEVICE = {option: value for value, option in _LEGACY_ADAPTIVE_OPTIONS.items()}
 
@@ -208,11 +212,19 @@ class EveusAdaptiveModeSelect(_EveusIntegerSelect):
     _attr_entity_category = EntityCategory.CONFIG
 
     @property
+    def _reve(self) -> bool:
+        return getattr(self._updater, "firmware_family", None) == FAMILY_REVE
+
+    @property
     def DEVICE_TO_OPTION(self) -> dict[int, str]:
+        if self._reve:
+            return _REVE_ADAPTIVE_OPTIONS
         return _LEGACY_ADAPTIVE_OPTIONS if self._legacy_firmware else ADAPTIVE_OPTIONS
 
     @property
     def OPTION_TO_DEVICE(self) -> dict[str, int]:
+        if self._reve:
+            return _REVE_ADAPTIVE_TO_DEVICE
         return _LEGACY_ADAPTIVE_TO_DEVICE if self._legacy_firmware else ADAPTIVE_TO_DEVICE
 
     @property
@@ -221,7 +233,7 @@ class EveusAdaptiveModeSelect(_EveusIntegerSelect):
 
     def _write_if_changed(self, value: str | None) -> bool:
         # Firmware can be confirmed after the select is added to HA.
-        if self._legacy_firmware:
+        if self._legacy_firmware or self._reve:
             return super()._write_if_changed((value, True))  # pragma: no mutate - any marker that differs from the plain value republishes once when the options grow; True and False are the same here
         return super()._write_if_changed(value)
 

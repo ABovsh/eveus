@@ -298,3 +298,17 @@ def test_a_limit_value_reaches_a_limit_the_app_just_switched_on(
     assert _send(updater, "energyLimit", 6000) is True
 
     assert _inputs(charger) == [{"session": {"energyLimit": 6000}}]
+
+
+# ---------------------------------------------------------------------------
+# F010: REVE has no Power adaptive mode
+# ---------------------------------------------------------------------------
+
+
+def test_adaptive_mode_on_reve_does_not_offer_power(monkeypatch: pytest.MonkeyPatch) -> None:
+    from custom_components.eveus.select import EveusAdaptiveModeSelect
+
+    _charger, updater = _known(monkeypatch)
+    select = EveusAdaptiveModeSelect(updater)
+
+    assert select.options == ["Off", "Voltage", "Auto"]
