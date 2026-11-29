@@ -97,3 +97,77 @@ def test_a_remembered_one_charge_is_forgotten_when_the_app_changes_the_command(
     charger.charging_command = 1
     data = _poll(updater)
     assert (data["evseEnabled"], data["oneCharge"]) == (0, 0)
+
+
+# ---------------------------------------------------------------------------
+# F055, F045: One Charge off ends the same way on every path
+# ---------------------------------------------------------------------------
+
+import asyncio as _asyncio  # noqa: E402
+
+from custom_components.eveus.common_command import REVE_RELEASE_PARTIAL  # noqa: E402
+from test_reve_firmware import _Response  # noqa: E402
+from test_reve_manual_mode import _in_manual_mode  # noqa: E402
+
+
+def _graphql_body(kwargs: dict[str, Any]) -> dict[str, Any]:
+    import json
+
+    return json.loads(kwargs["data"])
+
+
+def _fail_manual_exit(charger: Any) -> None:
+    """The station answers HTTP 500 to every ``chargingManualControl`` write."""
+    real_post = charger.post
+
+    def post(url: str, **kwargs: Any) -> Any:
+        if url.endswith("/graphql"):
+            body = _graphql_body(kwargs)
+            if body["query"].lstrip().startswith("mutation") and (
+                "chargingManualControl" in body["variables"]["input"]
+            ):
+                charger.calls.append(("/graphql", body))
+                return _Response(500, "Server has encountered an unexpected error")
+        return real_post(url, **kwargs)
+
+    charger.post = post
+
+
+def test_one_charge_off_already_released_reports_a_failed_manual_mode_exit_as_partial(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The app already released the command (1) but the station is still in
+    # manual mode: the exit that then fails is the same partial result as the
+    # exit after a Start written by Home Assistant.
+    charger, updater = _in_manual_mode(monkeypatch, 1)
+    _fail_manual_exit(charger)
+
+    assert _send(updater, "oneCharge", 0) is False
+
+    assert updater.last_command_failure == REVE_RELEASE_PARTIAL
+
+
+def test_one_charge_off_with_a_lost_start_reply_and_a_failed_exit_is_partial(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    charger, updater = _in_manual_mode(monkeypatch, 0)
+    _fail_manual_exit(charger)
+    real_post = charger.post
+    lost = []
+
+    def post(url: str, **kwargs: Any) -> Any:
+        if url.endswith("/graphql") and not lost:
+            body = _graphql_body(kwargs)
+            if body["variables"] and body["variables"].get("input") == {"chargingCommand": 1}:
+                real_post(url, **kwargs)  # the station takes it, the reply is lost
+                lost.append(True)
+                raise _asyncio.TimeoutError
+        return real_post(url, **kwargs)
+
+    charger.post = post
+
+    assert _send(updater, "oneCharge", 0) is False
+
+    assert lost
+    assert charger.charging_command == 1
+    assert updater.last_command_failure == REVE_RELEASE_PARTIAL

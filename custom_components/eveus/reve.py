@@ -1625,7 +1625,7 @@ class ReveApi:
             await self._write_charging_command(_COMMAND_START)
             return self._leave_manual_mode
         if command == _COMMAND_START:
-            await self._leave_manual_mode()
+            return self._leave_manual_mode
         return None
 
     def _hold_one_charge(self, held: bool) -> None:
