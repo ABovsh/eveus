@@ -189,6 +189,7 @@ def finish_reason(
     ocpp: bool,
     stopped: bool = False,
     limit_reached: Optional[str] = None,
+    schedule_waiting: bool = False,
 ) -> str:
     """The ``reason`` of an ``eveus_charging_finished`` event.
 
@@ -198,5 +199,6 @@ def finish_reason(
     reason = not_charging_reason(
         state, substate, modern=modern, ocpp=ocpp, completed=False,  # pragma: no mutate - False and None are equally falsy; only read for truthiness
         stopped=stopped, limit_reached=limit_reached,
+        schedule_waiting=schedule_waiting,
     )
     return SUBSTATE_FINISH_REASONS.get(reason) or FINISHED_REASONS.get(state, "stopped")

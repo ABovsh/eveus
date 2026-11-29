@@ -1427,6 +1427,15 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         else:
             self._state_since = None
 
+    def _reve_schedule_on(self, data: dict[str, Any]) -> bool:
+        """Whether a REVE schedule is on, as the Not Charging Reason sensor
+        reads it: the first two through their fields, the rest as last read."""
+        if not (self._reve_seen or is_reve_payload(data)):
+            return False
+        if any(get_safe_value(data, key, int) == 1 for key in ("sh1Enabled", "sh2Enabled")):
+            return True
+        return any(item["enabled"] for item in self.reve_schedules() or ())
+
     def _emit_transition_events(self, new_data: dict[str, Any]) -> None:
         """Fire bus events for device-state transitions between valid polls.
 
@@ -1500,6 +1509,7 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
                                 if self._reve_seen or is_reve_payload(new_data)
                                 else None
                             ),
+                            schedule_waiting=state == 3 and self._reve_schedule_on(new_data),
                         ),
                         "session_energy_kwh": _final(
                             snapshot, new_data, "sessionEnergy", float, MAX_ENERGY_KWH

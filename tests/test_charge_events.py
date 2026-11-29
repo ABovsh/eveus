@@ -329,3 +329,29 @@ def test_public_session_event_rejects_oversized_integer(sensor_class, value):
         "reason": "complete",
     }))
     assert sensor.native_value is None
+
+
+def _reve_finish(closing: dict) -> list[dict]:
+    hass = _Hass()
+    updater = _updater(hass)
+    updater._reve_seen = True
+    updater._modern_firmware_seen = True
+    updater._record_success(0.05, {"state": 4, "subState": 0})
+    updater._record_success(0.05, {"state": 3, "subState": 9, **closing})
+    return _finished_events(hass)
+
+
+def test_reve_schedule_window_closing_finishes_with_reason_schedule() -> None:
+    # F017: the sensor says "Waiting for Schedule" here, so the event must too.
+    events = _reve_finish({"sh1Enabled": 1})
+    assert [event["reason"] for event in events] == ["schedule"]
+
+
+def test_reve_waiting_for_activation_without_a_schedule_stays_stopped() -> None:
+    events = _reve_finish({"sh1Enabled": 0, "sh2Enabled": 0})
+    assert [event["reason"] for event in events] == ["stopped"]
+
+
+def test_reve_stop_outranks_the_schedule_in_the_finish_reason() -> None:
+    events = _reve_finish({"sh1Enabled": 1, "evseEnabled": 1})
+    assert [event["reason"] for event in events] == ["stopped"]
