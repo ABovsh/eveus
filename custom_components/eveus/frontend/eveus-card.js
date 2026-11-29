@@ -15,8 +15,8 @@ const SAFETY_TEMP_HIGH_C = 80;
 // boundary: a poor connection also means the rest of the row may be stale. Kept out of the
 // card-wide safety tint below — a connectivity hiccup is not an electrical hazard.
 const SAFETY_CONN_QUALITY_BAD_PCT = 60;
-// Mirrors const.py CLOCK_DRIFT_THRESHOLD_SECONDS: past it, schedules run at the wrong wall-clock
-// time and the integration raises its Repairs notice, so the card calls the drift bad from there.
+// Mirrors const.py CLOCK_DRIFT_THRESHOLD_SECONDS: more than this and schedules run at the wrong wall-clock
+// time and the integration raises its Repairs notice (`drift > threshold`), so the card calls the drift bad by the same rule.
 const CLOCK_DRIFT_THRESHOLD_S = 600;
 // The first option of the Time zone list: the Follow HA Time Zone switch, not a zone.
 const AUTO_ZONE = '__auto__';
@@ -1600,7 +1600,7 @@ class EveusCard extends HTMLElement {
   _nowHM(offsetSeconds = 0) { return this._hm(new Date(Date.now() + offsetSeconds * 1000)); }
   _scheduleHM() {
     const drift = this._online ? this._num('time_drift') : null;
-    return drift !== null && Math.abs(drift) < CLOCK_DRIFT_THRESHOLD_S ? this._nowHM(drift) : null;
+    return drift !== null && Math.abs(drift) <= CLOCK_DRIFT_THRESHOLD_S ? this._nowHM(drift) : null;
   }
   // 24-hour HH:MM in Home Assistant's zone.
   _hm(date) {
@@ -1614,7 +1614,7 @@ class EveusCard extends HTMLElement {
   // The charger's weekday (0 = Sunday, as REVE counts) on the same clock as _scheduleHM.
   _scheduleDay() {
     const drift = this._online ? this._num('time_drift') : null;
-    if (drift === null || Math.abs(drift) >= CLOCK_DRIFT_THRESHOLD_S) return null;
+    if (drift === null || Math.abs(drift) > CLOCK_DRIFT_THRESHOLD_S) return null;
     const date = new Date(Date.now() + drift * 1000), tz = this._hass?.config?.time_zone;
     try {
       return ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(new Intl.DateTimeFormat('en-US', {weekday: 'short', ...(tz ? {timeZone: tz} : {})}).format(date));
@@ -1776,7 +1776,8 @@ class EveusCard extends HTMLElement {
     const following = canFollow && this._following();
     const zoneLabel = (o) => o === '0' ? 'UTC' : `UTC${o}`;
     let autoEl = '';
-    if (canFollow) {
+    // The integration never sends a fractional offset, so Auto is not offered for such a zone (unless it is already on).
+    if (canFollow && (following || !this._haZoneFractional())) {
       const followZone = known ? zoneLabel(zoneEntity.state) : '—';
       const autoText = following ? t.autoZoneOn(followZone) : t.autoZone;
       autoEl = `<option value="${AUTO_ZONE}"${following ? ' selected' : ''}>${autoText}</option>`;
@@ -1794,15 +1795,16 @@ class EveusCard extends HTMLElement {
       ${placeholder}${autoEl}${options.map(zoneOption).join('')}</select></label>`;
     }
     const drift = on ? this._num('time_drift') : null;
-    const driftCls = drift === null ? '' : Math.abs(drift) >= CLOCK_DRIFT_THRESHOLD_S ? 'bad' : 'good';
+    const driftCls = drift === null ? '' : Math.abs(drift) > CLOCK_DRIFT_THRESHOLD_S ? 'bad' : 'good';
     // A right clock shows the charger's own time; a wrong one how far it is off, next to Sync.
     const clock = this._scheduleHM();
     const driftEl = this._ids.time_drift && this._shows('time', 'drift') ? `<button class="time-item" data-more-info="time_drift" title="${clock ? t.clock : t.drift} — ${t.details}"><ha-icon icon="${clock ? 'mdi:alarm' : 'mdi:clock-alert-outline'}"></ha-icon><span class="${['time-drift', driftCls].filter(Boolean).join(' ')}">${clock ?? this._driftText(drift)}</span></button>` : '';
     const syncOk = on && !this._syncPending && this._state('sync_time') && this._state('sync_time').state !== 'unavailable';
     const fix = known && !following ? this._zoneFix(zone, drift, options) : null;
-    const syncEl = fix && this._shows('time', 'zone')
-      ? `<button class="time-sync time-fix" data-zone-fix="${fix}" title="${t.zoneFixTitle}"><ha-icon icon="mdi:map-clock-outline"></ha-icon><span>${t.setZone(fix === '0' ? 'UTC' : `UTC${fix}`)}</span></button>`
-      : this._ids.sync_time && this._shows('time', 'sync') ? `<button class="${['time-sync', this._syncDone ? 'done' : ''].filter(Boolean).join(' ')}" data-sync title="${t.syncTitle}"${syncOk ? '' : ' disabled'}><ha-icon icon="${this._syncDone ? 'mdi:check' : 'mdi:clock-check-outline'}"></ha-icon><span>${this._syncDone ? t.synced : t.sync}</span></button>` : '';
+    // The zone hint sits beside Sync, never in its place: a clock can be off in both.
+    const fixEl = fix && this._shows('time', 'zone')
+      ? `<button class="time-sync time-fix" data-zone-fix="${fix}" title="${t.zoneFixTitle}"><ha-icon icon="mdi:map-clock-outline"></ha-icon><span>${t.setZone(fix === '0' ? 'UTC' : `UTC${fix}`)}</span></button>` : '';
+    const syncEl = fixEl + (this._ids.sync_time && this._shows('time', 'sync') ? `<button class="${['time-sync', this._syncDone ? 'done' : ''].filter(Boolean).join(' ')}" data-sync title="${t.syncTitle}"${syncOk ? '' : ' disabled'}><ha-icon icon="${this._syncDone ? 'mdi:check' : 'mdi:clock-check-outline'}"></ha-icon><span>${this._syncDone ? t.synced : t.sync}</span></button>` : '');
     return `<section class="${['sl time', driftCls === 'bad' ? 'time-bad' : '', on ? '' : 'off'].filter(Boolean).join(' ')}" aria-label="${t.aria.time}">
       <ha-icon icon="mdi:clock-outline"></ha-icon><span class="label time-label">${t.time}</span>
       <div class="time-row">${zoneEl}${driftEl}${syncEl}</div>
@@ -2212,11 +2214,22 @@ class EveusCard extends HTMLElement {
     // hide hours its UTC clock is off, which Sync Time fixes.
     const ha = this._haOffsetHours();
     if (ha !== null && n !== ha) return null;
+    // A fractional zone of Home Assistant (+05:30) has no whole-hour option to offer.
+    if (this._haZoneFractional()) return null;
     const option = n === 0 ? '0' : n > 0 ? `+${n}` : String(n);
     return Number.isFinite(n) && options.includes(option) ? option : null;
   }
   // Home Assistant's UTC offset now in whole hours; null when unknown or not whole.
   _haOffsetHours() {
+    const minutes = this._haOffsetMinutes();
+    return minutes !== null && minutes % 60 === 0 ? minutes / 60 : null;
+  }
+  // Whether Home Assistant's zone is a fractional one (+05:30): the integration cannot follow or be set to it.
+  _haZoneFractional() {
+    const minutes = this._haOffsetMinutes();
+    return minutes !== null && minutes % 60 !== 0;
+  }
+  _haOffsetMinutes() {
     const tz = this._hass?.config?.time_zone;
     if (!tz) return null;
     try {
@@ -2224,7 +2237,7 @@ class EveusCard extends HTMLElement {
       const p = {};
       for (const {type, value} of new Intl.DateTimeFormat('en-US', {timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric'}).formatToParts(now)) p[type] = Number(value);
       const minutes = (Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - now.getTime()) / 60000;
-      return Number.isInteger(minutes) && minutes % 60 === 0 ? minutes / 60 : null;
+      return Number.isInteger(minutes) ? minutes : null;
     } catch { return null; }
   }
   // ---- Counters: this month's and last month's energy from Home Assistant's long-term statistics. ----

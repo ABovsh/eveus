@@ -1148,9 +1148,10 @@ test('time: a correct charger clock shows its own time, a wrong one its drift in
   assert.match(item(at(0)), /class="time-drift good">16:03</);
   assert.match(item(at(-599)), /class="time-drift good">15:53</, 'just inside the threshold');
   assert.doesNotMatch(item(at(120)), /<small>/, 'no drift unit while the clock is right');
-  assert.match(item(at(600)), /icon="mdi:clock-alert-outline"[\s\S]*class="time-drift bad">\+10<small>min<\/small>/, 'from the threshold: the drift');
-  assert.match(at(600), /class="sl time time-bad/);
-  assert.match(at(600), /data-sync/, 'next to Sync');
+  assert.match(item(at(600)), /class="time-drift good">16:03</, 'exactly 10 minutes is not yet "more than 10", as in the Repairs notice');
+  assert.match(item(at(630)), /icon="mdi:clock-alert-outline"[\s\S]*class="time-drift bad">\+11<small>min<\/small>/, 'past the threshold: the drift');
+  assert.match(at(630), /class="sl time time-bad/);
+  assert.match(at(630), /data-sync/, 'next to Sync');
   assert.match(item(at(900)), /class="time-drift bad">\+15<small>min<\/small>/);
   assert.match(item(at(-5400)), /class="time-drift bad">−1\.5<small>h<\/small>/);
   assert.match(item(at('unavailable')), /class="time-drift">—</);
@@ -1200,7 +1201,7 @@ test('schedule predictions follow the charger clock and stop when its drift is u
   x.card.hass=x.hass;
   assert.match(rowOf(x.html(),1),/^ on now"/);
   assert.ok(offsets.includes(120),'schedule clock uses measured drift');
-  x.states['sensor.drift']={...x.states['sensor.drift'],state:'600'};x.card.hass=x.hass;
+  x.states['sensor.drift']={...x.states['sensor.drift'],state:'630'};x.card.hass=x.hass;
   assert.doesNotMatch(rowOf(x.html(),1),/^ on now"/);
   assert.doesNotMatch(x.html(),/status-note">Waiting for Schedule · from/);
   x.states['sensor.drift']={...x.states['sensor.drift'],state:'unavailable'};x.card.hass=x.hass;
@@ -1475,7 +1476,7 @@ test('a clock off by whole hours offers the time zone that fixes it instead of S
   const tz={time_zone:['select.tz','+3',{options:['+1','+2','+3','+4']}],sync_time:['button.sync','unknown']};
   const x=setupAll({sections:['time'],over:{...tz,time_drift:['sensor.drift',3600]}});
   assert.match(x.html(),/data-zone-fix="\+2"[^]*>Set UTC\+2</);
-  assert.doesNotMatch(x.html(),/data-sync/);
+  assert.match(x.html(),/data-sync/, 'Sync stays beside the zone hint');
   x.card._onClick({target:{closest:(s)=>s==='[data-zone-fix]'?{dataset:{zoneFix:'+2'}}:null}});
   await Promise.resolve();
   assert.deepEqual(JSON.parse(JSON.stringify(x.calls.at(-1))),['select','select_option',{entity_id:'select.tz',option:'+2'}]);
@@ -3546,4 +3547,29 @@ test('F011: REVE schedules beyond the second count, and feed the battery plan', 
     soc_percent:['sensor.soc',44,{unit_of_measurement:'%'}], energy_to_target_soc:['sensor.etts',26.32,{unit_of_measurement:'kWh'}], battery_capacity:['number.cap',75,{min:10,max:160,step:1,unit_of_measurement:'kWh'}]}});
   planned.card._nowHM = () => '08:00'; planned.card._scheduleDay = () => 6;
   assert.equal(planned.card._plan()?.n, 3);
+});
+
+// ---------- F083 / F081: the zone hint beside Sync; one 10-minute boundary; no hint for a fractional zone ----------
+test('F083: the zone hint never replaces Sync Time, and hiding Sync still hides it', () => {
+  const tz = {time_zone:['select.tz','+3',{options:['+1','+2','+3','+4']}], sync_time:['button.sync','unknown'], time_drift:['sensor.drift',3600]};
+  const both = setupAll({sections:['time'], over:tz}).html();
+  assert.match(both, /data-zone-fix="\+2"/); assert.match(both, /data-sync/);
+  const noSync = setupAll({sections:['time'], hide:['time.sync'], over:tz}).html();
+  assert.match(noSync, /data-zone-fix="\+2"/); assert.doesNotMatch(noSync, /data-sync/);
+});
+test('F083: a fractional Home Assistant zone gets no whole-hour zone hint', () => {
+  const tz = {time_zone:['select.tz','+3',{options:['+1','+2','+3','+4','+5']}], sync_time:['button.sync','unknown'], time_drift:['sensor.drift',3600]};
+  const x = setupAll({sections:['time'], over:tz});
+  x.card._lastSignature = x.card._lastRefs = null; x.card.hass = {...x.hass, config:{time_zone:'Asia/Kolkata'}};
+  assert.doesNotMatch(x.html(), /data-zone-fix/); assert.match(x.html(), /data-sync/);
+});
+test('F083: the card calls a drift bad by the Repairs rule, strictly more than 10 minutes', () => {
+  const at = (v) => setupAll({sections:['time'], over:{time_drift:['sensor.drift', v, {unit_of_measurement:'s'}]}}).html();
+  assert.doesNotMatch(at(600), /time-bad/); assert.match(at(630), /time-bad/);
+});
+test('F081: Auto (follow Home Assistant) is not offered for a fractional zone, which the integration cannot send', () => {
+  const at = (zone, follow) => { const x = setupAll({sections:['time'], over:FOLLOW(follow)}); x.card._lastSignature = x.card._lastRefs = null; x.card.hass = {...x.hass, config:{time_zone:zone}}; return x.html(); };
+  assert.match(at('Etc/GMT-2', 'off'), /value="__auto__"/);
+  assert.doesNotMatch(at('Asia/Kolkata', 'off'), /value="__auto__"/);
+  assert.match(at('Asia/Kolkata', 'on'), /value="__auto__" selected/, 'already on: still shown, so it can be turned off');
 });
