@@ -92,21 +92,21 @@ def test_f018_unplugging_forgets_the_stored_latch():
     assert _SharedStore.files
     updater.data = {"state": 1, "sessionEnergy": 0.0, "evseEnabled": 0, "suspendLimits": 0}
     ctrl.process()
-    assert _SharedStore.files == {}
+    assert not any(record.get("target") for record in _SharedStore.files.values())
 
 
 def test_f018_turning_the_limit_off_forgets_the_stored_latch():
     updater = _with_entry(_updater(state=4, session_energy=30.0, ev=0))
     ctrl, _, _ = _stopped_and_latched(updater)
     ctrl.set_enabled(False)
-    assert _SharedStore.files == {}
+    assert not any(record.get("target") for record in _SharedStore.files.values())
 
 
 def test_f018_a_switch_restored_off_discards_the_stored_latch():
     updater = _with_entry(_updater(state=4, session_energy=30.0, ev=0))
     _stopped_and_latched(updater)
     new, _, _ = _reloaded(updater, enabled=False)
-    assert _SharedStore.files == {}
+    assert not any(record.get("target") for record in _SharedStore.files.values())
     assert new._confirmed_target is None
 
 
@@ -260,3 +260,19 @@ def test_f023_a_replug_missed_after_an_early_stop_is_a_new_plug_in():
     updater.data = {**updater.data, "sessionEnergy": 0.1, "sessionTime": 60}
     ctrl.process()
     assert len(scheduled) == 2
+
+
+def test_f018_forgetting_the_latch_writes_an_empty_record_rather_than_removing_the_file(monkeypatch):
+    """A removal is not ordered behind a save still on its way to the disk."""
+    removed = []
+
+    async def _remove(self):
+        removed.append(self.key)
+
+    monkeypatch.setattr(_SharedStore, "async_remove", _remove)
+    updater = _with_entry(_updater())
+    ctrl, _, _ = _stopped_and_latched(updater)
+    ctrl.set_enabled(False)
+    asyncio.run(asyncio.sleep(0))
+    assert removed == []
+    assert not any(record.get("target") for record in _SharedStore.files.values())

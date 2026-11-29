@@ -143,7 +143,7 @@ class SocLimitController:
         discards the stored latch, as turning the limit off always does.
         """
         data, self._stored = self._stored, None
-        if data is None:
+        if not data:
             return
         target = _stored_number(data.get("target"))
         if not self._enabled or target is None or not 0 < target <= 100:
@@ -163,7 +163,10 @@ class SocLimitController:
         if store is None:
             return
         if self._confirmed_target is None:
-            self._hass.async_create_task(store.async_remove())
+            # An empty record, not a file removal: saves go through the
+            # store's write lock in order, a removal could overtake a save
+            # still on its way to the disk and leave a stale latch behind.
+            self._hass.async_create_task(store.async_save({}))
             return
         self._hass.async_create_task(
             store.async_save(
