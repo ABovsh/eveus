@@ -35,6 +35,7 @@ from homeassistant.util.network import is_host_valid, is_ip_address
 from .const import (
     DOMAIN,
     MODEL_16A,
+    MODEL_MAX_CURRENT,
     CONF_MODEL,
     CONF_SCHEME,
     DEFAULT_SCHEME,
@@ -367,6 +368,14 @@ def validate_device_response(
         # OverflowError: float() of a huge JSON integer. Setup tolerates any
         # unparseable currentSet, so it must not escape to a generic error.
         current_set = None
+    max_current = MODEL_MAX_CURRENT.get(model)
+    if current_set is not None and max_current and current_set > max_current:
+        # Every poll would reject this reply (_payload current_above_model) and
+        # leave the entry with no readings: say so now, while the model can be
+        # picked again.
+        raise InvalidDevice(
+            f"currentSet {current_set:g} exceeds the {max_current} A of model {model}"
+        )
     return {
         "current_set": current_set,
         "firmware": result.get("verFWMain", "Unknown"),
