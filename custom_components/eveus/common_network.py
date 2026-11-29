@@ -2064,7 +2064,9 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         """A known REVE charger's measurements from GraphQL and their latency,
         or ``None`` to read ``/main`` instead. Never raises for a charger that
         does not answer, or answers with a reply ``/main``'s rules reject."""
-        if not self._reve_seen or not self._reve.measurements_due():
+        if not self._reve_seen:
+            return None
+        if not self._reve.measurements_due() and self._force_refresh_requests == 0:
             return None
         start = time.monotonic()
         try:

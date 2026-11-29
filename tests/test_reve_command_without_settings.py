@@ -55,3 +55,16 @@ def test_normalize_prefers_a_measured_command_to_the_cached_one() -> None:
     payload, unsupported = normalize_reve_payload(_reve_main(), None, charging_command=2)
     assert payload["evseEnabled"] == 1
     assert "evseEnabled" not in unsupported
+
+
+def test_force_refresh_tries_graphql_inside_the_pause_after_a_failed_read(monkeypatch) -> None:
+    # F067: the 60 s pause is for scheduled polls; a forced one asks again.
+    charger, updater = _known(monkeypatch)
+    charger.measurements_status = 500
+    asyncio.run(updater._async_update_data())
+    assert updater._reve.last_source == "main"
+    charger.measurements_status = 200
+    asyncio.run(updater._async_update_data())
+    assert updater._reve.last_source == "main"  # still paused
+    asyncio.run(updater.async_force_refresh())
+    assert updater._reve.last_source == "graphql"
