@@ -406,8 +406,22 @@ def test_the_refusal_names_the_reason() -> None:
     assert "only while the car is charging" in reve.limit_refusal("timeLimitS", 5, manual)
     assert reve.limit_refusal("timeLimitS", 5, manual, limit_reached=True) is None
     manual.restore()
-    assert "connector is replugged" in reve.limit_refusal("moneyLimit", charging.state, manual)
-    assert "connector is replugged" in reve.limit_refusal("moneyLimit", 5, manual, limit_reached=True)
+    assert "unplug the connector from the car" in reve.limit_refusal("moneyLimit", charging.state, manual)
+    assert "unplug the connector from the car" in reve.limit_refusal("moneyLimit", 5, manual, limit_reached=True)
+
+
+def test_the_manual_mode_refusal_names_the_way_out_the_firmware_has() -> None:
+    # F106: REVE_PLUS 1.0.3 reports the mode and leaves it when Stop and One
+    # Charge go off; older firmware only when the car is unplugged.
+    older = reve.ManualMode()
+    older.restore()
+    assert "turn off" not in reve.limit_refusal("moneyLimit", 4, older)
+    newer = reve.ManualMode()
+    newer.report(True)
+    newer.command(2)
+    reason = reve.limit_refusal("moneyLimit", 4, newer)
+    assert "turn off Stop and One Charge" in reason
+    assert "unplug the connector from the car" in reason
 
 
 # The session figure REVE reports for each limit field, in the same units.

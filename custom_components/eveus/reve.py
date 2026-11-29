@@ -1072,7 +1072,9 @@ def limit_refusal(
     if command not in LIMIT_COMMANDS:
         return None
     if manual_mode.on:
-        return "The charger is in REVE manual mode: limits can be changed after the connector is replugged"  # pragma: no mutate - message text
+        if manual_mode.supported:
+            return "The charger is in REVE manual mode: turn off Stop and One Charge, or unplug the connector from the car, to change limits"  # pragma: no mutate - message text
+        return "The charger is in REVE manual mode: unplug the connector from the car and plug it in again to change limits"  # pragma: no mutate - message text
     if state != DEVICE_STATE_CHARGING and not limit_reached:
         return "REVE limits can be changed only while the car is charging or a limit has stopped it"  # pragma: no mutate - message text
     return None
