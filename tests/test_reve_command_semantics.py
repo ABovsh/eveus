@@ -349,3 +349,60 @@ def test_other_firmware_limit_numbers_keep_zero(monkeypatch: pytest.MonkeyPatch)
     numbers = _limit_numbers(monkeypatch, "classic")
 
     assert {n.native_min_value for n in numbers.values()} == {0}
+
+
+# ---------------------------------------------------------------------------
+# F006: a failed check after a refused clear is the next check, not the end
+# ---------------------------------------------------------------------------
+
+
+def _limit_on_charger(monkeypatch: pytest.MonkeyPatch, answer_checks: Any):
+    from custom_components.eveus import reve
+    from test_reve_firmware import _reve_main
+    from test_reve_graphql_writes import _NullRefusingCharger, _no_sleep
+
+    monkeypatch.setattr(reve.asyncio, "sleep", _no_sleep)
+    charger, updater = _known_charging(monkeypatch, _NullRefusingCharger(_reve_main()))
+    _send(updater, "energyLimit", 5000)
+    _send(updater, "energyLimitS", 1)
+    _poll(updater)
+    real_post = charger.post
+    checks: list[int] = []
+
+    def post(url: str, **kwargs: Any) -> Any:
+        body = _graphql_body(kwargs) if url.endswith("/graphql") else {}
+        query = body.get("query", "")
+        if "timeLimit" in query and "costLimit" in query and "mutation" not in query:
+            checks.append(1)
+            return answer_checks(len(checks), lambda: real_post(url, **kwargs))
+        return real_post(url, **kwargs)
+
+    charger.post = post
+    charger.calls.clear()
+    return charger, updater, checks
+
+
+def test_a_clear_whose_first_check_fails_is_settled_by_the_next(monkeypatch: pytest.MonkeyPatch) -> None:
+    def answer(n: int, real: Any) -> Any:
+        if n == 1:
+            return _Response(500, "Server has encountered an unexpected error")
+        return real()
+
+    charger, updater, checks = _limit_on_charger(monkeypatch, answer)
+
+    assert _send(updater, "energyLimitS", 0) is True
+
+    assert len(checks) == 2
+    assert len([c for c in _inputs(charger) if c == {"session": {"energyLimit": None}}]) == 1
+
+
+def test_a_clear_whose_checks_all_fail_is_not_written_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A repeat of the null write would erase a limit set in the app meanwhile.
+    def answer(_n: int, _real: Any) -> Any:
+        raise _asyncio.TimeoutError
+
+    charger, updater, _checks = _limit_on_charger(monkeypatch, answer)
+
+    assert _send(updater, "energyLimitS", 0) is False
+
+    assert len([c for c in _inputs(charger) if c == {"session": {"energyLimit": None}}]) == 1

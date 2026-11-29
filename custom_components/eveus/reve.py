@@ -1592,7 +1592,12 @@ class ReveApi:
             pass
         for _ in range(LIMIT_CLEAR_CHECKS):
             await asyncio.sleep(LIMIT_CLEAR_WAIT_SECONDS)
-            session = (await self._station(SESSION_LIMITS_QUERY)).get("session")
+            try:
+                session = (await self._station(SESSION_LIMITS_QUERY)).get("session")
+            except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+                # A check that fails is not the answer: ask again. Raising
+                # here would have the queue write the ``null`` once more.
+                continue
             if isinstance(session, dict) and field in session and session[field] is None:
                 return
         raise GraphQLError("REVE did not clear the limit")  # pragma: no mutate - message text; only the exception type is ever logged
