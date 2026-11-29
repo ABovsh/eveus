@@ -5,6 +5,7 @@ import asyncio
 import logging
 import math
 import time
+from datetime import datetime, timedelta
 from typing import Any
 
 import dataclasses
@@ -22,6 +23,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.entity import EntityCategory
+from homeassistant.util import dt as dt_util
 from homeassistant.const import (
     UnitOfElectricCurrent,
 )
@@ -188,6 +190,9 @@ GLOBAL_LIMIT_NUMBERS: tuple[EveusSetpointNumberDescription, ...] = (
 # derived from one of these; a malformed or off-list minVoltage (e.g. -1000) must
 # not be trusted to widen the writable threshold below the safe static floor.
 _VALID_MIN_VOLTAGES = frozenset(float(v) for v in MIN_VOLTAGE_OPTIONS)
+
+# How much older than the plug-in a car reading may be and still count.
+_PLUG_IN_TOLERANCE = timedelta(minutes=1)
 
 UNDERVOLTAGE_THRESHOLD_NUMBER = EveusSetpointNumberDescription(
     key="undervoltage_threshold",
@@ -645,6 +650,8 @@ class EveusSocConfigNumber(
         self._soc_calculator = soc_calculator
         default = _SOC_DEFAULTS[self._soc_key]
         self._attr_native_value = normalize_soc_input(self._soc_key, seed, default)
+        # Whether the value now held came back from storage in a usable form.
+        self._value_restored = False
         self._init_write_on_change()
 
     @property
@@ -677,6 +684,7 @@ class EveusSocConfigNumber(
             lo, hi = SOC_INPUT_LIMITS[self._soc_key]
             if restored is not None and lo <= restored <= hi:
                 self._attr_native_value = restored
+                self._value_restored = True
         self._push()
 
     def _push(self) -> None:
@@ -716,7 +724,9 @@ class EveusSocConfigNumber(
             return
         entry = self._updater.config_entry
         value = self._attr_native_value
-        if entry.data.get(self._soc_key) == value:
+        stored = entry.data.get(self._soc_key)
+        # A damaged ``False`` compares equal to 0.0 but is not a stored value.
+        if not isinstance(stored, bool) and stored == value:
             return
         config_entries.async_update_entry(
             entry, data={**entry.data, self._soc_key: value}
@@ -809,7 +819,9 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         stored = await self.async_get_last_extra_data()
         if stored is not None:
             data = stored.as_dict()
-            self._session_seeded = bool(data.get("seeded"))
+            # Only a real ``true`` next to a usable restored value counts: a
+            # damaged record must not switch the car reading off for the cycle.
+            self._session_seeded = data.get("seeded") is True and self._value_restored
             self._cycle_session_time = _stored_session_clock(data.get("session_time"))
         # Setup polls before entities restore. Reconcile that snapshot too:
         # an observed unplug ends the restored cycle, and an active unseeded
@@ -830,8 +842,20 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         """Keep an explicit correction even if the car has not answered yet."""
         value = _validate_finite_number(value, self.ENTITY_NAME)
         # Set before _apply_value publishes the value and its restore data.
-        self._session_seeded = True
+        # While no car is connected the value is only the fallback: the car
+        # sensor is still read when the next plug-in starts a session.
+        if not self._car_unplugged():
+            self._session_seeded = True
         self._apply_value(value)
+
+    def _car_unplugged(self) -> bool:
+        """Whether the charger reports no car connected (unknown is not that)."""
+        state = self._updater.snapshot.known_state
+        return (
+            state is not None
+            and state not in CONNECTED_STATES
+            and state not in PLUG_UNKNOWN_STATES
+        )
 
     def _maybe_seed_from_external_soc(self) -> None:
         """Copy the car's SOC into this entity while a session is running."""
@@ -975,7 +999,26 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         # Rejects NaN and both infinities along with out-of-range readings.
         if not 0 <= value <= 100:
             return f"the sensor reads {value}, outside 0-100%"
+        if self._reported_before_plug_in(state):
+            return "the sensor has not reported since this plug-in"
         return value
+
+    def _reported_before_plug_in(self, state: Any) -> bool:
+        """Whether the sensor's last report is older than this plug-in.
+
+        The plug-in is dated by the charger's session clock. A cloud that has
+        not refreshed keeps its last number in Home Assistant, and that number
+        would otherwise become the anchor for the whole connection. Without a
+        session clock or a report time the reading is accepted as before. A
+        minute of tolerance covers a car that reports as it is plugged in.
+        """
+        clock = self._updater.snapshot.session_time_s
+        reported = getattr(state, "last_reported", None) or getattr(
+            state, "last_updated", None
+        )
+        if clock is None or not isinstance(reported, datetime):
+            return False
+        return reported < dt_util.utcnow() - timedelta(seconds=clock) - _PLUG_IN_TOLERANCE
 
 
 class EveusTargetSocNumber(EveusSocConfigNumber):
