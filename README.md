@@ -122,7 +122,7 @@ Or in HACS:
 1. Go to **Settings → Devices & Services → Add Integration** and search for **Eveus EV Charger**.
 2. Enter the charger address: IP, hostname or full URL (a custom port, `http://` and `https://` all work).
 3. Enter the username and password of the charger's own web interface, **not** your Home Assistant login. Leave both empty if the charger has no password; REVE has none.
-4. Pick the charger model: **16A**, **32A**, **40A** or **48A**. A model that does not match the hardware stops the charger from reporting.
+4. Pick the charger model: **16A**, **32A**, **40A** or **48A**. If the charger's current is above the model you pick, setup says so; pick the model of your charger.
 5. Pick the integration mode:
    - **Basic:** charging control and monitoring.
    - **Advanced:** adds the SOC settings and SOC/finish-time sensors.

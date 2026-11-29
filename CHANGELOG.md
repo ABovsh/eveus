@@ -23,6 +23,32 @@
 - **Blueprint "Resume charging when the grid returns" lifted any Stop Charging, also after a voltage sensor blip or a Home Assistant restart.** It now lifts only a stop that came on while the grid was gone. **Grid is back above** is now 181–250 V; existing automations keep their value.
 - **Blueprints "Stop charging when the grid is gone" and "Stop charging on low house battery" tried once.** They now check again every 5 minutes, also after a Home Assistant restart during an outage, report a missing sensor or switches of two different chargers, and the low-battery one ignores a battery % outside 0–100.
 - **Blueprint "Charging session notification" wrote 0 for values the charger did not report.** It now writes "—", and the cost has two decimals.
+- **REVE: Stop Charging and One Charge became unavailable when schedules and tariffs could not be read**, and the SOC limit then could not stop. They now follow every reading of the charger, and one unreadable schedule no longer discards the readings.
+- **REVE: when a schedule window closed during a charge, the finish event said `stopped`.** It now says `schedule`, like Not Charging Reason.
+- **REVE: Last Session Min and Max Voltage were missing after a Home Assistant restart with the charger off.** They are created from the remembered firmware.
+- **After a Home Assistant restart with the charger off, the device page showed firmware Unknown.** It keeps the real firmware and model until the charger answers.
+- **A charging current change of exactly 0.2 A was not shown.** It is shown now.
+- **A charger that was off since Home Assistant started was polled every 30 s instead of 60 s.** It is polled every 60 s.
+- **Session Cost statistics could miss a session after a replug Home Assistant did not see.** A new statistics period now starts when the session clock starts over.
+- **REVE: forecasts followed the last session's energy while only the older status page answered.** They now wait for a measured value.
+- **REVE: the charger's old Eveus login was sent with every request after an update to REVE.** It is no longer sent.
+- **Reconfigure, reauthentication and repair reset an entry name you had given.** Your name is kept.
+- **Reauthentication failed for entries added before version 1.0.** It works now.
+- **Setup accepted a charger model below the charger's current, and the entry then had no readings.** Setup now says the model is wrong.
+- **REVE: a current or clock change could throw away schedules that had just been read.** Only a schedule change does that now.
+- **REVE: a limit value set while the limit was off was reported as kept even when it could not be saved.** The change is now refused.
+- **REVE: Force Refresh did nothing for a minute after a failed read.** It reads the charger at once.
+- **Out-of-range schedule times from the charger could stall the cost estimate.** They are ignored.
+- **Card: a confirmation or Turn off button could act on a changed state or on another charger.** It acts on what it shows.
+- **Card: a refused Charging Current change showed no message.** It does now.
+- **Card: turning a REVE schedule day on or off could undo days changed in the charger's app.** Only the day you tap changes.
+- **Card: after removing the last charger and adding one again, dashboards lost the card until a restart.** The card is registered again.
+- **Card: removed or disabled entities left empty sections until the page was reloaded**, and REVE was shown as Eveus after a restart with the charger off. Both now follow at once.
+- **Card: for up to 15 minutes after midnight on the 1st, the month line named the wrong month**, and it disappeared while the new month had no data. The names now match the numbers, and last month stays.
+- **Card: durations, ages and dates were shown in different ways**, and 79.6 °C showed as a green 80°. Durations and ages now count days, dates follow one rule, and colours follow the shown number.
+- **Card: Target SOC could not be changed while the charger was offline.** It can now.
+- **Card: Waiting for Schedule · from HH:MM was missing for REVE schedules that do not run every day or are third or later.** It now finds the next start in every enabled schedule.
+- **Card: the time zone hint hid Sync Time, and a drift of exactly 10 minutes counted as bad.** Sync Time stays, and only more than 10 minutes counts; Auto is not offered for a time zone with a fractional hour offset.
 - **The SOC limit sometimes stopped charging again after you resumed it, or missed the next charge after an unplug.** It now stops once per plug-in at your target and applies any higher target you set.
 - **Energy totals could drop to zero after brief power cuts.** A meter now needs three consecutive valid readings below its previous total before Home Assistant treats it as a reset.
 - **Counter A and Counter B could keep showing their old totals after a reset.** They now show the first reset reading, even after a brief connection loss.
