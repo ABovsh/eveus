@@ -510,7 +510,9 @@ def apply_deadband(last: float | None, value, deadband: float):
     """
     if last is None or value is None or value == 0:
         return value
-    return last if abs(value - last) < deadband else value
+    # Rounded first: 8.2 - 8.0 is 0.19999999999999929 in floats, yet it is a
+    # move of exactly 0.2.
+    return last if round(abs(value - last), 9) < deadband else value
 
 
 def calculate_remaining_time(
