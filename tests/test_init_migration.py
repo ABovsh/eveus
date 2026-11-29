@@ -820,6 +820,7 @@ def test_async_remove_entry_hands_its_hass_to_every_cleanup(monkeypatch) -> None
     from custom_components.eveus.meter_guard import METER_STORE_VERSION
     from custom_components.eveus.reve import REVE_LIMIT_STORE_VERSION
     from custom_components.eveus.safety import _SAFETY_STORE_VERSION, POLICIES, safety_store_key
+    from custom_components.eveus.soc_limit import SOC_LIMIT_STORE_VERSION
 
     hass = object()
     stores: list[tuple] = []
@@ -846,6 +847,7 @@ def test_async_remove_entry_hands_its_hass_to_every_cleanup(monkeypatch) -> None
         (hass, _SAFETY_STORE_VERSION, safety_store_key(entry)),
         (hass, METER_STORE_VERSION, "eveus_meters_e1"),
         (hass, REVE_LIMIT_STORE_VERSION, "eveus_reve_limits_e1"),
+        (hass, SOC_LIMIT_STORE_VERSION, "eveus_soc_limit_e1"),
     ]
     assert len(issues) == 6 + len(POLICIES)
     for issue_hass, domain, issue_id in issues:

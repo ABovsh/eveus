@@ -1,0 +1,262 @@
+"""Audit batch B3: the SOC stop's latch, confirmation and event."""
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock
+
+import pytest
+
+from custom_components.eveus import soc_limit
+from test_soc_limit import _calc, _confirm, _make, _updater
+
+
+class _SharedStore:
+    """Home Assistant's ``Store``: one file per key, shared by every instance."""
+
+    files: dict[str, Any] = {}
+
+    def __init__(self, hass: Any, version: int, key: str) -> None:
+        self.key = key
+
+    async def async_load(self) -> Any:
+        return _SharedStore.files.get(self.key)
+
+    async def async_save(self, data: Any) -> None:
+        _SharedStore.files[self.key] = dict(data)
+
+    async def async_remove(self) -> None:
+        _SharedStore.files.pop(self.key, None)
+
+
+@pytest.fixture(autouse=True)
+def _store(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(soc_limit, "Store", _SharedStore)
+    monkeypatch.setattr(_SharedStore, "files", {})
+
+
+def _with_entry(updater):
+    updater.config_entry = SimpleNamespace(entry_id="e1")
+    return updater
+
+
+def _stopped_and_latched(updater):
+    """A controller whose Stop was confirmed at 80 % with the latch stored."""
+    ctrl, scheduled, events = _make(_calc(target=80, initial=20, cap=50, corr=0), updater)
+    asyncio.run(ctrl.async_load())
+    ctrl.set_enabled(True)
+    ctrl.restore_latch()
+    ctrl.process()
+    _confirm(updater)
+    ctrl.process()
+    assert len(events) == 1
+    return ctrl, scheduled, events
+
+
+def _reloaded(updater, *, enabled=True):
+    ctrl, scheduled, events = _make(_calc(target=80, initial=20, cap=50, corr=0), updater)
+    asyncio.run(ctrl.async_load())
+    ctrl.set_enabled(enabled)
+    ctrl.restore_latch()
+    return ctrl, scheduled, events
+
+
+def test_f018_a_resumed_charge_is_not_stopped_again_after_a_reload():
+    updater = _with_entry(_updater(state=4, session_energy=30.0, ev=0))
+    ctrl, _, _ = _stopped_and_latched(updater)
+    asyncio.run(ctrl.async_shutdown())  # the reload tears the controller down
+    updater.data = {**updater.data, "evseEnabled": 0, "sessionEnergy": 31.0, "sessionTime": 900}
+    new, scheduled, events = _reloaded(updater)
+    new.process()
+    new.process()
+    assert scheduled == []
+    assert events == []
+    assert updater.send_command.await_count == 1
+
+
+def test_f018_a_higher_target_after_a_reload_still_stops():
+    updater = _with_entry(_updater(state=4, session_energy=30.0, ev=0))
+    ctrl, _, _ = _stopped_and_latched(updater)
+    asyncio.run(ctrl.async_shutdown())
+    updater.data = {**updater.data, "evseEnabled": 0, "sessionEnergy": 34.5}
+    new, scheduled, _ = _reloaded(updater)
+    new._calc.set_value("target_soc", 85)
+    new.process()
+    assert len(scheduled) == 1
+
+
+def test_f018_unplugging_forgets_the_stored_latch():
+    updater = _with_entry(_updater(state=4, session_energy=30.0, ev=0))
+    ctrl, _, _ = _stopped_and_latched(updater)
+    assert _SharedStore.files
+    updater.data = {"state": 1, "sessionEnergy": 0.0, "evseEnabled": 0, "suspendLimits": 0}
+    ctrl.process()
+    assert _SharedStore.files == {}
+
+
+def test_f018_turning_the_limit_off_forgets_the_stored_latch():
+    updater = _with_entry(_updater(state=4, session_energy=30.0, ev=0))
+    ctrl, _, _ = _stopped_and_latched(updater)
+    ctrl.set_enabled(False)
+    assert _SharedStore.files == {}
+
+
+def test_f018_a_switch_restored_off_discards_the_stored_latch():
+    updater = _with_entry(_updater(state=4, session_energy=30.0, ev=0))
+    _stopped_and_latched(updater)
+    new, _, _ = _reloaded(updater, enabled=False)
+    assert _SharedStore.files == {}
+    assert new._confirmed_target is None
+
+
+def test_f018_a_new_session_while_home_assistant_was_down_stops_again():
+    updater = _with_entry(_updater(state=4, session_energy=30.0, ev=0))
+    updater.data["sessionTime"] = 600
+    _stopped_and_latched(updater)
+    # Home Assistant was down over an unplug and a new plug-in: counters restart.
+    updater.data = {**updater.data, "evseEnabled": 0, "sessionEnergy": 29.0, "sessionTime": 30}
+    new, scheduled, _ = _reloaded(updater)
+    new.process()  # the counters went down against the stored ones: a new session
+    assert new._confirmed_target is None
+    assert len(scheduled) == 1
+
+
+@pytest.mark.parametrize(
+    "stored", ["junk", {"target": "80"}, {"target": True}, {"target": float("nan")}, {"target": 0}, {"target": 101}]
+)
+def test_f018_a_damaged_stored_latch_is_ignored(stored):
+    updater = _with_entry(_updater(state=4, session_energy=30.0, ev=0))
+    _SharedStore.files["eveus_soc_limit_e1"] = stored
+    new, _, _ = _reloaded(updater)
+    assert new._confirmed_target is None
+
+
+def test_f018_unloading_keeps_the_stored_latch():
+    updater = _with_entry(_updater(state=4, session_energy=30.0, ev=0))
+    ctrl, _, _ = _stopped_and_latched(updater)
+    asyncio.run(ctrl.async_shutdown())
+    assert _SharedStore.files["eveus_soc_limit_e1"]["target"] == 80
+
+
+def _lost_reply_updater():
+    """send_command that retries after a timeout, then gives up unanswered."""
+    updater = _with_entry(_updater(state=4, session_energy=30.0, ev=0))
+
+    async def send(_cmd, _val, *, preflight=None, **_kw):
+        for _attempt in range(2):
+            if preflight is not None and not preflight():
+                return False
+        return False
+
+    updater.send_command = AsyncMock(side_effect=send)
+    return updater
+
+
+def test_f104_a_stop_with_a_lost_reply_is_reported_when_the_poll_shows_it_took_effect():
+    updater = _lost_reply_updater()
+    ctrl, _, events = _make(_calc(target=80, initial=20, cap=50, corr=0), updater)
+    ctrl.set_enabled(True)
+    ctrl.process()  # the Stop went out, the reply never came
+    assert ctrl._pending is not None
+    _confirm(updater)
+    ctrl.process()
+    assert [data["target_soc"] for _, data in events] == [80]
+    assert ctrl._confirmed_target == 80
+
+
+def test_f104_an_unanswered_stop_is_sent_again_while_the_charger_keeps_charging():
+    updater = _lost_reply_updater()
+    ctrl, scheduled, events = _make(_calc(target=80, initial=20, cap=50, corr=0), updater)
+    ctrl.set_enabled(True)
+    ctrl.process()
+    ctrl.process()
+    assert len(scheduled) == 2
+    assert events == []
+
+
+def test_f104_a_stop_refused_outright_is_not_kept_for_confirmation():
+    updater = _with_entry(_updater(state=4, session_energy=30.0, ev=0))
+
+    async def refused(_cmd, _val, *, preflight=None, **_kw):
+        assert preflight()  # one attempt, answered with an HTTP 4xx
+        return False
+
+    updater.send_command = AsyncMock(side_effect=refused)
+    ctrl, _, events = _make(_calc(target=80, initial=20, cap=50, corr=0), updater)
+    ctrl.set_enabled(True)
+    ctrl.process()
+    assert ctrl._pending is None
+    _confirm(updater)  # the user stops it from the app
+    ctrl.process()
+    assert events == []
+
+
+def test_f027_a_stop_vetoed_before_the_wire_is_not_credited_to_the_limit():
+    updater = _with_entry(_updater(state=4, session_energy=30.0, ev=0))
+
+    async def vetoed(_cmd, _val, *, preflight=None, **_kw):
+        updater.data = {**updater.data, "evseEnabled": 1}  # stopped from the app
+        assert preflight() is False
+        return False
+
+    updater.send_command = AsyncMock(side_effect=vetoed)
+    ctrl, _, events = _make(_calc(target=80, initial=20, cap=50, corr=0), updater)
+    ctrl.set_enabled(True)
+    ctrl.process()
+    ctrl.process()
+    assert events == []
+    assert ctrl._confirmed_target is None
+
+
+def test_f026_raising_the_target_after_the_stop_took_effect_still_reports_it():
+    updater = _with_entry(_updater(state=4, session_energy=30.0, ev=0))
+    calc = _calc(target=80, initial=20, cap=50, corr=0)
+    ctrl, _, events = _make(calc, updater)
+    ctrl.set_enabled(True)
+    ctrl.process()
+    calc.set_value("target_soc", 90)
+    _confirm(updater)
+    ctrl.process()
+    assert [data["target_soc"] for _, data in events] == [80]
+
+
+def test_f039_the_event_reports_the_exact_target():
+    updater = _with_entry(_updater(state=4, session_energy=32.5, ev=0))
+    ctrl, _, events = _make(_calc(target=82.5, initial=20, cap=50, corr=0), updater)
+    ctrl.set_enabled(True)
+    ctrl.process()
+    _confirm(updater)
+    ctrl.process()
+    assert events[0][1]["target_soc"] == 82.5
+
+
+def test_f034_an_accepted_disable_limits_write_holds_back_a_queued_stop():
+    updater = _with_entry(_updater(state=4, session_energy=30.0, ev=0))
+    ctrl, _, _ = _make(_calc(target=80, initial=20, cap=50, corr=0), updater)
+    ctrl.set_enabled(True)
+    generation = ctrl._generation
+    assert ctrl._stop_still_due(generation) is True
+    ctrl.note_limits_suspended(True)  # accepted, the next poll has not shown it
+    assert ctrl._stop_still_due(generation) is False
+    ctrl.process()  # the poll that shows it ends the interim hold
+    assert ctrl._suspend_write_accepted is False
+
+
+def test_f023_a_replug_missed_after_an_early_stop_is_a_new_plug_in():
+    # Stop at once: the car is already at the target when the session starts.
+    updater = _with_entry(_updater(state=4, session_energy=0.05, ev=0))
+    updater.data["sessionTime"] = 20
+    ctrl, scheduled, events = _make(_calc(target=80, initial=80, cap=50, corr=0), updater)
+    ctrl.set_enabled(True)
+    ctrl.process()
+    _confirm(updater)
+    ctrl.process()
+    assert len(events) == 1
+    # The user resumes and charges on; the counters keep growing.
+    updater.data = {**updater.data, "evseEnabled": 0, "sessionEnergy": 3.0, "sessionTime": 900}
+    ctrl.process()
+    # Unplug and plug-in fall between two polls: a new session at 60 s / 0.1 kWh.
+    updater.data = {**updater.data, "sessionEnergy": 0.1, "sessionTime": 60}
+    ctrl.process()
+    assert len(scheduled) == 2

@@ -1395,7 +1395,9 @@ def test_only_a_higher_target_rearms_the_soc_stop_in_the_same_plug_cycle(target,
     ctrl.process()
 
     raised = target > 80
-    first_events = [80] if confirmed or not raised else []
+    # F026: a Stop that reached the charger is reported for the target it was
+    # sent for, even when Target SOC is raised before the next poll.
+    first_events = [80]
     assert [data["target_soc"] for _, data in events] == first_events
     updater.data.update(state=4, evseEnabled=0, sessionEnergy=34.5, sessionTime=410)
     ctrl.process()

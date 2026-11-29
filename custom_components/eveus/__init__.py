@@ -66,6 +66,7 @@ from .const import (
 from .common_network import EveusUnreachable, EveusUpdater
 from .meter_guard import METER_STORE_VERSION, meter_store_key
 from .reve import REVE_LIMIT_STORE_VERSION, reve_limit_store_key
+from .soc_limit import SOC_LIMIT_STORE_VERSION, soc_limit_store_key
 from .reve import FAMILY_CLASSIC, FAMILY_REVE
 from .issues import (
     BatteryLowTracker,
@@ -963,6 +964,8 @@ async def _finish_setup(
     # (its task is created via hass.async_create_task, which HA does not bind to
     # this entry's lifecycle).
     entry.async_on_unload(soc_limit.async_shutdown)
+    # The SOC switch re-applies the once-per-plug-in latch when it is added.
+    await soc_limit.async_load()
 
     # DataUpdateCoordinator constructed with config_entry already registers
     # async_shutdown on the entry unload lifecycle — no manual registration.
@@ -1036,6 +1039,12 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         await Store(hass, REVE_LIMIT_STORE_VERSION, reve_limit_store_key(entry.entry_id)).async_remove()
     except Exception:  # noqa: BLE001
         _LOGGER.debug("Could not remove REVE limit store for removed entry")
+    try:
+        await Store(
+            hass, SOC_LIMIT_STORE_VERSION, soc_limit_store_key(entry.entry_id)
+        ).async_remove()
+    except Exception:  # noqa: BLE001
+        _LOGGER.debug("Could not remove SOC limit store for removed entry")
 
     await _async_unregister_card(hass, entry.entry_id)
 

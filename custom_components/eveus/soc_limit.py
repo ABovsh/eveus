@@ -13,9 +13,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
+from typing import Any, Final
 
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.helpers.storage import Store
 
 from .reve import FAMILY_REVE
 from .snapshot import EveusSnapshot
@@ -30,6 +33,21 @@ EVENT_SOC_LIMIT_REACHED = "eveus_soc_limit_reached"
 # A drop in ``sessionEnergy`` larger than this (kWh) means the session counter
 # reset — i.e. a new charging session — rather than in-session jitter.
 _SESSION_RESET_EPS_KWH = 0.5
+
+SOC_LIMIT_STORE_VERSION: Final = 1
+
+
+def soc_limit_store_key(entry_id: str) -> str:
+    """The entry-scoped storage key for the once-per-plug-in stop latch."""
+    return f"eveus_soc_limit_{entry_id}"
+
+
+def _stored_number(value: Any) -> float | None:
+    """A finite non-negative number read back from storage, else None."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    number = float(value)
+    return number if math.isfinite(number) and number >= 0 else None
 
 
 def _limits_suspended(snapshot: EveusSnapshot, *, no_master: bool = False) -> bool | None:
@@ -93,6 +111,69 @@ class SocLimitController:
         # touch the latch nor emit a duplicate event.
         self._generation = 0
         self._stop_task: asyncio.Task | None = None
+        # The latch is kept on disk so a restart, or a reload when options are
+        # saved, does not stop again a charge the user deliberately resumed.
+        self._store: Store | None = None
+        self._stored: dict | None = None
+        # A "Disable limits" write the charger accepted but no poll has shown
+        # yet; until one does, the last snapshot still says the limits are on.
+        self._suspend_write_accepted = False
+
+    async def async_load(self) -> None:
+        """Read the persisted latch; it is applied by ``restore_latch``."""
+        entry_id = getattr(getattr(self._updater, "config_entry", None), "entry_id", None)
+        if not isinstance(entry_id, str):
+            return
+        try:
+            self._store = Store(
+                self._hass, SOC_LIMIT_STORE_VERSION, soc_limit_store_key(entry_id)
+            )
+            data = await self._store.async_load()
+        except Exception as err:  # noqa: BLE001
+            # Storage trouble must not block setup; the latch stays in memory.
+            self._store = None
+            _LOGGER.debug("Could not load SOC limit latch: %s", type(err).__name__)
+            return
+        self._stored = data if isinstance(data, dict) else None
+
+    def restore_latch(self) -> None:
+        """Re-apply the persisted latch once the SOC switch state is known.
+
+        Called by the switch after ``set_enabled``: a switch that restored off
+        discards the stored latch, as turning the limit off always does.
+        """
+        data, self._stored = self._stored, None
+        if data is None:
+            return
+        target = _stored_number(data.get("target"))
+        if not self._enabled or target is None or not 0 < target <= 100:
+            self._persist()  # nothing valid to keep: drop the stored latch
+            return
+        self._confirmed_target = target
+        self._pending_energy = _stored_number(data.get("energy"))
+        self._pending_session_time = _stored_number(data.get("session_time"))
+
+    def note_limits_suspended(self, suspended: bool) -> None:
+        """Remember a "Disable limits" write the charger has just accepted."""
+        self._suspend_write_accepted = suspended
+
+    def _persist(self) -> None:
+        """Write (or drop) the latch; one write per change, never per poll."""
+        store = self._store
+        if store is None:
+            return
+        if self._confirmed_target is None:
+            self._hass.async_create_task(store.async_remove())
+            return
+        self._hass.async_create_task(
+            store.async_save(
+                {
+                    "target": self._confirmed_target,
+                    "energy": self._pending_energy,
+                    "session_time": self._pending_session_time,
+                }
+            )
+        )
 
     def set_enabled(self, enabled: bool) -> None:
         """Enable/disable enforcement; re-arm only on an actual change.
@@ -116,14 +197,18 @@ class SocLimitController:
         """
         self._enabled = False
         task = self._stop_task
-        self._rearm()  # bumps the generation and cancels the in-flight task
+        # Unloading must not forget the latch: the next setup restores it.
+        self._rearm(persist=False)  # bumps the generation and cancels the in-flight task
         if task is not None:
             await asyncio.gather(task, return_exceptions=True)
 
-    def _rearm(self, *, keep_confirmed: bool = False) -> None:
+    def _rearm(self, *, keep_confirmed: bool = False, persist: bool = True) -> None:
         """Invalidate any in-flight Stop and optionally keep the confirmed target."""
         if not keep_confirmed:
+            had_latch = self._confirmed_target is not None
             self._confirmed_target = None
+            if had_latch and persist:
+                self._persist()
         self._clear_pending()
         self._stop_attempted = False
         self._generation += 1
@@ -143,6 +228,9 @@ class SocLimitController:
 
     def process(self) -> None:
         """Evaluate the latest successful poll and fire the stop if due."""
+        if self._updater.available and self._updater.last_update_success:
+            # This poll's snapshot already shows any "Disable limits" write.
+            self._suspend_write_accepted = False
         if (
             not self._enabled
             or not self._updater.available
@@ -196,14 +284,12 @@ class SocLimitController:
             if energy_reset or time_reset:
                 self._rearm()
         target = self._calc.target_soc
-        if self._pending is not None and target is not None and target > self._pending[1]:
-            # A late reply for the old target cannot confirm the new one.
-            self._rearm(keep_confirmed=True)
         # Attributable, causal confirmation: we issue Stop only while the charger
         # reports ``evseEnabled == 0`` (below), so a later 1 IS the 0->1 transition
         # our command caused — not a pre-existing/stale 1 and not an unplug (which
         # leaves it 0). Checked before the session-over return so a stop that ends
-        # the session in the same poll is still confirmed.
+        # the session in the same poll is still confirmed, and before a raised
+        # Target SOC can withdraw the token: the Stop was real, for its own target.
         if (
             limits_active
             and self._pending is not None
@@ -212,6 +298,21 @@ class SocLimitController:
             and getattr(self._updater, "stop_readback", True)
         ):
             self._emit_reached(*self._pending)
+        if self._pending is not None and target is not None and target > self._pending[1]:
+            # A late reply for the old target cannot confirm the new one.
+            self._rearm(keep_confirmed=True)
+        if (
+            plugged is True
+            and measured
+            and (self._pending is not None or self._confirmed_target is not None)
+        ):
+            # Follow the counters, so a plug-in missed between polls shows as a
+            # counter that went down against the last poll rather than against
+            # the moment of the Stop.
+            if energy is not None:
+                self._pending_energy = energy
+            if session_time is not None:
+                self._pending_session_time = session_time
         if plugged is False:
             if (
                 self._confirmed_target is not None
@@ -292,6 +393,7 @@ class SocLimitController:
         target = self._calc.target_soc
         if (
             _limits_suspended(snapshot, no_master=self._no_master) is not False
+            or self._suspend_write_accepted
             or snapshot.session_active is not True
             or snapshot.get_int("evseEnabled") != 0
             or energy is None
@@ -320,12 +422,14 @@ class SocLimitController:
         """Latch the exact target and report the confirmed Stop."""
         self._confirmed_target = target
         self._pending = None
+        self._persist()
         self._hass.bus.async_fire(
             EVENT_SOC_LIMIT_REACHED,
             {
                 "device_number": getattr(self._updater, "device_number", 1),
                 "soc": soc,
-                "target_soc": round(target),
+                # The decision used this exact target, so report it unrounded.
+                "target_soc": int(target) if float(target).is_integer() else target,
             },
         )
         _LOGGER.debug("SOC limit confirmed stopped (%s%% >= %s%%)", soc, target)
@@ -370,15 +474,30 @@ class SocLimitController:
         # would otherwise never be re-consulted, and the command below would
         # violate the same stand-down contract process() enforces on every
         # other poll. Re-read the latest data right before POSTing.
-        if _limits_suspended(self._updater.snapshot, no_master=self._no_master) is True:
+        if (
+            _limits_suspended(self._updater.snapshot, no_master=self._no_master) is True
+            or self._suspend_write_accepted
+        ):
             self._clear_pending()
             _LOGGER.debug("SOC-limit Stop aborted: suspendLimits enabled mid-flight")
             return
+        # How many attempts got past the preflight. The command manager only
+        # retries timeouts and 5xx, so a second attempt means the first one may
+        # have reached the charger without a reply coming back; a single
+        # attempt that failed was refused outright (an HTTP 4xx) or never sent.
+        attempts = 0
+
+        def _preflight() -> bool:
+            nonlocal attempts
+            due = self._stop_still_due(generation)
+            attempts += due
+            return due
+
         try:
             # evseEnabled=1 is the Stop command (0 = keep charging); this matches
             # the Stop Charging switch, not the field's misleading name.
             stopped = await self._updater.send_command(
-                "evseEnabled", 1, preflight=lambda: self._stop_still_due(generation)
+                "evseEnabled", 1, preflight=_preflight
             )
         except asyncio.CancelledError:
             raise
@@ -402,9 +521,18 @@ class SocLimitController:
             # Superseded by a re-arm; do not disturb the current epoch.
             return
         if not stopped:
-            # POST rejected: withdraw the provisional token (unless a poll already
-            # confirmed it while the command was in flight) so a later unrelated 1
-            # can't confirm a stop that never happened; the next poll retries.
+            if attempts > 1 and self._pending is not None:
+                # The Stop went out but no reply came back (timeouts to the end
+                # of the retries). It may still have taken effect: keep the
+                # token, so the next poll showing evseEnabled == 1 confirms it
+                # as ours, and re-send while the charger is still charging.
+                self._stop_attempted = True
+                _LOGGER.debug("SOC-limit Stop unanswered; awaiting the next poll")
+                return
+            # Vetoed before the wire or rejected: withdraw the provisional token
+            # (unless a poll already confirmed it while the command was in
+            # flight) so a later unrelated 1 can't confirm a stop that never
+            # happened; the next poll retries.
             self._clear_pending()
             _LOGGER.debug("SOC-limit Stop not accepted; will retry")
             return
