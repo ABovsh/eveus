@@ -75,6 +75,7 @@ class CommandManager:
         self._last_failure: str | None = None
         self._refusal: str | None = None
         self._graphql_write = False
+        self._reply_lost = False
 
     @property
     def consecutive_failures(self) -> int:
@@ -92,6 +93,13 @@ class CommandManager:
         """The reason REVE's limit rules gave when ``last_failure`` is
         ``REVE_REFUSED``, else ``None``."""
         return self._refusal
+
+    @property
+    def reply_lost(self) -> bool:
+        """Whether the last command was sent but its outcome is unknown: no
+        reply after the retries, or cancelled mid-request. The charger may
+        have applied it. A refusal, a rejected request or a veto is not that."""
+        return self._reply_lost
 
     def _should_log_error(self) -> bool:
         """Rate limit error logging."""
@@ -141,6 +149,8 @@ class CommandManager:
             self._last_failure = None
             self._refusal = None
             self._graphql_write = False
+            # Unknown until a reply, a definite rejection or a veto settles it.
+            settled = False
             follow_up: Callable[[], Awaitable[None]] | None = None
             try:
                 last_error: Exception | None = None
@@ -153,16 +163,20 @@ class CommandManager:
                         if follow_up is None:
                             result = await self._post_command(command, value, extra)
                             if isinstance(result, bool):
+                                settled = True
                                 return result
                             # The first write was acknowledged. Any retry
                             # belongs to the follow-up alone.
+                            settled = True
                             follow_up = result
                         await follow_up()
                         follow_up = None
                         self._consecutive_failures = 0
+                        settled = True
                         return True
                     except aiohttp.ClientResponseError as err:
                         if err.status == 401:
+                            settled = True
                             self._consecutive_failures += 1
                             raise ConfigEntryAuthFailed(
                                 "Eveus charger rejected credentials"  # pragma: no mutate - pure exception-message text, no code observes the wording
@@ -171,6 +185,7 @@ class CommandManager:
                         # themselves: don't burn the retry budget on them.
                         if err.status not in (408, 425, 429, 500, 502, 503, 504):
                             last_error = err
+                            settled = True
                             break
                         last_error = err
                         if attempt >= retry_attempts:
@@ -203,6 +218,9 @@ class CommandManager:
             except ConfigEntryAuthFailed:
                 raise
             except Exception as err:
+                # Whatever it was, the charger did not leave this command
+                # half-sent: a refusal is a reply, the rest broke before the wire.
+                settled = True
                 self._consecutive_failures += 1
                 if isinstance(err, ReveCommandUnsupported):
                     self._note_refusal(command)
@@ -214,6 +232,7 @@ class CommandManager:
                     )
                 return False
             finally:
+                self._reply_lost = attempted and not settled
                 if attempted:
                     self._last_command_time = time.monotonic()
                 if follow_up is not None:

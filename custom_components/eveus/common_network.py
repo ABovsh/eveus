@@ -1094,6 +1094,11 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
             self._connection_quality_cache = None
             if self._reve_seen:
                 self._save_reve_limits()
+            if self._command_manager.reply_lost and not self._shutting_down:
+                # Sent, no answer: the charger may have applied it. Read it back,
+                # and take a counter reset's first drop as the reset it may be.
+                self._meter_guard.expect_reset(command)
+                self._schedule_post_command_refresh()
         if success and not self._shutting_down:
             if command == RESTRICTED_MODE_KEY and value == 1 and self.is_legacy_firmware:
                 # Share the accepted command with the three current controls.

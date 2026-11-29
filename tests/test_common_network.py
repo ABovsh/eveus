@@ -447,7 +447,7 @@ def test_send_command_schedules_post_command_refresh_only_after_success() -> Non
         async def failed(command: str, value: object, **kwargs: object) -> bool:
             return False
 
-        updater._command_manager = SimpleNamespace(send_command=successful)
+        updater._command_manager = SimpleNamespace(send_command=successful, reply_lost=False)
 
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(common_network, "async_call_later", fake_call_later)
@@ -464,7 +464,7 @@ def test_send_command_schedules_post_command_refresh_only_after_success() -> Non
 
             # Failure must not schedule anything new or cancel pending timers.
             second_batch = list(updater._pending_refresh_unsubs)
-            updater._command_manager = SimpleNamespace(send_command=failed)
+            updater._command_manager = SimpleNamespace(send_command=failed, reply_lost=False)
             assert await updater.send_command("currentSet", 12) is False
             assert updater._pending_refresh_unsubs == second_batch
 
@@ -1525,7 +1525,7 @@ def test_send_command_defaults_to_retry_enabled(
             received["retry"] = retry
             return True
 
-        updater._command_manager = SimpleNamespace(send_command=fake_send)
+        updater._command_manager = SimpleNamespace(send_command=fake_send, reply_lost=False)
 
         await updater.send_command("currentSet", 16)
 

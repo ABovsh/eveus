@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+from typing import Any
+
 import pytest
 from homeassistant.exceptions import HomeAssistantError
 
@@ -10,6 +12,7 @@ from custom_components.eveus.common_command import CommandManager
 from test_command import _no_sleep, _Response, _Session, _Updater
 from test_meter_baseline import _FakeStore, _updater as _meter_updater  # noqa: F401 (store fixture)
 from test_meter_baseline import _store  # noqa: F401
+from test_reve_firmware import _Charger, _classic_main
 from test_reve_graphql_writes import _known_charging, _switches
 
 # The updater helpers replace the shared ``asyncio.sleep``; keep the real one to yield.
@@ -66,3 +69,119 @@ def test_a_limit_window_closed_while_the_write_waited_keeps_its_reason(monkeypat
 
     asyncio.run(scenario())
     assert not any(path == "/graphql" and body["query"].lstrip().startswith("mutation") for path, body in charger.calls)
+
+
+def _timing_out(charger: _Charger) -> None:
+    real_post = charger.post
+
+    def post(url: str, **kwargs: Any) -> Any:
+        if url.endswith("/pageEvent"):
+            charger.calls.append(("/pageEvent", kwargs.get("data")))
+            raise asyncio.TimeoutError
+        return real_post(url, **kwargs)
+
+    charger.post = post
+
+
+def _classic(monkeypatch, charger: _Charger, **main: Any):
+    charger.main.update(main)
+    updater = _meter_updater(monkeypatch, charger)
+    refreshes: list[bool] = []
+    monkeypatch.setattr(updater, "_schedule_post_command_refresh", lambda: refreshes.append(True))
+    return updater, refreshes
+
+
+def test_a_command_without_a_reply_still_schedules_the_rereads(monkeypatch) -> None:
+    """F050: the charger may have applied a write whose reply was lost."""
+    charger = _Charger(_classic_main())
+    updater, refreshes = _classic(monkeypatch, charger)
+    asyncio.run(updater._async_update_data())
+    _timing_out(charger)
+
+    assert asyncio.run(updater.send_command("currentSet", 10)) is False
+
+    assert refreshes == [True]
+
+
+def test_a_command_the_charger_refused_schedules_no_reread(monkeypatch) -> None:
+    charger = _Charger(_classic_main())
+    updater, refreshes = _classic(monkeypatch, charger)
+    asyncio.run(updater._async_update_data())
+    real_post = charger.post
+    charger.post = lambda url, **kw: _Response(400, "") if url.endswith("/pageEvent") else real_post(url, **kw)
+
+    assert asyncio.run(updater.send_command("currentSet", 10)) is False
+
+    assert refreshes == []
+
+
+def test_a_vetoed_command_schedules_no_reread(monkeypatch) -> None:
+    charger = _Charger(_classic_main())
+    updater, refreshes = _classic(monkeypatch, charger)
+    asyncio.run(updater._async_update_data())
+
+    assert asyncio.run(updater.send_command("currentSet", 10, preflight=lambda: False)) is False
+
+    assert refreshes == []
+
+
+def test_a_cancelled_command_schedules_the_rereads(monkeypatch) -> None:
+    charger = _Charger(_classic_main())
+    updater, refreshes = _classic(monkeypatch, charger)
+    asyncio.run(updater._async_update_data())
+    real_post = charger.post
+
+    class _Hang:
+        async def __aenter__(self):
+            await _yield(3600)
+
+        async def __aexit__(self, *exc):
+            return None
+
+    charger.post = lambda url, **kw: _Hang() if url.endswith("/pageEvent") else real_post(url, **kw)
+
+    async def scenario() -> None:
+        task = asyncio.create_task(updater.send_command("currentSet", 10))
+        for _ in range(5):
+            await _yield(0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(scenario())
+
+    assert refreshes == [True]
+
+
+def test_a_counter_reset_without_a_reply_is_still_expected(monkeypatch) -> None:
+    """F047: the reset may have happened; its first drop is believed at once."""
+    monkeypatch.setattr(_FakeStore, "loaded", {"IEM1": 100, "IEM1_money": 20})
+    charger = _Charger({**_classic_main(), "IEM1": 100, "IEM1_money": 20})
+    updater, refreshes = _classic(monkeypatch, charger)
+    asyncio.run(updater.async_load_meter_baseline())
+    asyncio.run(updater._async_update_data())
+    _timing_out(charger)
+
+    assert asyncio.run(updater.send_command("rstEM1", 0, retry=False)) is False
+    assert refreshes == [True]
+
+    charger.main.update(IEM1=0, IEM1_money=0)
+    asyncio.run(updater._async_update_data())
+    assert updater.snapshot.get("IEM1") == 0
+    assert updater.snapshot.get("IEM1_money") == 0
+
+
+def test_a_permanently_refused_counter_reset_is_not_expected(monkeypatch) -> None:
+    monkeypatch.setattr(_FakeStore, "loaded", {"IEM1": 100, "IEM1_money": 20})
+    charger = _Charger({**_classic_main(), "IEM1": 100, "IEM1_money": 20})
+    updater, _ = _classic(monkeypatch, charger)
+    asyncio.run(updater.async_load_meter_baseline())
+    asyncio.run(updater._async_update_data())
+    real_post = charger.post
+    charger.post = lambda url, **kw: _Response(400, "") if url.endswith("/pageEvent") else real_post(url, **kw)
+
+    assert asyncio.run(updater.send_command("rstEM1", 0, retry=False)) is False
+
+    charger.main.update(IEM1=0, IEM1_money=0)
+    asyncio.run(updater._async_update_data())
+    assert updater.snapshot.get("IEM1") == 100
