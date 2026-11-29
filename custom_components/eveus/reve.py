@@ -1595,7 +1595,8 @@ class ReveApi:
         self._keep_limit_value(key, written / factor if factor != 1 else written)
         if not enabled:
             # The station has no copy to recover after a process restart.
-            await self._updater.async_flush_reve_limits()
+            if not await self._updater.async_flush_reve_limits():
+                raise ReveCommandUnsupported("the new limit value could not be saved")  # pragma: no mutate - message text
 
     async def _limit_enabled(self, field: str) -> bool | None:
         """Whether the station has this limit on right now, as it says itself:

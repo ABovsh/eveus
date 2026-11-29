@@ -219,9 +219,25 @@ def test_a_store_that_cannot_load_is_dropped_and_never_written(monkeypatch) -> N
     charger.station["session"]["energyLimit"] = None
     updater = _started(monkeypatch, charger)
     assert updater._limit_store is None
-    assert _send(updater, "energyLimit", 20000)
+    # F004: a value that cannot be kept is refused, not reported as set.
+    assert not _send(updater, "energyLimit", 20000)
     asyncio.run(updater.async_shutdown())
     assert _SharedStore.writes == []
+
+
+def test_a_failing_write_refuses_a_value_set_while_its_limit_is_off(monkeypatch) -> None:
+    class _Failing(_SharedStore):
+        def async_delay_save(self, data_func: Any, delay: float = 0) -> None:
+            pass  # still waiting to be written
+
+        async def async_save(self, data: Any) -> None:
+            raise OSError("disk full")
+
+    monkeypatch.setattr(common_network, "Store", _Failing)
+    charger, _ = _known_charging(monkeypatch)
+    charger.station["session"]["energyLimit"] = None
+    updater = _started(monkeypatch, charger)
+    assert not _send(updater, "energyLimit", 20000)
 
 
 def test_loaded_values_the_charger_agrees_with_are_not_written_back(monkeypatch) -> None:

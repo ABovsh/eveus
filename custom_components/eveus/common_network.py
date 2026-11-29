@@ -673,25 +673,33 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
 
         store.async_delay_save(written, 1)
 
-    async def async_flush_reve_limits(self) -> None:
+    async def async_flush_reve_limits(self) -> bool:
         """Write unsaved limit values on a local-only edit or unload. A delayed save
         still pending is replaced too: removing the entry deletes the file
         through another ``Store``, which cannot cancel it, so it would land
-        after the removal and leave the file behind."""
+        after the removal and leave the file behind.
+
+        ``False`` when the values could not be written (no storage, or the
+        write failed): a caller that promised the user persistence must say so."""
         store = self._limit_store
         values = self._reve_storage_values()
-        if store is None or (values == self._limits_saved and not self._limits_save_pending):
-            return
+        if store is None:
+            # An entry whose storage did not load cannot keep the value; with no
+            # entry there is nothing to persist to.
+            return self.config_entry is None
+        if values == self._limits_saved and not self._limits_save_pending:
+            return True
         scheduled = self._limits_saved
         try:
             await store.async_save(values)
         except Exception as err:  # noqa: BLE001 - unloading must not fail on storage
             _LOGGER.debug("Could not save the REVE limit values: %s", type(err).__name__)
-            return
+            return False
         # A poll may have scheduled a newer snapshot during the disk write.
         if self._limits_saved is scheduled:
             self._limits_saved = values
             self._limits_save_pending = False
+        return True
 
     async def _persist_meter_reset(self, baseline: dict[str, float]) -> None:
         """Write an accepted reset to storage now, before this poll publishes it.
