@@ -1953,7 +1953,8 @@ class ReveApi:
         return await post_graphql(
             updater.get_session(),
             updater.url_for("/graphql"),
-            auth=updater.basic_auth,
+            # REVE has no password; an Eveus login left in the entry is not sent.
+            auth=None,
             operation=operation,
             document=document,
             variables=variables,

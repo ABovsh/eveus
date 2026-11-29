@@ -2170,6 +2170,9 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         if from_graphql or self._reve_seen or is_reve_payload(new_data):
             if not from_graphql:
                 first = not self._reve_seen
+                # Known at once: a command sent while the first GraphQL read
+                # is in flight must already take REVE's route.
+                self._reve_seen = True
                 new_data = self._reve.from_main(new_data, fallback=not first)
                 if first:
                     new_data = await self._first_reve_measurements(new_data)
