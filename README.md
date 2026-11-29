@@ -288,7 +288,8 @@ provided by another integration.
 3. Without a sensor, set **Initial SOC** by hand before charging.
 
 - The sensor is read once per plug-in, when charging starts. If it is unavailable then, the integration retries and counts the energy already delivered. On REVE it also waits while only `/main` answers: the session energy shown then is the last one read, not a new measurement.
-- A value you enter by hand wins until the next plug-in, including after a reload or when an unavailable car sensor recovers.
+- A value you enter by hand while the car is plugged in wins until the next plug-in, including after a reload or when an unavailable car sensor recovers.
+- A value entered before the car is plugged in is used only if the car sensor gives no reading at the plug-in. The car sensor must report after the plug-in; a reading older than the plug-in is not used.
 - After you pull the connector out and plug it in again, a new initial value is needed.
 - The car's reading is applied before the SOC limit decides whether to Stop.
 - The source and any failed reading are in the `soc_anchor` attribute of **SOC Percent**.
@@ -496,7 +497,7 @@ automation editor to use them without YAML.
 | `eveus_error` | The charger enters the error state | `error_code`, `error_text` |
 | `eveus_car_connected` | The car is connected | — |
 | `eveus_car_disconnected` | The car is disconnected | — |
-| `eveus_soc_limit_reached` | Home Assistant stopped charging at Target SOC | `soc`, `target_soc` |
+| `eveus_soc_limit_reached` | Home Assistant stopped charging at Target SOC | `soc`, `target_soc` (exact, for example `82.5`) |
 
 Session values come from the charger's polls; when the car is unplugged
 during a charge, they may miss the last poll interval. Changes while Home
@@ -795,7 +796,7 @@ Advanced mode provides four `number` entities for SOC settings.
 | Entity ID | Unit | Range | Default | What it gives you |
 | --- | --- | --- | --- | --- |
 | `number.eveus_ev_charger_initial_soc` | % | 0-100, step 1 | 20 | Battery SOC at the start of the current charging session |
-| `number.eveus_ev_charger_target_soc` | % | 0-100, step 5 | 80 | Target battery level for forecasts and the SOC limit |
+| `number.eveus_ev_charger_target_soc` | % | 0-100, step 5 | 80 | Target battery level for forecasts and the SOC limit; 0 sets no stop |
 | `number.eveus_ev_charger_battery_capacity` | kWh | 10-160, step 1 | 50 | EV battery capacity |
 | `number.eveus_ev_charger_soc_correction` | % | 0-20, step 0.5 | 7.5 | Charging loss correction |
 | `sensor.eveus_ev_charger_soc_energy` | kWh | - | - | Estimated energy currently in the EV battery |
