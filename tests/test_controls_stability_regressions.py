@@ -121,7 +121,7 @@ async def test_queued_energy_limit_rechecks_the_r3018_write_scale(monkeypatch):
     await _poll(updater, session, energyLimit=5, verFWMain="GRM070A-R3.01.8")
     number = _number(updater, "energyLimit")
 
-    async with updater._command_manager._lock.hold(1):
+    async with updater._command_manager._lock:
         task = asyncio.create_task(number.async_set_native_value(10))
         await asyncio.sleep(0)
         assert not task.done()

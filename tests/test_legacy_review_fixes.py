@@ -252,7 +252,7 @@ async def test_queued_energy_limit_is_not_sent_in_the_wrong_units(monkeypatch):
     await _poll(updater, session, energyLimit=10)
     entity = _number(updater, "energyLimit")
     session.calls.clear()
-    async with updater._command_manager._lock.hold(1):
+    async with updater._command_manager._lock:
         task = asyncio.create_task(entity.async_set_native_value(10))
         await asyncio.sleep(0)
         assert not task.done()
@@ -314,7 +314,7 @@ async def test_queued_current_above_a_new_16_a_cap_is_not_sent(monkeypatch, key,
     await _confirm(updater, session)
     entity = _number(updater, key)
     session.calls.clear()
-    async with updater._command_manager._lock.hold(1):
+    async with updater._command_manager._lock:
         task = asyncio.create_task(entity.async_set_native_value(25))
         await asyncio.sleep(0)
         await _poll(updater, session, restricted_mode=1)
@@ -330,7 +330,7 @@ async def test_queued_current_within_the_cap_is_still_sent(monkeypatch, key, wir
     await _poll(updater, session, restricted_mode=0)
     await _confirm(updater, session)
     entity = _number(updater, key)
-    async with updater._command_manager._lock.hold(1):
+    async with updater._command_manager._lock:
         task = asyncio.create_task(entity.async_set_native_value(12))
         await asyncio.sleep(0)
         await _poll(updater, session, restricted_mode=1)

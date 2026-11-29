@@ -50,9 +50,9 @@ def test_queued_follow_write_rechecks_current_intent_at_the_wire(change) -> None
         queued = asyncio.Event()
         acquire = manager._lock.acquire
 
-        async def queued_acquire(priority=1):
+        async def queued_acquire():
             queued.set()
-            await acquire(priority)
+            await acquire()
 
         manager._lock.acquire = queued_acquire
         for _ in range(TIME_ZONE_FOLLOW_POLLS):
@@ -586,9 +586,9 @@ def test_a_queued_manual_zone_respects_following_enabled_before_transmission(ena
         queued = asyncio.Event()
         acquire = manager._lock.acquire
 
-        async def queued_acquire(priority=1):
+        async def queued_acquire():
             queued.set()
-            await acquire(priority)
+            await acquire()
 
         manager._lock.acquire = queued_acquire
         task = asyncio.create_task(select.async_select_option("+5"))
