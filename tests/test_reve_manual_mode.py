@@ -380,7 +380,7 @@ def test_older_reve_is_not_told_to_leave(monkeypatch: pytest.MonkeyPatch) -> Non
 def test_outside_manual_mode_nothing_more_is_written(monkeypatch: pytest.MonkeyPatch) -> None:
     charger, updater = _in_manual_mode(monkeypatch, reve._COMMAND_START, flag=False)
     assert _send(updater, "evseEnabled", 0) is True
-    assert _inputs(charger) == [{"chargingCommand": 1}]
+    assert _inputs(charger) == []
 
 
 def test_a_read_alone_never_leaves_manual_mode(monkeypatch: pytest.MonkeyPatch) -> None:

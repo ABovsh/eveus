@@ -399,6 +399,9 @@ SETTINGS_QUERY: Final = _station_query(_SCHEDULE_FIELDS + _RATE_FIELDS + """
 # The schedules alone, re-read right before a schedule write.
 SCHEDULES_QUERY: Final = _station_query(_SCHEDULE_FIELDS)
 CHARGING_COMMAND_QUERY: Final = _station_query("chargingCommand")
+# The command and the station's own manual-mode flag, read right before
+# leaving manual mode.
+MANUAL_MODE_QUERY: Final = _station_query("chargingCommand\n            chargingManualControl")
 
 MEASUREMENTS_RETRY_SECONDS: Final = 60
 
@@ -1601,7 +1604,10 @@ class ReveApi:
         if held and command == _COMMAND_STOP:
             await self._write_charging_command(_COMMAND_CHARGE_NOW)
             return None
-        await self._write_charging_command(_COMMAND_START)
+        # A command already at 1 (an earlier try of this release, or the app's
+        # Resume) is not written over what the app may do next.
+        if command != _COMMAND_START:
+            await self._write_charging_command(_COMMAND_START)
         return self._leave_manual_mode
 
     async def set_one_charge(self, value: Any) -> Callable[[], Awaitable[None]] | None:
@@ -1651,8 +1657,18 @@ class ReveApi:
         without unplugging, as on Eveus firmware (Anton, 2026-10-23). Only
         REVE_PLUS 1.0.3 can be told to; older REVE stays in manual mode until
         the car is unplugged. Never done on a read alone: the app's Pause then
-        Resume also leaves both off, and its user expects the charge to go on."""
-        if not (self.manual_mode.supported and self.manual_mode.on):
+        Resume also leaves both off, and its user expects the charge to go on.
+
+        The station is asked right before, on every attempt: the app may have
+        put it in manual mode, or Paused or started "ignore schedule", since
+        the last poll. Only a station that is in manual mode with the command
+        at 1 is told to leave."""
+        if not self.manual_mode.supported:
+            return
+        station = await self._station(MANUAL_MODE_QUERY)
+        command = station.get("chargingCommand")
+        self._note_charging_command(command)
+        if command != _COMMAND_START or station.get(_MANUAL_CONTROL) is not True:
             return
         await self._mutate({_MANUAL_CONTROL: False})
         self.manual_mode.left()
@@ -1660,7 +1676,20 @@ class ReveApi:
     async def _write_charging_command(self, command: int, *, one_charge_held: bool = False) -> None:
         self._charging_write = None
         try:
-            await self._mutate({"chargingCommand": command})
+            try:
+                await self._mutate({"chargingCommand": command})
+            except (aiohttp.ClientError, asyncio.TimeoutError) as err:
+                if isinstance(err, aiohttp.ClientResponseError):
+                    raise  # the station answered: with an error, not with silence
+                # A reply that never came says nothing about the station: ask
+                # it. A command it holds is a write done, not to be repeated
+                # over what the app may have set since.
+                try:
+                    confirmed = await self._fetch_charging_command() == command
+                except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+                    confirmed = False
+                if not confirmed:
+                    raise
         finally:
             self._charging_write = object()
         self.manual_mode.command(command)

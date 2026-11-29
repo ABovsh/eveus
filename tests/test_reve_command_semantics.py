@@ -171,3 +171,99 @@ def test_one_charge_off_with_a_lost_start_reply_and_a_failed_exit_is_partial(
     assert lost
     assert charger.charging_command == 1
     assert updater.last_command_failure == REVE_RELEASE_PARTIAL
+
+
+# ---------------------------------------------------------------------------
+# F053, F054, F058, F105: the release re-reads the station, never the latch
+# ---------------------------------------------------------------------------
+
+
+def _manual_exits(charger: Any) -> list[dict[str, Any]]:
+    return [change for change in _inputs(charger) if "chargingManualControl" in change]
+
+
+def test_a_start_with_a_lost_reply_is_confirmed_by_a_read_not_written_twice(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # F053: the station took the Start, only the reply was lost. A Pause
+    # pressed in the app a moment later must not be overwritten by a repeat.
+    charger, updater = _in_manual_mode(monkeypatch, 2)
+    real_post = charger.post
+    lost = []
+    paused = []
+
+    def post(url: str, **kwargs: Any) -> Any:
+        body = _graphql_body(kwargs) if url.endswith("/graphql") else {}
+        if (body.get("variables") or {}).get("input") == {"chargingCommand": 1} and not lost:
+            real_post(url, **kwargs)
+            lost.append(True)
+            raise _asyncio.TimeoutError
+        reply = real_post(url, **kwargs)
+        if lost and not paused and url.endswith("/graphql"):
+            paused.append(True)
+            charger.charging_command = 2  # the app's Pause, right after the read
+        return reply
+
+    charger.post = post
+
+    assert _send(updater, "evseEnabled", 0) is True
+
+    starts = [change for change in _inputs(charger) if change.get("chargingCommand") == 1]
+    assert len(starts) == 1
+    assert charger.charging_command == 2
+
+
+def test_a_start_that_never_arrived_is_written_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    charger, updater = _in_manual_mode(monkeypatch, 2)
+    real_post = charger.post
+    dropped = []
+
+    def post(url: str, **kwargs: Any) -> Any:
+        body = _graphql_body(kwargs) if url.endswith("/graphql") else {}
+        if (body.get("variables") or {}).get("input") == {"chargingCommand": 1} and not dropped:
+            dropped.append(True)
+            raise _asyncio.TimeoutError
+        return real_post(url, **kwargs)
+
+    charger.post = post
+
+    assert _send(updater, "evseEnabled", 0) is True
+    assert charger.charging_command == 1
+
+
+def test_the_exit_from_manual_mode_is_not_written_after_an_app_pause(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # F054: the exit failed once; during the pause before the retry the app's
+    # Pause (or "ignore schedule") changed the command.
+    charger, updater = _in_manual_mode(monkeypatch, 2)
+    real_post = charger.post
+    failures = []
+
+    def post(url: str, **kwargs: Any) -> Any:
+        body = _graphql_body(kwargs) if url.endswith("/graphql") else {}
+        if "chargingManualControl" in ((body.get("variables") or {}).get("input") or {}):
+            charger.calls.append(("/graphql", body))
+            failures.append(True)
+            charger.charging_command = 2  # the app's Pause
+            return _Response(500, "Server has encountered an unexpected error")
+        return real_post(url, **kwargs)
+
+    charger.post = post
+
+    _send(updater, "evseEnabled", 0)
+
+    assert len(failures) == 1
+    assert charger.station["chargingManualControl"] is True
+
+
+def test_the_exit_follows_the_station_not_the_latch(monkeypatch: pytest.MonkeyPatch) -> None:
+    # F058, F105: the app's Pause then Resume (or "ignore schedule") put the
+    # station in manual mode after the last poll; the latch still says normal.
+    charger, updater = _in_manual_mode(monkeypatch, 1, flag=False)
+    assert updater.reve_manual_mode is False
+    charger.station["chargingManualControl"] = True
+
+    assert _send(updater, "evseEnabled", 0) is True
+
+    assert _manual_exits(charger) == [{"chargingManualControl": False}]

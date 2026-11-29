@@ -472,6 +472,8 @@ class _Charger:
                 "chargingCommand": self.charging_command,
                 "session": self.station.get("session"),
             }
+            if "chargingManualControl" in self.station:
+                station["chargingManualControl"] = self.station["chargingManualControl"]
             return _Response(200, {"data": {"stationData": {
                 key: value for key, value in station.items() if key in body["query"]
             }}})
