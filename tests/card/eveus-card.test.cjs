@@ -1392,7 +1392,7 @@ test('Last Session Duration reads in whatever unit the user picked for it',()=>{
   // 2 h stored as 1.9999999 h is still 2h 0m, not 1h 59m.
   const two=setupAll({sections:['session'],charging:false,over:{...unplugged,
     last_session_duration:['sensor.lsd',1.9999999,{unit_of_measurement:'h'}]}});
-  assert.match(two.html(),/data-more-info="last_session_duration"[^]*>2h 0m</);
+  assert.match(two.html(),/data-more-info="last_session_duration"[^]*>2h 00m</);
 });
 test('while plugged in, the Session row carries the active tariff price',()=>{
   const x=setupAll({sections:['session'],over:{active_rate_cost:['sensor.rate',2.16,{unit_of_measurement:'₴/kWh',rate_name:'Rate 2'}]}});
@@ -3461,4 +3461,40 @@ test('F102: with no statistics yet for the new month, last month is still shown'
   await x.card._fetchMonth();
   assert.match(x.html(), /class="hist-month"[^]*hist-month-prev">November 182/);
   assert.doesNotMatch(x.html(), /hist-month-cur/);
+});
+
+// ---------- F103: one text for the same duration, age, date and safety colour ----------
+test('F103: a live and a finished session over a day read the same, as the integration writes it', () => {
+  const live = setupAll({sections:['session'], over:{session_time:['sensor.stime','1d 02h 05m']}}).html();
+  assert.match(live, /data-more-info="session_time"[^]*>1d 02h 05m</);
+  const last = setupAll({sections:['session'], charging:false, over:{last_session_energy:['sensor.lse',15.5,{unit_of_measurement:'kWh'}],
+    last_session_duration:['sensor.lsd',93900,{unit_of_measurement:'s'}], car_connected:['binary_sensor.car','off']}}).html();
+  assert.match(last, /data-more-info="last_session_duration"[^]*>1d 02h 05m</);
+  const short = setupAll({sections:['session'], charging:false, over:{last_session_energy:['sensor.lse',15.5,{unit_of_measurement:'kWh'}],
+    last_session_duration:['sensor.lsd',18300,{unit_of_measurement:'s'}], car_connected:['binary_sensor.car','off']}}).html();
+  assert.match(short, /data-more-info="last_session_duration"[^]*>5h 05m</);
+});
+test('F103: an age past a day is counted in days', () => {
+  const t = setupAll({sections:['status']}).card._t;
+  assert.equal(t.ago(50), '50m ago'); assert.equal(t.ago(119), '1h ago'); assert.equal(t.ago(60 * 50), '2d ago');
+  const uk = setupAll({sections:['status'], language:'uk'}).card._t;
+  assert.equal(uk.ago(60 * 50), '2 дн тому'); assert.equal(uk.ago(5 * 60), '5 год тому');
+});
+test('F103: the last session and the status date a moment by one rule, with the year once it is not this one', () => {
+  const x = setupAll({sections:['session'], charging:false});
+  const at = new Date(Date.now() - 400 * 86400000);
+  assert.match(x.card._stamp(at).text, new RegExp(`\\b${at.getFullYear()}\\b`));
+  const recent = new Date(Date.now() - 20 * 86400000);
+  if (recent.getFullYear() === new Date().getFullYear()) assert.doesNotMatch(x.card._stamp(recent).text, /\b20\d\d\b/);
+  const finished = new Date(Date.now() - 3 * 86400000).toISOString();
+  const last = setupAll({sections:['session'], charging:false, over:{last_session_energy:['sensor.lse',15.5,{unit_of_measurement:'kWh',finished_at:finished}], car_connected:['binary_sensor.car','off']}});
+  assert.ok(last.html().includes(`<small>${last.card._stamp(new Date(finished)).text}</small>`), last.html().match(/session-label[^]*?<\/span>/)?.[0]);
+});
+test('F103: the safety colour judges the number that is shown', () => {
+  const warm = setupSafety({box:79.6, plug:79.4, leak:29.6, conn:60.4});
+  const html = warm.card.shadowRoot.innerHTML;
+  assert.match(html, /safety-value bad">80°/, '79.6 is shown as 80° and is judged as 80');
+  assert.match(html, /safety-value good">79°/);
+  assert.match(html, /safety-value bad">30<small>mA/);
+  assert.match(html, /safety-value bad">60<small>%/);
 });

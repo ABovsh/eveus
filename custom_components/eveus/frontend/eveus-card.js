@@ -57,11 +57,12 @@ const haptic = (type) => {
     if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') window.dispatchEvent(new CustomEvent('haptic', {detail: type}));
   } catch { /* no haptics here */ }
 };
-// "5h 31m" from seconds, the integration's own duration text.
+// "5h 31m" / "1d 02h 05m" from seconds: the integration's own duration text, so a live and a finished session read alike.
 const minutesOf = (hm) => Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3, 5));
 const hms = (seconds) => {
-  const h = Math.floor(seconds / 3600), m = Math.floor((seconds % 3600) / 60);
-  return h ? `${h}h ${m}m` : `${m}m`;
+  const d = Math.floor(seconds / 86400), h = Math.floor((seconds % 86400) / 3600), m = Math.floor((seconds % 3600) / 60);
+  const two = (n) => String(n).padStart(2, '0');
+  return d ? `${d}d ${two(h)}h ${two(m)}m` : h ? `${h}h ${two(m)}m` : `${m}m`;
 };
 // A duration sensor's value in whole seconds, in whatever unit the user set it to show.
 const DURATION_SECONDS = {ms: 0.001, s: 1, min: 60, h: 3600, d: 86400};
@@ -152,7 +153,7 @@ const I18N = {
       current: 'Charging current', adaptive: 'Adaptive charging', session: 'Session', limits: 'Charging limits', history: 'History', safety: 'Safety',
       schedules: 'Schedules', time: 'Charger clock'},
     offline: 'Offline', stopped: 'Stopped', error: 'Error', stateTitle: 'Charger state',
-    ago: (m) => m < 60 ? `${m}m ago` : `${Math.floor(m / 60)}h ago`,
+    ago: (m) => m < 60 ? `${m}m ago` : m < 1440 ? `${Math.floor(m / 60)}h ago` : `${Math.floor(m / 1440)}d ago`,
     ocpp: 'OCPP', ocppTitle: 'Connect to OCPP', one: 'One charge', oneTitle: 'One charge: ignore limits for this session',
     stop: 'Stop', stopTitle: 'Stop charging', sure: 'Sure?', tapAgain: 'Tap again', tapResume: 'Tap to resume', tapStop: 'Tap to stop', on: 'On', off: 'Off',
     battery: 'Battery', est: 'est.', inBattery: 'in battery', toTarget: 'To target', target: 'Target', finish: 'Finish',
@@ -219,7 +220,7 @@ const I18N = {
       current: 'Струм заряджання', adaptive: 'Адаптивне заряджання', session: 'Сесія', limits: 'Ліміти заряджання', history: 'Лічильники', safety: 'Безпека',
       schedules: 'Розклади', time: 'Годинник станції'},
     offline: "Немає зв'язку", stopped: 'Зупинено', error: 'Помилка', stateTitle: 'Стан станції',
-    ago: (m) => m < 60 ? `${m} хв тому` : `${Math.floor(m / 60)} год тому`,
+    ago: (m) => m < 60 ? `${m} хв тому` : m < 1440 ? `${Math.floor(m / 60)} год тому` : `${Math.floor(m / 1440)} дн тому`,
     ocpp: 'OCPP', ocppTitle: 'Підключення до OCPP', one: 'Один заряд', oneTitle: 'Один заряд: без лімітів для цієї сесії',
     stop: 'Стоп', stopTitle: 'Зупинити заряджання', sure: 'Точно?', tapAgain: 'Ще раз', tapResume: 'Відновити', tapStop: 'Зупинити', on: 'Увімк', off: 'Вимк',
     battery: 'Батарея', est: 'оцін.', inBattery: 'у батареї', toTarget: 'До цілі', target: 'Ціль', finish: 'Завершення',
@@ -1059,11 +1060,12 @@ class EveusCard extends HTMLElement {
     const groundOk = groundState === 'Connected';
     const protectionKnown = ['on', 'off'].includes(this._state('ground_protection')?.state);
     const protectionOn = this._limitOn('ground_protection');
-    const tempCls = (value) => value === null ? '' : value >= SAFETY_TEMP_HIGH_C ? 'bad' : 'good';
+    // Judged as shown: the tiles print whole numbers, and 79.6 reads "80".
+    const tempCls = (value) => value === null ? '' : Math.round(value) >= SAFETY_TEMP_HIGH_C ? 'bad' : 'good';
     // Leakage is shown for information on every firmware: no colour, no part in
     // the tint. The charger's own trip (a fault state) is the alarm (issue #25).
     const leakCls = '';
-    const connCls = conn === null ? '' : conn <= SAFETY_CONN_QUALITY_BAD_PCT ? 'bad' : 'good';
+    const connCls = conn === null ? '' : Math.round(conn) <= SAFETY_CONN_QUALITY_BAD_PCT ? 'bad' : 'good';
     const groundCls = groundKnown ? (groundOk ? 'good' : 'bad') : '';
     const protectionCls = protectionKnown ? (protectionOn ? 'good' : 'bad') : '';
     const anyKnown = box !== null || plug !== null || groundKnown || protectionKnown;
@@ -1814,7 +1816,8 @@ class EveusCard extends HTMLElement {
       const hm = this._hm(date), fmt = (o) => new Intl.DateTimeFormat(uk ? 'uk' : 'en-GB', {...o, ...zone}).format(date);
       if (days <= 0) return {text: hm, today: true};
       if (days === 1) return {text: `${this._t.yesterday} ${hm}`, today: false};
-      return {text: `${days < 7 ? fmt({weekday: 'short'}) : fmt({day: 'numeric', month: 'short'})} ${hm}`, today: false};
+      const older = days >= 7, otherYear = older && fmt({year: 'numeric'}) !== new Intl.DateTimeFormat(uk ? 'uk' : 'en-GB', {year: 'numeric', ...zone}).format(new Date(Date.now()));
+      return {text: `${older ? fmt({day: 'numeric', month: 'short', ...(otherYear ? {year: 'numeric'} : {})}) : fmt({weekday: 'short'})} ${hm}`, today: false};
     } catch {
       return {text: this._hm(date), today: true};
     }
@@ -2096,7 +2099,7 @@ class EveusCard extends HTMLElement {
     if (e === null) return null;
     const c = this._num('last_session_cost'), s = secondsOf(this._num('last_session_duration'), this._state('last_session_duration'));
     const at = this._state('last_session_energy')?.attributes?.finished_at;
-    const when = at && !Number.isNaN(Date.parse(at)) ? this._when(new Date(at)) : '';
+    const when = at && !Number.isNaN(Date.parse(at)) ? this._stamp(new Date(at)).text : '';
     const shows = (item) => this._shows('session', item);
     // REVE records the lowest and highest mains voltage of each session: one tile, "221–231 V".
     const lows = ['last_session_min_voltage', 'last_session_max_voltage'].map((key) => (this._ids[key] ? this._num(key) : null));
@@ -2111,16 +2114,6 @@ class EveusCard extends HTMLElement {
     return `<section class="sl session last" aria-label="${t.lastSession}">
       <ha-icon icon="mdi:history"></ha-icon><span class="label session-label">${t.lastSession}${when ? `<small>${when}</small>` : ''}</span><div class="info-row session-row">${items}</div>
     </section>`;
-  }
-  // "Sun 15:21" within the week, "20 Sep" before it, in Home Assistant's zone and the card's language.
-  _when(date) {
-    const tz = this._hass?.config?.time_zone, days = (Date.now() - date.getTime()) / 86400000, recent = days >= 0 && days < 6;
-    try {
-      const d = new Intl.DateTimeFormat(langOf(this._config, this._hass) === 'uk' ? 'uk' : 'en-GB', {...(recent ? {weekday: 'short'} : {day: 'numeric', month: 'short'}), ...(tz ? {timeZone: tz} : {})}).format(date);
-      return recent ? `${d} ${this._hm(date)}` : d;
-    } catch {
-      return this._hm(date);
-    }
   }
   // ---- Status while charging: why it is slower than set, or the power and current (and finish when nothing else shows it). ----
   _chargingNote() {
