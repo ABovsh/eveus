@@ -206,7 +206,8 @@ def _weekdays(updater: Any, **msg: Any) -> MagicMock:
     with _devices({}):
         asyncio.run(eveus._async_reve_schedule_weekdays(
             _ws_hass({"e1": updater}), connection,
-            {"id": 9, "type": "eveus/reve_schedule_weekdays", "schedule": 2, "weekdays": [5, 1], **msg},
+            {"id": 9, "type": "eveus/reve_schedule_weekdays", "schedule": 2,
+             **({} if "weekday" in msg or "weekdays" in msg else {"weekdays": [5, 1]}), **msg},
         ))
     return connection
 
@@ -529,12 +530,23 @@ def test_the_card_sends_one_day_and_hears_the_days_the_charger_now_has() -> None
     connection.send_result.assert_called_once_with(9, {"weekdays": [1, 2, 5]})
 
 
-def test_the_days_command_takes_the_whole_set_or_one_day_not_both_or_neither() -> None:
+def test_the_days_command_schema_is_a_plain_mapping() -> None:
+    # Home Assistant 2026.10 builds the message schema from a dict: a wrapped
+    # validator (vol.All) breaks the integration's import there.
     schema = eveus._ws_reve_schedule_weekdays._ws_schema
     base = {"id": 1, "type": "eveus/reve_schedule_weekdays", "schedule": 1}
     schema({**base, "weekdays": [1]})
     schema({**base, "weekday": 3, "on": True})
-    for bad in ({**base}, {**base, "weekdays": [1], "weekday": 3, "on": True}, {**base, "weekday": 3},
-                {**base, "weekday": 7, "on": True}):
-        with pytest.raises(Exception):
-            schema(bad)
+    with pytest.raises(Exception):
+        schema({**base, "weekday": 7, "on": True})
+
+
+@pytest.mark.parametrize(
+    "msg",
+    [{}, {"weekdays": [1], "weekday": 3, "on": True}, {"weekday": 3}, {"on": True}],
+)
+def test_the_days_command_takes_the_whole_set_or_one_day_not_both_or_neither(msg) -> None:
+    updater = _fake_updater()
+    connection = _weekdays(updater, **({"weekdays": []} if not msg else msg))
+    assert updater.sent == []
+    assert connection.send_error.call_args[0][1] == "invalid_format"

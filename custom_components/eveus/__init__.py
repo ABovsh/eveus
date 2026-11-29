@@ -420,6 +420,9 @@ async def _async_reve_schedule_weekdays(
     if updater.firmware_family != FAMILY_REVE:
         connection.send_error(msg["id"], "not_supported", "Only REVE schedules have days of the week")
         return
+    if not _one_form_of_days(msg):
+        connection.send_error(msg["id"], "invalid_format", "Send either weekdays, or weekday with on")
+        return
     # One changed day is applied to the list read right before the write; the whole set is the older form.
     change = WeekdayChange(msg["weekday"], msg["on"]) if "weekday" in msg else None
     days = sorted(set(msg.get("weekdays") or ()))
@@ -445,27 +448,23 @@ async def _async_reve_schedule_weekdays(
     connection.send_result(msg["id"], {"weekdays": days})
 
 
-def _one_form_of_days(msg: dict[str, Any]) -> dict[str, Any]:
+def _one_form_of_days(msg: dict[str, Any]) -> bool:
     """The whole set of days, or one day with on/off: exactly one of the two."""
-    if ("weekdays" in msg) == ("weekday" in msg) or ("weekday" in msg) != ("on" in msg):
-        raise vol.Invalid("send either weekdays, or weekday with on")
-    return msg
+    return ("weekdays" in msg) != ("weekday" in msg) and ("weekday" in msg) == ("on" in msg)
 
 
+# A plain mapping: Home Assistant builds the message schema from a dict, and
+# a wrapped validator (vol.All) breaks the import on 2026.10. The one-of-two
+# rule is checked by the handler.
 _ws_reve_schedule_weekdays = websocket_api.websocket_command(
-    vol.All(
-        vol.Schema(
-            {
-                vol.Required("type"): "eveus/reve_schedule_weekdays",
-                vol.Optional("device_id"): str,
-                vol.Required("schedule"): vol.In((1, 2)),
-                vol.Optional("weekdays"): [vol.All(int, vol.Range(min=0, max=6))],
-                vol.Optional("weekday"): vol.All(int, vol.Range(min=0, max=6)),
-                vol.Optional("on"): bool,
-            }
-        ),
-        _one_form_of_days,
-    )
+    {
+        vol.Required("type"): "eveus/reve_schedule_weekdays",
+        vol.Optional("device_id"): str,
+        vol.Required("schedule"): vol.In((1, 2)),
+        vol.Optional("weekdays"): [vol.All(int, vol.Range(min=0, max=6))],
+        vol.Optional("weekday"): vol.All(int, vol.Range(min=0, max=6)),
+        vol.Optional("on"): bool,
+    }
 )(websocket_api.async_response(_async_reve_schedule_weekdays))
 
 

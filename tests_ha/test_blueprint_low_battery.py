@@ -12,7 +12,6 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
-from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
@@ -314,8 +313,9 @@ async def test_a_missing_sensor_is_reported_at_start(hass):
     hass.set_state(CoreState.not_running)
     await _setup(hass, battery_voltage=VOLT)
     assert create == []
-    hass.set_state(CoreState.running)
-    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    # Start the way Home Assistant does: automations are armed by a startup
+    # job (2026.10 and later), and a start trigger fires at STARTED.
+    await hass.async_start()
     await _settle()
     assert len(create) == 1
 

@@ -15,7 +15,6 @@ from urllib.parse import parse_qs
 
 import pytest
 from freezegun.api import FrozenDateTimeFactory
-from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
@@ -312,8 +311,9 @@ async def test_stop_a_second_outage_waits_its_own_five_minutes(hass, clock):
 async def _start_home_assistant(hass: HomeAssistant, *automations: dict) -> None:
     hass.set_state(CoreState.not_running)  # automations wait for the start to finish
     await _setup(hass, *automations)
-    hass.set_state(CoreState.running)
-    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    # Start the way Home Assistant does: automations are armed by a startup
+    # job (2026.10 and later), and a start trigger fires at STARTED.
+    await hass.async_start()
     await _settle(hass)
 
 
