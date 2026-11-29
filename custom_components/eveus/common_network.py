@@ -1628,7 +1628,12 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
 
         # One miss is retried quickly, so it is answered inside the grace
         # windows; a second miss is an outage and keeps the ordinary cadence.
-        if self._consecutive_failures == 1:
+        # A charger that has not answered since setup has no reading to keep
+        # inside a grace period: the offline cadence from the first miss.
+        if not self._ever_succeeded:
+            self._interval_before_retry = None
+            self._set_update_interval(OFFLINE_UPDATE_INTERVAL)
+        elif self._consecutive_failures == 1:
             self._interval_before_retry = self.update_interval
             self._set_update_interval(FIRST_FAILURE_RETRY_INTERVAL)
         elif self._interval_before_retry is not None:
