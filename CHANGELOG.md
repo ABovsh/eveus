@@ -18,6 +18,16 @@
 - **A SOC stop could reach the charger right after Disable all limits was accepted.** It now waits for the next reading.
 - **Initial SOC: a value typed before the car was plugged in kept the car sensor from being read.** The car sensor is now read at every plug-in; the typed value is used only if the car sensor gives no reading, and a car reading older than the plug-in is not used.
 - **The car SOC sensor list offered this integration's own sensors.** They are no longer listed.
+- **REVE: One Charge could cancel Stop Charging, because REVE keeps both in one setting.** Stop Charging now always outranks One Charge: One Charge turned on during a stop starts the charge when the stop is turned off.
+- **REVE: Turning off Stop Charging or One Charge could undo a Pause made in the charger's app, or leave the charger in manual mode.** Home Assistant now checks the charger first and leaves manual mode only when the charger is in it.
+- **REVE: A new limit value could switch back on a limit just turned off in the app.** The value now follows the limit's state on the charger.
+- **REVE: The manual-mode message for limits said only to replug the connector.** On REVE_PLUS 1.0.3 and later it also says to turn off Stop Charging and One Charge.
+- **REVE: Adaptive Mode offered Power, which REVE rejects.** It is no longer offered.
+- **REVE: The Time, Energy and Cost limits accepted 0, which could not be turned on.** They now start at one step.
+- **REVE: A failed check after turning a limit off could show an error, and an unreadable reply or a permanent HTTP error said the interface was not answering.** Each now gives its own message.
+- **Blueprint "Resume charging when the grid returns" lifted any Stop Charging, also after a voltage sensor blip or a Home Assistant restart.** It now lifts only a stop that came on while the grid was gone. **Grid is back above** is now 181–250 V; existing automations keep their value.
+- **Blueprints "Stop charging when the grid is gone" and "Stop charging on low house battery" tried once.** They now check again every 5 minutes, also after a Home Assistant restart during an outage, report a missing sensor or switches of two different chargers, and the low-battery one ignores a battery % outside 0–100.
+- **Blueprint "Charging session notification" wrote 0 for values the charger did not report.** It now writes "—", and the cost has two decimals.
 - **The SOC limit sometimes stopped charging again after you resumed it, or missed the next charge after an unplug.** It now stops once per plug-in at your target and applies any higher target you set.
 - **Energy totals could drop to zero after brief power cuts.** A meter now needs three consecutive valid readings below its previous total before Home Assistant treats it as a reset.
 - **Counter A and Counter B could keep showing their old totals after a reset.** They now show the first reset reading, even after a brief connection loss.

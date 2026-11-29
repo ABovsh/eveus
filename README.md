@@ -408,7 +408,8 @@ When your inverter's battery stays below a threshold for two minutes, turns on
 **Stop Charging**. This is the charger's own Stop command; its power stays on.
 
 - **It does not resume charging.** Turn **Stop Charging** off yourself, with your own automation or with [Resume charging when the grid returns](#resume-charging-when-the-grid-returns). On REVE firmware a stop also starts [manual mode](#manual-mode).
-- **It acts when the battery drops below the threshold.** If the battery is already low when you create the automation, or you turn **Stop Charging** off while it stays low, the automation stops charging again only after the battery rises above the threshold and drops below it.
+- **It acts when the battery drops below the threshold, and checks again every 5 minutes for up to two hours.** If Stop Charging is off while the battery stays low, including after you turn it off, it is turned on again.
+- **A sensor that the chosen Stop when needs but is not selected is reported** in a notification when Home Assistant starts or automations reload.
 - **A sensor without a number never stops the charge,** for example one that reads `unavailable`.
 - **The voltage is compared in volts** whatever unit the sensor shows: V, mV or kV. A sensor without a unit counts as volts.
 
@@ -437,7 +438,9 @@ an inverter; a charger without backup power switches off with the grid.
 - **The voltage is compared in volts** whatever unit the sensor shows: V, mV or kV. A sensor without a unit counts as volts; one with another unit counts as no reading.
 - **It does not resume charging.** Add the next blueprint for that.
 - **While One Charge is on, it stops nothing,** so you can charge from the battery on purpose.
-- **It acts when the reading changes.** If the grid goes while Home Assistant is off, or the sensor is already missing when Home Assistant starts, nothing is stopped until the sensor reads a grid and loses it again.
+- **It checks again every 5 minutes while the grid stays gone** and turns Stop Charging on again if it is off, unless One Charge is on.
+- **After a Home Assistant restart during an outage** it acts at once on a reading below the threshold; a sensor that is still `unavailable` at start stops charging after it has read low for 5 minutes.
+- **If the Stop Charging and One Charge switches belong to different chargers,** a notification says so.
 - **On REVE firmware a stop also starts** [manual mode](#manual-mode).
 
 **You need:** a sensor with device class `voltage` that measures the grid before the inverter and reads low or `unavailable` during an outage. The inverter's output and this charger's **Voltage** do not fit: behind an inverter they stay normal during an outage. Check the sensor once during a real outage.
@@ -461,9 +464,9 @@ car charges; with none set, charging starts at once. It does not stop charging:
 use it with the previous blueprint, the low-battery blueprint or your own
 automation.
 
-- **It lifts any Stop Charging that is on at that moment,** including one you turned on by hand. To keep such a stop, turn this automation off.
-- **While One Charge is on, it changes nothing.** Stop Charging then stays on until the next time the grid returns.
-- **It acts when the grid returns.** A Home Assistant restart with the grid present lifts nothing, and neither does turning Stop Charging on while the grid is present. If the grid returns while Home Assistant is off, Stop Charging stays on until the next outage ends or you turn it off.
+- **It lifts only a Stop Charging that came on while the grid was gone,** including one you turned on by hand during the outage. A stop turned on earlier, or with the grid present (by hand, by the low-battery blueprint or by the SOC limit), stays on.
+- **While One Charge is on, it changes nothing.** Stop Charging then stays on until you turn it off.
+- **A restart or a sensor that drops out for a moment lifts nothing.** If Home Assistant starts while the grid is still gone, it waits for the grid. If the grid returns while Home Assistant is off, Stop Charging stays on until you turn it off.
 - **On REVE before REVE_PLUS 1.0.3,** [manual mode](#manual-mode) stays on after the stop is lifted, so schedules and limits apply only after the connector is pulled out of the car.
 - **The car may not take current after a pause.** If it does not, pull the connector out of the car and plug it back in.
 
@@ -476,7 +479,7 @@ automation.
 | Field | What to enter |
 | --- | --- |
 | Grid voltage sensor | The sensor described above |
-| Grid is back above (V) | 100–250. Default: 190 |
+| Grid is back above (V) | 181–250. Default: 190. Keep it above **No grid below** of the stop blueprint |
 | The charger's "Stop Charging" switch | The **Stop Charging** switch of your charger |
 | The charger's "One Charge" switch | The **One Charge** switch of your charger |
 
@@ -604,6 +607,7 @@ The **Manual Mode** sensor shows the mode the charger reports, and the card show
 
 #### Other differences
 
+- **Stop Charging outranks One Charge.** REVE keeps both in one setting, so One Charge turned on while Stop Charging is on is remembered and starts the charge when you turn Stop Charging off.
 - **Adaptive Mode** has Off, Voltage and Auto; REVE has no Power option.
 - **Schedule 1** and **Schedule 2** are the first two schedules in the charger's app. Their days of the week are changed on the card; the days set in the app are kept. The card also lists the other schedules and the tariffs set up in the app, for viewing only. Schedules and tariffs changed in the app appear in Home Assistant within about five minutes.
 - Changing a schedule's weekdays requires Home Assistant control permission for its enable switch. The card lists the schedules and tariffs only to users who may read both schedule switches.
