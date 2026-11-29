@@ -150,3 +150,13 @@ def test_every_blueprint_has_an_import_button_in_both_readmes(path: Path, readme
         "my.home-assistant.io/redirect/blueprint_import/?blueprint_url="
         f"https%3A%2F%2Fgithub.com%2FABovsh%2Feveus%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Feveus%2F{path.name}"
     ) in text
+
+
+def test_grid_thresholds_cannot_overlap() -> None:
+    """Audit F014: no voltage may be both "grid gone" and "grid back"."""
+    stop = yaml_util.load_yaml(BLUEPRINT_DIR / "stop_on_no_grid.yaml")["blueprint"]["input"]
+    resume = yaml_util.load_yaml(BLUEPRINT_DIR / "resume_on_grid_return.yaml")["blueprint"]["input"]
+    gone_up_to = stop["threshold"]["selector"]["number"]["max"]
+    back_from = resume["threshold"]["selector"]["number"]["min"]
+    assert gone_up_to < back_from
+    assert stop["threshold"]["default"] < resume["threshold"]["default"]
