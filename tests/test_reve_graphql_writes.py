@@ -137,8 +137,10 @@ def test_one_charge_is_the_apps_start_command_that_ignores_the_schedule(
     assert _send(updater, "oneCharge", 1) is True
     assert _send(updater, "oneCharge", 0) is True
 
-    assert charger.paths() == ["/graphql", "/graphql", "/graphql"]
-    assert charger.calls[1][1]["query"] == reve.CHARGING_COMMAND_QUERY
+    # Each switch reads the command first: Stop outranks One Charge, and the
+    # app may have changed the command since the last poll.
+    assert charger.paths() == ["/graphql"] * 4
+    assert [body["query"] for _, body in charger.calls][::2] == [reve.CHARGING_COMMAND_QUERY] * 2
     assert _inputs(charger) == [{"chargingCommand": 0}, {"chargingCommand": 1}]
 
 

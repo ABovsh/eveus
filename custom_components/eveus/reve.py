@@ -500,6 +500,9 @@ class ReveExtras:
     # The price in effect as the station reports it (REVE_PLUS 1.0.3); None
     # when it does not.
     active_rate: float | None = None
+    # One Charge asked for while Stop holds the command: the station has one
+    # field for both, so Home Assistant remembers it for the Stop's release.
+    one_charge_held: bool = False
 
 
 def _bool(value: Any) -> bool:
@@ -869,7 +872,10 @@ def normalize_reve_payload(
                 payload["activeTarifName"] = extras.rates[active - 1]["name"]
         if extras.charging_command is not None:
             payload[STOP_COMMAND] = int(extras.charging_command == _COMMAND_STOP)
-            payload[ONE_CHARGE_COMMAND] = int(extras.charging_command == _COMMAND_CHARGE_NOW)
+            payload[ONE_CHARGE_COMMAND] = int(
+                extras.charging_command == _COMMAND_CHARGE_NOW
+                or (extras.charging_command == _COMMAND_STOP and extras.one_charge_held)
+            )
     unsupported = frozenset(key for key in FIELD_KEYS if key not in payload)
     return payload, unsupported
 
@@ -1133,6 +1139,8 @@ class ReveApi:
         self._writes_in_flight = 0
         self._measure_mark: int | None = None  # pragma: no mutate - any non-int start fails _read_current alike
         self._charging_write: object | None = object()
+        # One Charge asked for while Stop holds the command (see ReveExtras).
+        self._one_charge_held = False
         self._measured_command_mark: object | None = None
         self._measured_command: int | None = None
         self.manual_mode = ManualMode()
@@ -1429,7 +1437,11 @@ class ReveApi:
         extras = self._extras
         if extras is None or type(command) is not int or command not in _CHARGING_COMMANDS:
             return
-        self._extras = replace(extras, charging_command=command)
+        if command != _COMMAND_STOP:
+            self._one_charge_held = False
+        self._extras = replace(
+            extras, charging_command=command, one_charge_held=self._one_charge_held
+        )
 
     def route(
         self, command: str
@@ -1571,30 +1583,56 @@ class ReveApi:
 
     async def set_stop(self, value: Any) -> Callable[[], Awaitable[None]] | None:
         """Stop (1) or release (0) charging the way the vendor app does; a
-        release also leaves manual mode where the station can be told to."""
+        release also leaves manual mode where the station can be told to.
+
+        Stop outranks One Charge: a Stop over a One Charge keeps it for the
+        release, which then goes back to charging now."""
         if _bool(value):
-            await self._write_charging_command(_COMMAND_STOP)
+            extras = self._extras
+            held = self._one_charge_held or (
+                extras is not None and extras.charging_command == _COMMAND_CHARGE_NOW
+            )
+            await self._write_charging_command(_COMMAND_STOP, one_charge_held=held)
             return None
-        if await self._read_charging_command() == _COMMAND_CHARGE_NOW:
+        held = self._one_charge_held
+        command = await self._read_charging_command()
+        if command == _COMMAND_CHARGE_NOW:
+            return None
+        if held and command == _COMMAND_STOP:
+            await self._write_charging_command(_COMMAND_CHARGE_NOW)
             return None
         await self._write_charging_command(_COMMAND_START)
         return self._leave_manual_mode
 
     async def set_one_charge(self, value: Any) -> Callable[[], Awaitable[None]] | None:
         """Charge now, ignoring the schedules, the way the vendor app's Start
-        does (0); off releases it (1). Stop shares the command, so off leaves
-        a stopped charge stopped and writes nothing unless it is known to be 0."""
-        if _bool(value):
+        does (0); off releases it (1). Stop shares the command and outranks
+        it: while Stopped, On and off only change what the Stop's release
+        goes back to, and nothing is written."""
+        on = _bool(value)
+        command = await self._read_charging_command()
+        if on:
+            if command == _COMMAND_STOP:
+                self._hold_one_charge(True)
+                return None
             await self._write_charging_command(_COMMAND_CHARGE_NOW)
             return None
+        if command == _COMMAND_STOP:
+            self._hold_one_charge(False)
+            return None
         # An app Pause between polls takes precedence over turning One Charge off.
-        command = await self._read_charging_command()
         if command == _COMMAND_CHARGE_NOW:
             await self._write_charging_command(_COMMAND_START)
             return self._leave_manual_mode
         if command == _COMMAND_START:
             await self._leave_manual_mode()
         return None
+
+    def _hold_one_charge(self, held: bool) -> None:
+        self._one_charge_held = held
+        extras = self._extras
+        if extras is not None:
+            self._extras = replace(extras, one_charge_held=held)
 
     async def _read_charging_command(self) -> int:
         command = await self._fetch_charging_command()
@@ -1619,18 +1657,21 @@ class ReveApi:
         await self._mutate({_MANUAL_CONTROL: False})
         self.manual_mode.left()
 
-    async def _write_charging_command(self, command: int) -> None:
+    async def _write_charging_command(self, command: int, *, one_charge_held: bool = False) -> None:
         self._charging_write = None
         try:
             await self._mutate({"chargingCommand": command})
         finally:
             self._charging_write = object()
         self.manual_mode.command(command)
+        self._one_charge_held = one_charge_held and command == _COMMAND_STOP
         extras = self._extras
         if extras is not None:
             # A successful write says nothing about the schedules/rates age
             # or read health. Reasserted controls must not postpone their poll.
-            self._extras = replace(extras, charging_command=command)
+            self._extras = replace(
+                extras, charging_command=command, one_charge_held=self._one_charge_held
+            )
 
     async def write_schedule(self, command: str, value: Any) -> None:
         # Read right before writing: the list is replaced whole, and the app
@@ -1701,7 +1742,9 @@ class ReveApi:
         }
 
     def _store(self, extras: ReveExtras) -> None:
-        self._extras = extras
+        if extras.charging_command not in (None, _COMMAND_STOP):
+            self._one_charge_held = False
+        self._extras = replace(extras, one_charge_held=self._one_charge_held)
         self._fetched_at = time.monotonic()
         self._retry_at = 0.0  # pragma: no mutate - any value below the monotonic clock is equivalent
         self._last_error = None
