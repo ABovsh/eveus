@@ -57,6 +57,8 @@ mode: restart
 variables:
   voltage: !input voltage_sensor
   limit: !input threshold
+  stop_entity: !input stop_switch
+  one_charge_entity: !input one_charge_switch
 
 trigger_variables:
   voltage: !input voltage_sensor
@@ -97,6 +99,23 @@ conditions:
       {% endif %}
 
 actions:
+  # The One Charge switch is only a safeguard if it is the same charger's.
+  - if:
+      - condition: template
+        value_template: "{{ device_id(stop_entity) != device_id(one_charge_entity) }}"
+    then:
+      - action: persistent_notification.create
+        data:
+          title: "{{ this.attributes.friendly_name }}"
+          notification_id: "eveus_chargers_{{ this.entity_id }}"
+          message: >-
+            The Stop Charging switch and the One Charge switch belong to
+            different devices. Open the automation, pick both switches of the
+            same charger, and save it.
+    else:
+      - action: persistent_notification.dismiss
+        data:
+          notification_id: "eveus_chargers_{{ this.entity_id }}"
   # Held for five minutes so a grid that comes and goes cannot restart the
   # charge. A sensor with no number is not a grid, so it never lifts the stop.
   - wait_for_trigger:

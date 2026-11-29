@@ -58,6 +58,8 @@ max_exceeded: silent
 variables:
   voltage: !input voltage_sensor
   limit: !input threshold
+  stop_entity: !input stop_switch
+  one_charge_entity: !input one_charge_switch
 
 trigger_variables:
   voltage: !input voltage_sensor
@@ -105,6 +107,23 @@ conditions:
       {{ trigger.id != 'started' or (volts is not none and volts < limit | float) }}
 
 actions:
+  # The One Charge switch is only a safeguard if it is the same charger's.
+  - if:
+      - condition: template
+        value_template: "{{ device_id(stop_entity) != device_id(one_charge_entity) }}"
+    then:
+      - action: persistent_notification.create
+        data:
+          title: "{{ this.attributes.friendly_name }}"
+          notification_id: "eveus_chargers_{{ this.entity_id }}"
+          message: >-
+            The Stop Charging switch and the One Charge switch belong to
+            different devices. Open the automation, pick both switches of the
+            same charger, and save it.
+    else:
+      - action: persistent_notification.dismiss
+        data:
+          notification_id: "eveus_chargers_{{ this.entity_id }}"
   # While the grid stays gone, make sure the stop is on: One Charge may have
   # been turned off, the charger may have been away, or a stop that was on
   # before the outage may have been lifted since. The state is read again

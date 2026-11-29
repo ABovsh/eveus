@@ -53,6 +53,9 @@ async def _setup(hass: HomeAssistant, *automations: dict):
     target.mkdir(parents=True, exist_ok=True)
     for name in (STOP_BLUEPRINT, RESUME_BLUEPRINT):
         shutil.copy(BLUEPRINT_DIR / name, target / name)
+    if not hass.services.has_service("persistent_notification", "create"):
+        assert await async_setup_component(hass, "persistent_notification", {})
+    async_mock_service(hass, "persistent_notification", "dismiss")
     assert await async_setup_component(hass, "automation", {"automation": list(automations)})
     await hass.async_block_till_done()
 
@@ -653,3 +656,62 @@ async def test_grid_threshold_is_volts_in_any_sensor_unit(hass, freezer, bluepri
     acted = (on if stopping else off)
     assert bool(acted) is acts
     assert (off if stopping else on) == []
+
+
+# --- Audit F063: the two switches must belong to one charger -------------------
+
+
+def _register_switches(hass: HomeAssistant, stop_device: str, one_charge_device: str) -> None:
+    from homeassistant.helpers import device_registry as dr
+    from homeassistant.helpers import entity_registry as er
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    entry = MockConfigEntry(domain="test")
+    entry.add_to_hass(hass)
+    devices = dr.async_get(hass)
+    registry = er.async_get(hass)
+    for name, entity, device in (
+        ("stop", STOP, stop_device),
+        ("one_charge", ONE_CHARGE, one_charge_device),
+    ):
+        device_id = devices.async_get_or_create(
+            config_entry_id=entry.entry_id, identifiers={("test", device)}
+        ).id
+        registry.async_get_or_create(
+            "switch", "test", name, suggested_object_id=entity.split(".")[1],
+            config_entry=entry, device_id=device_id,
+        )
+
+
+@pytest.mark.parametrize("blueprint", [STOP_BLUEPRINT, RESUME_BLUEPRINT])
+async def test_switches_of_two_chargers_are_reported(hass, clock, blueprint):
+    create = async_mock_service(hass, "persistent_notification", "create")
+    on, off = _services(hass)
+    _register_switches(hass, "charger-a", "charger-b")
+    await _state(hass)
+    await _setup(hass, _use(blueprint))
+    if blueprint == STOP_BLUEPRINT:
+        await _set(hass, VOLTAGE, 0)
+    else:
+        await _stop_in_outage(hass)
+        await _set(hass, VOLTAGE, 230)
+    await clock.advance(hass, JUST_OVER)
+    assert len(create) == 1
+    assert "One Charge" in create[0].data["message"]
+    assert (_targets(on) if blueprint == STOP_BLUEPRINT else _targets(off)).count(STOP) >= 1
+
+
+@pytest.mark.parametrize("blueprint", [STOP_BLUEPRINT, RESUME_BLUEPRINT])
+async def test_switches_of_one_charger_are_not_reported(hass, clock, blueprint):
+    create = async_mock_service(hass, "persistent_notification", "create")
+    _services(hass)
+    _register_switches(hass, "charger-a", "charger-a")
+    await _state(hass)
+    await _setup(hass, _use(blueprint))
+    if blueprint == STOP_BLUEPRINT:
+        await _set(hass, VOLTAGE, 0)
+    else:
+        await _stop_in_outage(hass)
+        await _set(hass, VOLTAGE, 230)
+    await clock.advance(hass, JUST_OVER)
+    assert create == []
