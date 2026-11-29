@@ -7,11 +7,13 @@ blueprint:
     cloud involved.
 
 
-    Use a voltage sensor on the grid side of the inverter. It lifts any Stop
-    Charging that is on when the grid returns, including one you turned on by
-    hand; to keep such a stop, turn this automation off. While One Charge is on,
-    nothing is changed. This does not stop charging; for that, add "Eveus — stop
-    charging when the grid is gone" or your own automation.
+    Use a voltage sensor on the grid side of the inverter. It lifts only a Stop
+    Charging that came on while the grid was gone: one turned on earlier, or
+    with the grid present (by hand, by the low-battery blueprint or by a SOC
+    limit), stays on. A Stop turned on during an outage by hand is lifted too.
+    While One Charge is on, nothing is changed. This does not stop charging; for
+    that, add "Eveus — stop charging when the grid is gone" or your own
+    automation.
   domain: automation
   source_url: https://github.com/ABovsh/eveus/blob/main/blueprints/automation/eveus/resume_on_grid_return.yaml
   input:
@@ -25,10 +27,13 @@ blueprint:
             device_class: voltage
     threshold:
       name: Grid is back above (V)
+      description: >-
+        Keep it above the "No grid below" value of the stop blueprint, so a
+        reading cannot count as both grid gone and grid back.
       default: 190
       selector:
         number:
-          min: 100
+          min: 181
           max: 250
           unit_of_measurement: "V"
           mode: box
@@ -47,35 +52,76 @@ blueprint:
             domain: switch
             integration: eveus
 
-mode: single
+mode: restart
+
+variables:
+  voltage: !input voltage_sensor
+  limit: !input threshold
 
 trigger_variables:
   voltage: !input voltage_sensor
   limit: !input threshold
 
 triggers:
-  # Held for five minutes so a grid that comes and goes cannot restart the
-  # charge. A sensor with no number is not a grid, so it never lifts the stop.
+  # The wait below starts when the Stop comes on (or Home Assistant starts)
+  # while the grid is not present, and only then. A grid sensor's own dropout
+  # or a restart never lifts a Stop that came on for another reason.
+  - trigger: state
+    entity_id: !input stop_switch
+    from: "off"
+    to: "on"
+    id: stopped
+  - trigger: homeassistant
+    event: start
+    id: started
+
+conditions:
+  - condition: state
+    entity_id: !input stop_switch
+    state: "on"
   # The reading is converted to volts from the sensor's unit (none means V); a
-  # unit that is not a voltage has no number.
-  - trigger: template
+  # unit that is not a voltage has no number. A Stop turned on while the sensor
+  # has no number counts as turned on without a grid; at start only a real
+  # reading below the threshold does, because a sensor that is still loading
+  # says nothing about the grid.
+  - condition: template
     value_template: >-
       {% set scale = {'V': 1, 'mV': 0.001, 'μV': 0.000001, 'µV': 0.000001, 'kV': 1000, 'MV': 1000000} %}
       {% set unit = state_attr(voltage, 'unit_of_measurement') or 'V' %}
       {% set raw = states(voltage) %}
-      {% set volts = (raw | float) * scale[unit] if is_number(raw) and unit in scale else none %}
-      {{ volts is not none and volts > limit | float }}
-    for: "00:05:00"
+      {% set volts = ((raw | float) * scale[unit]) | round(3) if is_number(raw) and unit in scale else none %}
+      {% if trigger.id == 'started' %}
+      {{ volts is not none and volts <= limit | float }}
+      {% else %}
+      {{ volts is none or volts <= limit | float }}
+      {% endif %}
 
-conditions:
+actions:
+  # Held for five minutes so a grid that comes and goes cannot restart the
+  # charge. A sensor with no number is not a grid, so it never lifts the stop.
+  - wait_for_trigger:
+      - trigger: template
+        value_template: >-
+          {% set scale = {'V': 1, 'mV': 0.001, 'μV': 0.000001, 'µV': 0.000001, 'kV': 1000, 'MV': 1000000} %}
+          {% set unit = state_attr(voltage, 'unit_of_measurement') or 'V' %}
+          {% set raw = states(voltage) %}
+          {% set volts = ((raw | float) * scale[unit]) | round(3) if is_number(raw) and unit in scale else none %}
+          {{ volts is not none and volts > limit | float }}
+        for: "00:05:00"
+        id: grid_back
+      # Someone lifted the Stop already: nothing is left to do.
+      - trigger: state
+        entity_id: !input stop_switch
+        to: "off"
+        id: lifted
+  - condition: template
+    value_template: "{{ wait.trigger is not none and wait.trigger.id == 'grid_back' }}"
   - condition: state
     entity_id: !input stop_switch
     state: "on"
   - condition: state
     entity_id: !input one_charge_switch
     state: "off"
-
-actions:
   - action: switch.turn_off
     target:
       entity_id: !input stop_switch

@@ -7,6 +7,7 @@ end, so the blueprints are proven against the integration's own entities.
 """
 from __future__ import annotations
 
+import asyncio
 import shutil
 from datetime import timedelta
 from pathlib import Path
@@ -14,7 +15,8 @@ from urllib.parse import parse_qs
 
 import pytest
 from freezegun.api import FrozenDateTimeFactory
-from homeassistant.core import HomeAssistant
+from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
+from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.setup import async_setup_component
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import (
@@ -71,15 +73,28 @@ def _targets(calls) -> list[str]:
     ]
 
 
+async def _settle(hass: HomeAssistant) -> None:
+    """Let pending events run. A blueprint run that waits for the grid is a running
+    task, so ``async_block_till_done`` would wait for it as well."""
+    for _ in range(30):
+        await asyncio.sleep(0)
+
+
 async def _set(hass: HomeAssistant, entity: str, state: object) -> None:
     hass.states.async_set(entity, str(state))
-    await hass.async_block_till_done()
+    await _settle(hass)
 
 
 async def _state(hass: HomeAssistant, *, volt: object = 230, stop: str = "off", one_charge: str = "off") -> None:
     await _set(hass, VOLTAGE, volt)
     await _set(hass, STOP, stop)
     await _set(hass, ONE_CHARGE, one_charge)
+
+
+async def _stop_in_outage(hass: HomeAssistant, reading: object = 0) -> None:
+    """The grid goes and the Stop switch comes on, as the no-grid blueprint would do it."""
+    await _set(hass, VOLTAGE, reading)
+    await _set(hass, STOP, "on")
 
 
 class _Clock:
@@ -91,7 +106,7 @@ class _Clock:
     async def advance(self, hass: HomeAssistant, delta: timedelta) -> None:
         self._freezer.tick(delta)
         async_fire_time_changed(hass, dt_util.utcnow())
-        await hass.async_block_till_done()
+        await _settle(hass)
 
 
 @pytest.fixture
@@ -201,8 +216,9 @@ async def test_stop_does_not_fire_for_a_sensor_already_missing_at_startup(hass, 
 @pytest.mark.parametrize("reading", ["190.1", "230", "253"])
 async def test_resume_turns_off_stop_charging_after_five_minutes_of_grid(hass, clock, reading):
     on, off = _services(hass)
-    await _state(hass, volt=0, stop="on")
+    await _state(hass)
     await _setup(hass, _use(RESUME_BLUEPRINT))
+    await _stop_in_outage(hass)
     await _set(hass, VOLTAGE, reading)
     await clock.advance(hass, JUST_UNDER)
     assert off == []
@@ -214,8 +230,9 @@ async def test_resume_turns_off_stop_charging_after_five_minutes_of_grid(hass, c
 @pytest.mark.parametrize("reading", ["0", "150", "190", "unavailable", "unknown", "no reading"])
 async def test_resume_needs_a_voltage_above_the_threshold(hass, clock, reading):
     _, off = _services(hass)
-    await _state(hass, volt=0, stop="on")
+    await _state(hass)
     await _setup(hass, _use(RESUME_BLUEPRINT))
+    await _stop_in_outage(hass)
     await _set(hass, VOLTAGE, reading)
     await clock.advance(hass, HOLD * 2)
     assert off == []
@@ -223,8 +240,9 @@ async def test_resume_needs_a_voltage_above_the_threshold(hass, clock, reading):
 
 async def test_resume_threshold_is_configurable(hass, clock):
     _, off = _services(hass)
-    await _state(hass, volt=0, stop="on")
+    await _state(hass)
     await _setup(hass, _use(RESUME_BLUEPRINT, threshold=210))
+    await _stop_in_outage(hass)
     await _set(hass, VOLTAGE, 205)
     await clock.advance(hass, JUST_OVER)
     assert off == []
@@ -236,8 +254,9 @@ async def test_resume_threshold_is_configurable(hass, clock):
 @pytest.mark.parametrize("dip", ["0", "150", "unavailable"])
 async def test_resume_a_dip_restarts_the_five_minutes(hass, clock, dip):
     _, off = _services(hass)
-    await _state(hass, volt=0, stop="on")
+    await _state(hass)
     await _setup(hass, _use(RESUME_BLUEPRINT))
+    await _stop_in_outage(hass)
     await _set(hass, VOLTAGE, 230)
     await clock.advance(hass, JUST_UNDER)
     await _set(hass, VOLTAGE, dip)
@@ -251,8 +270,9 @@ async def test_resume_a_dip_restarts_the_five_minutes(hass, clock, dip):
 
 async def test_resume_leaves_stop_on_while_one_charge_is_on(hass, clock):
     on, off = _services(hass)
-    await _state(hass, volt=0, stop="on", one_charge="on")
+    await _state(hass, one_charge="on")
     await _setup(hass, _use(RESUME_BLUEPRINT))
+    await _stop_in_outage(hass)
     await _set(hass, VOLTAGE, 230)
     await clock.advance(hass, JUST_OVER)
     assert on == []
@@ -267,8 +287,9 @@ async def test_resume_sends_nothing_when_not_stopped_or_the_charger_is_away(
     hass, clock, stop, one_charge,
 ):
     _, off = _services(hass)
-    await _state(hass, volt=0, stop=stop, one_charge=one_charge)
+    await _state(hass, volt=0, one_charge=one_charge)
     await _setup(hass, _use(RESUME_BLUEPRINT))
+    await _set(hass, STOP, stop)
     await _set(hass, VOLTAGE, 230)
     await clock.advance(hass, JUST_OVER)
     assert off == []
@@ -291,13 +312,88 @@ async def test_resume_does_not_lift_a_stop_turned_on_while_the_grid_is_present(h
     assert off == []
 
 
-async def test_resume_lifts_a_stop_after_a_sensor_outage(hass, clock):
-    """The sensor's own dropout looks like an outage; a real one and this one end alike."""
+@pytest.mark.parametrize("blip", ["unavailable", "unknown", "no reading"])
+async def test_resume_does_not_lift_a_stop_after_a_sensor_blip(hass, clock, blip):
+    """Audit F012: the sensor dropping out is not a grid outage, so nothing it
+    lifts may be a stop someone else turned on (by hand, low battery, SOC)."""
     _, off = _services(hass)
     await _state(hass, stop="on")
     await _setup(hass, _use(RESUME_BLUEPRINT))
-    await _set(hass, VOLTAGE, "unavailable")
+    await _set(hass, VOLTAGE, blip)
     await clock.advance(hass, timedelta(seconds=30))
+    await _set(hass, VOLTAGE, 230)
+    await clock.advance(hass, HOLD * 2)
+    assert off == []
+
+
+async def test_resume_does_not_lift_a_stop_when_the_sensor_comes_up_after_a_restart(hass, clock):
+    """Audit F012: the sensor had no number while Home Assistant started."""
+    _, off = _services(hass)
+    await _state(hass, volt="unavailable", stop="on")
+    await _setup(hass, _use(RESUME_BLUEPRINT))
+    await _set(hass, VOLTAGE, 230)
+    await clock.advance(hass, HOLD * 2)
+    assert off == []
+
+
+async def test_resume_does_not_lift_a_stop_that_was_on_before_the_outage(hass, clock):
+    """Audit F012/F064: a stop someone set earlier stays through an outage."""
+    _, off = _services(hass)
+    await _state(hass, stop="on")
+    await _setup(hass, _use(RESUME_BLUEPRINT))
+    await _set(hass, VOLTAGE, 0)
+    await clock.advance(hass, JUST_OVER)
+    await _set(hass, VOLTAGE, 230)
+    await clock.advance(hass, HOLD * 2)
+    assert off == []
+
+
+async def test_resume_does_not_lift_a_stop_set_with_the_grid_present_before_an_outage(hass, clock):
+    """Audit F064: a low-battery or SOC stop is not the grid's stop."""
+    _, off = _services(hass)
+    await _state(hass)
+    await _setup(hass, _use(RESUME_BLUEPRINT))
+    await _set(hass, STOP, "on")
+    await _set(hass, VOLTAGE, 0)
+    await clock.advance(hass, JUST_OVER)
+    await _set(hass, VOLTAGE, 230)
+    await clock.advance(hass, HOLD * 2)
+    assert off == []
+
+
+async def test_resume_lifts_a_stop_turned_on_while_the_sensor_was_offline(hass, clock):
+    """An offline grid sensor counts as no grid, as in the no-grid blueprint."""
+    _, off = _services(hass)
+    await _state(hass)
+    await _setup(hass, _use(RESUME_BLUEPRINT))
+    await _stop_in_outage(hass, "unavailable")
+    await _set(hass, VOLTAGE, 230)
+    await clock.advance(hass, JUST_OVER)
+    assert _targets(off) == [STOP]
+
+
+async def test_resume_does_not_lift_a_deliberate_stop_made_after_the_grid_returned(hass, clock):
+    _, off = _services(hass)
+    await _state(hass)
+    await _setup(hass, _use(RESUME_BLUEPRINT))
+    await _stop_in_outage(hass)
+    await _set(hass, VOLTAGE, 230)
+    await clock.advance(hass, timedelta(minutes=1))
+    await _set(hass, STOP, "off")
+    await _set(hass, STOP, "on")
+    await clock.advance(hass, HOLD * 2)
+    assert off == []
+
+
+async def test_resume_follows_a_restart_in_the_middle_of_an_outage(hass, clock):
+    """The wait for the grid is lost with the restart; the start picks it up again."""
+    _, off = _services(hass)
+    await _state(hass, volt=0, stop="on")
+    hass.set_state(CoreState.not_running)  # automations wait for the start to finish
+    await _setup(hass, _use(RESUME_BLUEPRINT))
+    hass.set_state(CoreState.running)
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+    await _settle(hass)
     await _set(hass, VOLTAGE, 230)
     await clock.advance(hass, JUST_OVER)
     assert _targets(off) == [STOP]
@@ -325,8 +421,9 @@ async def test_a_full_outage_stops_and_resumes_exactly_once(hass, clock):
 async def test_the_voltage_sag_of_a_resumed_charge_does_not_start_a_stop_cycle(hass, clock):
     """Why the two thresholds differ: the car's own load may pull the line below 190 V."""
     on, off = _services(hass)
-    await _state(hass, volt=0, stop="on")
+    await _state(hass)
     await _setup(hass, _use(STOP_BLUEPRINT), _use(RESUME_BLUEPRINT))
+    await _stop_in_outage(hass)
     await _set(hass, VOLTAGE, 230)
     await clock.advance(hass, JUST_OVER)
     assert _targets(off) == [STOP]
@@ -376,7 +473,7 @@ async def test_the_blueprints_drive_the_real_stop_charging_switch(hass, clock, a
     aioclient_mock.clear_requests()
     _mock_charger(aioclient_mock, host, json=dict(_REAL_MAIN, evseEnabled=1, oneCharge=0))
     await entry.runtime_data.updater.async_refresh()
-    await hass.async_block_till_done()
+    await _settle(hass)
     assert hass.states.get(stop).state == "on"
 
     aioclient_mock.mock_calls.clear()
@@ -407,13 +504,15 @@ async def test_the_blueprints_drive_the_real_stop_charging_switch(hass, clock, a
 async def test_grid_threshold_is_volts_in_any_sensor_unit(hass, freezer, blueprint, reading, unit, acts):
     on, off = _services(hass)
     stopping = blueprint == STOP_BLUEPRINT
-    await _state(hass, volt=230 if stopping else 0, stop="off" if stopping else "on")
+    await _state(hass)
     await _setup(hass, _use(blueprint))
+    if not stopping:
+        await _stop_in_outage(hass)
     attributes = {"device_class": "voltage"}
     if unit is not None:
         attributes["unit_of_measurement"] = unit
     hass.states.async_set(VOLTAGE, str(reading), attributes)
-    await hass.async_block_till_done()
+    await _settle(hass)
     await _Clock(freezer).advance(hass, JUST_OVER)
     acted = (on if stopping else off)
     assert bool(acted) is acts
