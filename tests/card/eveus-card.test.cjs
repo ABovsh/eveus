@@ -3393,3 +3393,24 @@ test('F079: status buttons carry the action they show', () => {
   const o = setupAll({sections:['schedules'], charging:false, over:{...SCHED, ...ONE('on')}}).html();
   assert.match(o, /data-status-toggle="one_charge" data-status-want="off"/);
 });
+
+// ---------- F040: a refused current change is reported even after the entity echoed the request ----------
+test('F040: the refusal message shows when the entity already published the requested value', async () => {
+  const {card,slide,states,hass} = setup();
+  let reject; hass.callService = () => new Promise((_, r) => { reject = r; });
+  slide(8);
+  states['number.amps'] = {...states['number.amps'], state:'8'};
+  card.hass = hass;
+  assert.equal(card._sent, false, 'the echo frees the slider');
+  states['number.amps'] = {...states['number.amps'], state:'10'};
+  reject(Error('rejected')); await new Promise((r) => setImmediate(r));
+  assert.match(card.shadowRoot.innerHTML, /Could not set current/);
+});
+test('F040: an accepted change shows no message', async () => {
+  const {card,slide,states,hass} = setup();
+  let accept; hass.callService = () => new Promise((r) => { accept = r; });
+  slide(8);
+  states['number.amps'] = {...states['number.amps'], state:'8'};
+  card.hass = hass; accept(); await new Promise((r) => setImmediate(r));
+  assert.doesNotMatch(card.shadowRoot.innerHTML, /Could not set current/);
+});

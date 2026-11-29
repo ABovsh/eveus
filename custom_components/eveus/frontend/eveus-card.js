@@ -601,7 +601,7 @@ class EveusCard extends HTMLElement {
     // Bounds may change without a new state value. They participate in validation
     // and render scheduling, including a change received during a drag.
     if (this._draft !== null && (!this._canControl || !this._valid(this._draft))) this._reset();
-    if (this._sent && this._num('charging_current') === this._draft) this._reset();
+    if (this._sent && this._num('charging_current') === this._draft) this._settle();
     if (this._editingLimit || this._editingTime || this._editingSelect) return;
     if (this._sliding) { this._updateActual(); return; }
     // Home Assistant hands over a new hass on every state change anywhere — several a second.
@@ -737,6 +737,15 @@ class EveusCard extends HTMLElement {
     this._sent = false;
     this._request = (this._request || 0) + 1;
   }
+  // The entity already shows the requested value: free the slider, but keep the request number so
+  // the service call that is still in flight can report a refusal.
+  _settle() {
+    clearTimeout(this._timer);
+    this._draft = null;
+    this._asking = false;
+    this._sliding = false;
+    this._sent = false;
+  }
   _expire() {
     clearTimeout(this._timer);
     this._timer = setTimeout(() => { this._reset(); this._render(); }, 4000);
@@ -788,7 +797,7 @@ class EveusCard extends HTMLElement {
       await this._hass.callService('number', 'set_value', {entity_id: this._ids.charging_current, value});
     } catch {
       if (request !== this._request) return;
-      this._reset();
+      if (this._sent) this._reset();
       this._showError('current');
       this._render();
     }
