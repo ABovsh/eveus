@@ -185,3 +185,23 @@ def test_a_permanently_refused_counter_reset_is_not_expected(monkeypatch) -> Non
     charger.main.update(IEM1=0, IEM1_money=0)
     asyncio.run(updater._async_update_data())
     assert updater.snapshot.get("IEM1") == 100
+
+
+def test_a_command_cancelled_in_the_queue_reports_no_lost_reply(monkeypatch) -> None:
+    """Review B4: a command cancelled before it got the lock sent nothing, so
+    it must not pass on the previous command's lost reply (a counter reset
+    expectation and re-reads for a write that never happened)."""
+    manager = CommandManager(_Updater(_Session(_Response())))
+
+    async def scenario() -> bool:
+        manager._reply_lost = True  # the command before ended without a reply
+        await manager._lock.acquire()  # another command holds the queue
+        waiting = asyncio.ensure_future(manager.send_command("rstEM1", 1))
+        await asyncio.sleep(0)
+        waiting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiting
+        manager._lock.release()
+        return manager.reply_lost
+
+    assert asyncio.run(scenario()) is False

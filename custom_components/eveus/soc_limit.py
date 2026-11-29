@@ -118,6 +118,8 @@ class SocLimitController:
         # A "Disable limits" write the charger accepted but no poll has shown
         # yet; until one does, the last snapshot still says the limits are on.
         self._suspend_write_accepted = False
+        # The poll count when it was accepted: only a later poll read it.
+        self._suspend_write_poll = 0
 
     async def async_load(self) -> None:
         """Read the persisted latch; it is applied by ``restore_latch``."""
@@ -156,6 +158,7 @@ class SocLimitController:
     def note_limits_suspended(self, suspended: bool) -> None:
         """Remember a "Disable limits" write the charger has just accepted."""
         self._suspend_write_accepted = suspended
+        self._suspend_write_poll = self._updater.polls_started
 
     def _persist(self) -> None:
         """Write (or drop) the latch; one write per change, never per poll."""
@@ -231,8 +234,15 @@ class SocLimitController:
 
     def process(self) -> None:
         """Evaluate the latest successful poll and fire the stop if due."""
-        if self._updater.available and self._updater.last_update_success:
-            # This poll's snapshot already shows any "Disable limits" write.
+        if (
+            self._suspend_write_accepted
+            and self._updater.available
+            and self._updater.last_update_success
+            and self._updater.polls_started > self._suspend_write_poll
+        ):
+            # This poll started after the "Disable limits" write was accepted,
+            # so its snapshot shows it; one already running read the charger
+            # before it.
             self._suspend_write_accepted = False
         if (
             not self._enabled

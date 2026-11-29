@@ -1508,7 +1508,7 @@ class EveusCard extends HTMLElement {
     return WEEK.filter((d) => days.includes(d)).map((d) => t.days[d]).join(' ');
   }
   // ---- REVE: every schedule and its days, read over the integration's WebSocket. ----
-  get _wantsReveSchedules() { return !!this._ids?.reve_api && this._config.sections.includes('schedules') && typeof this._hass?.callWS === 'function'; }
+  get _wantsReveSchedules() { return !!this._ids?.reve_api && (this._config.sections.includes('schedules') || this._config.sections.includes('status')) && typeof this._hass?.callWS === 'function'; }
   _reveScheduleKey() {
     return JSON.stringify([1, 2].flatMap((n) => ['enabled', 'start', 'stop'].map((f) => this._state(`schedule_${n}_${f}`)?.state ?? null))
       .concat(this._state('reve_api')?.state ?? null));

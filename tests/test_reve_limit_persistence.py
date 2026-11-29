@@ -237,7 +237,10 @@ def test_a_failing_write_refuses_a_value_set_while_its_limit_is_off(monkeypatch)
     charger, _ = _known_charging(monkeypatch)
     charger.station["session"]["energyLimit"] = None
     updater = _started(monkeypatch, charger)
+    before = updater._reve.limit_values().get("energyLimit")
     assert not _send(updater, "energyLimit", 20000)
+    # Review B2: the refused value is not kept, shown or written later.
+    assert updater._reve.limit_values().get("energyLimit") == before
 
 
 def test_loaded_values_the_charger_agrees_with_are_not_written_back(monkeypatch) -> None:

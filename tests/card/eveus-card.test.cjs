@@ -2304,6 +2304,13 @@ test('REVE: the card asks for every schedule of its charger; classic firmware as
   await Promise.resolve();
   assert.equal(asked.filter((m) => m.type === 'eveus/reve_schedules').length, 0);
 });
+test('REVE: a card with Status but no Schedules section still knows every schedule for its hint', () => {
+  // Review D3: "Waiting for Schedule · from HH:MM" looks at weekdays and schedules 3 and up.
+  const status = setupAll({sections: ['status'], charging: false, over: reve()});
+  assert.equal(status.card._wantsReveSchedules, true);
+  const none = setupAll({sections: ['actions'], charging: false, over: reve()});
+  assert.equal(none.card._wantsReveSchedules, false);
+});
 // What the charger answers to one changed day: the schedule's days with that day switched.
 const daysAfter = (msg) => { const d = new Set(reveSchedules().schedules[msg.schedule - 1].weekdays); msg.on ? d.add(msg.weekday) : d.delete(msg.weekday); return [...d].sort((p, q) => p - q); };
 const openDays = (x, n) => x.card._onClick({target: {closest: (s) => s === '[data-days-edit]' ? {dataset: {daysEdit: String(n)}} : null}});

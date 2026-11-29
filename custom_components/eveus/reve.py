@@ -853,6 +853,7 @@ def normalize_reve_payload(
     extras: ReveExtras | None,
     *,
     charging_command: int | None = None,
+    one_charge_held: bool | None = None,
 ) -> tuple[dict[str, Any], frozenset[str]]:
     """Return the payload the entities read, and the fields REVE cannot provide.
 
@@ -883,8 +884,13 @@ def normalize_reve_payload(
             charging_command = extras.charging_command
     if charging_command is not None:
         # Stop outranks One Charge: a One Charge asked for during a Stop is
-        # remembered (ReveExtras.one_charge_held) and shown as on.
-        held = extras is not None and extras.one_charge_held
+        # remembered and shown as on. The caller passes what ReveApi holds,
+        # which does not depend on the settings cache being read.
+        held = (
+            one_charge_held
+            if one_charge_held is not None
+            else extras is not None and extras.one_charge_held
+        )
         payload[STOP_COMMAND] = int(charging_command == _COMMAND_STOP)
         payload[ONE_CHARGE_COMMAND] = int(
             charging_command == _COMMAND_CHARGE_NOW
@@ -1198,6 +1204,11 @@ class ReveApi:
         if time.monotonic() - self._fetched_at > EXTRAS_MAX_AGE_SECONDS:
             return None
         return self._extras
+
+    @property
+    def one_charge_held(self) -> bool:
+        """Whether a One Charge asked for during a Stop waits for its release."""
+        return self._one_charge_held
 
     @property
     def charging_command(self) -> int | None:
@@ -1595,10 +1606,13 @@ class ReveApi:
             enabled = self._written_limit_flags.get(flag, self._updater.snapshot.get_int(flag) == 1)
         if enabled:
             await self._mutate({"session": {field: written}})
+        previous = self._limit_values.get(key)
         self._keep_limit_value(key, written / factor if factor != 1 else written)
         if not enabled:
             # The station has no copy to recover after a process restart.
             if not await self._updater.async_flush_reve_limits():
+                # Refused: the value is neither shown nor written later.
+                self._forget_limit_value(key, previous)
                 raise ReveCommandUnsupported("the new limit value could not be saved")  # pragma: no mutate - message text
 
     async def _limit_enabled(self, field: str) -> bool | None:
@@ -1617,6 +1631,14 @@ class ReveApi:
         if self._limit_values.get(key) == value:
             return
         self._limit_values[key] = value
+        if self.on_limit_values_changed is not None:
+            self.on_limit_values_changed()
+
+    def _forget_limit_value(self, key: str, previous: int | float | None) -> None:
+        if previous is None:
+            self._limit_values.pop(key, None)
+        else:
+            self._limit_values[key] = previous
         if self.on_limit_values_changed is not None:
             self.on_limit_values_changed()
 
@@ -1697,10 +1719,9 @@ class ReveApi:
         Stop outranks One Charge: a Stop over a One Charge keeps it for the
         release, which then goes back to charging now."""
         if _bool(value):
-            extras = self._extras
-            held = self._one_charge_held or (
-                extras is not None and extras.charging_command == _COMMAND_CHARGE_NOW
-            )
+            # The last known command, from the settings or from a measurement
+            # read: the settings cache may never have been read.
+            held = self._one_charge_held or self.charging_command == _COMMAND_CHARGE_NOW
             await self._write_charging_command(_COMMAND_STOP, one_charge_held=held)
             return None
         held = self._one_charge_held

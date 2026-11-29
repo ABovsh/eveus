@@ -467,3 +467,20 @@ def test_a_refusal_and_an_outage_keep_their_texts(monkeypatch: pytest.MonkeyPatc
     assert "did not accept" in _stop_on_error(
         monkeypatch, _Response(200, {"data": {"updateStationData": {"success": False}}})
     )
+
+
+@pytest.mark.parametrize("body", ["this is not json", "[]", {"nothing": True}])
+def test_an_unreadable_reply_is_checked_like_a_lost_one(monkeypatch: pytest.MonkeyPatch, body: Any) -> None:
+    """Review B3: the request reached the charger, so its result is unknown
+    and is read back, not treated as never sent."""
+    charger, updater = _known(monkeypatch)
+    real_post = charger.post
+
+    def post(url: str, **kwargs: Any) -> Any:
+        if url.endswith("/graphql") and "mutation" in str(kwargs.get("data")):
+            return _Response(200, body)
+        return real_post(url, **kwargs)
+
+    charger.post = post
+    assert _send(updater, "rstEM1", 1) is False
+    assert updater._command_manager.reply_lost is True

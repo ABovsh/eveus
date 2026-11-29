@@ -524,3 +524,34 @@ async def test_reset_acknowledgement_allows_a_brief_outage(monkeypatch, elapsed,
     charger.main["IEM1"] = 0
     await updater._async_update_data()
     assert updater.snapshot.get("IEM1") == expected
+
+
+async def test_a_reset_saved_while_stopping_is_what_the_shutdown_keeps(monkeypatch):
+    """Review A1: the reset reached the disk; the guard must match it, or the
+    shutdown save writes the old count back over it."""
+    monkeypatch.setattr(_FakeStore, "loaded", {"IEM1": 100})
+    charger = _Charger({**_classic_main(), "IEM1": 0})
+    updater = _updater(monkeypatch, charger)
+    await updater.async_load_meter_baseline()
+    for _ in range(2):
+        await updater._async_update_data()
+
+    store = _FakeStore.instances[-1]
+    entered, release = asyncio.Event(), asyncio.Event()
+    save = store.async_save
+
+    async def slow_save(data):
+        entered.set()
+        await release.wait()
+        await save(data)
+
+    monkeypatch.setattr(store, "async_save", slow_save)
+    poll = asyncio.create_task(updater._async_update_data())
+    await asyncio.wait_for(entered.wait(), 1)
+    updater._shutting_down = True  # the entry unloads during the write
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await poll
+
+    assert store.saves[-1]["IEM1"] == 0
+    assert updater._meter_guard.baseline()["IEM1"] == 0

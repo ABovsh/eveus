@@ -25,12 +25,12 @@
 - **REVE: The Time, Energy and Cost limits accepted 0, which could not be turned on.** They now start at one step.
 - **REVE: A failed check after turning a limit off could show an error, and an unreadable reply or a permanent HTTP error said the interface was not answering.** Each now gives its own message.
 - **Blueprint "Resume charging when the grid returns" lifted any Stop Charging, also after a voltage sensor blip or a Home Assistant restart.** It now lifts only a stop that came on while the grid was gone. **Grid is back above** is now 181–250 V; existing automations keep their value.
-- **Blueprints "Stop charging when the grid is gone" and "Stop charging on low house battery" tried once.** They now check again every 5 minutes, also after a Home Assistant restart during an outage, report a missing sensor or switches of two different chargers, and the low-battery one ignores a battery % outside 0–100.
+- **Blueprints "Stop charging when the grid is gone" and "Stop charging on low house battery" tried once.** They now try again every 5 minutes, also after a Home Assistant restart during an outage, report a missing sensor or switches of two different chargers, and the low-battery one ignores a battery % outside 0–100.
 - **Blueprint "Charging session notification" wrote 0 for values the charger did not report.** It now writes "—", and the cost has two decimals.
 - **REVE: Stop Charging and One Charge became unavailable when schedules and tariffs could not be read**, and the SOC limit then could not stop. They now follow every reading of the charger, and one unreadable schedule no longer discards the readings.
 - **REVE: when a schedule window closed during a charge, the finish event said `stopped`.** It now says `schedule`, like Not Charging Reason.
 - **REVE: Last Session Min and Max Voltage were missing after a Home Assistant restart with the charger off.** They are created from the remembered firmware.
-- **After a Home Assistant restart with the charger off, the device page showed firmware Unknown.** It keeps the real firmware and model until the charger answers.
+- **After a Home Assistant restart with the charger off, the device page showed firmware Unknown.** It keeps the real firmware and model until the charger answers, and on 1.x and 2.x until the charger reports its version.
 - **A charging current change of exactly 0.2 A was not shown.** It is shown now.
 - **A charger that was off since Home Assistant started was polled every 30 s instead of 60 s.** It is polled every 60 s.
 - **Session Cost statistics could miss a session after a replug Home Assistant did not see.** A new statistics period now starts when the session clock starts over.

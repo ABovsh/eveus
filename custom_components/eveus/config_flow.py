@@ -355,8 +355,8 @@ def validate_device_response(
     lenient: older firmware reports fewer fields than current firmware (which
     adds, e.g., OCPP control fields), so requiring the full schema here blocks
     perfectly usable chargers. We only check that the response is an Eveus-shaped
-    JSON object; the selected model is NOT validated against the reported
-    curDesign (the charger enforces its own current limit internally).
+    JSON object, and that its currentSet does not exceed the selected model's
+    maximum, which every poll would otherwise reject.
     """
     if not isinstance(result, dict) or not (_EVEUS_SIGNATURE_KEYS & result.keys()):
         raise InvalidResponse("Response is not a recognizable Eveus payload")

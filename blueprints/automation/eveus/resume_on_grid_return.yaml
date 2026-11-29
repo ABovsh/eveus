@@ -9,8 +9,8 @@ blueprint:
 
     Use a voltage sensor on the grid side of the inverter. It lifts only a Stop
     Charging that came on while the grid was gone: one turned on earlier, or
-    with the grid present (by hand, by the low-battery blueprint or by a SOC
-    limit), stays on. A Stop turned on during an outage by hand is lifted too.
+    while the grid read above "Grid is back above" (by hand, by the low-battery
+    blueprint or by a SOC limit), stays on. A Stop turned on during an outage by hand is lifted too.
     While One Charge is on, nothing is changed. This does not stop charging; for
     that, add "Eveus — stop charging when the grid is gone" or your own
     automation.

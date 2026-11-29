@@ -1,10 +1,11 @@
 """Command handling for Eveus integration."""
 import logging
 import asyncio
+import contextlib
 import json
 import random
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any, Final
 
 import aiohttp
@@ -116,6 +117,20 @@ class CommandManager:
         delay = _COMMAND_RETRY_BACKOFF[attempt] + random.uniform(0, _COMMAND_RETRY_JITTER)
         await asyncio.sleep(delay)
 
+    @contextlib.asynccontextmanager
+    async def _queued(self) -> AsyncIterator[None]:
+        """Hold the command lock. A command cancelled while it waits sent
+        nothing, so it does not pass on the previous command's lost reply."""
+        try:
+            await self._lock.acquire()
+        except asyncio.CancelledError:
+            self._reply_lost = False
+            raise
+        try:
+            yield
+        finally:
+            self._lock.release()
+
     async def send_command(
         self,
         command: str,
@@ -137,7 +152,7 @@ class CommandManager:
         backoff. A rejection returns False without a POST, a retry or a failure
         count — nothing went wrong on the network.
         """
-        async with self._lock:
+        async with self._queued():
             # Rate limit: minimum 1 second between commands. Monotonic clock so a
             # backward wall-clock step (NTP correction, manual set, VM resume)
             # can't make `time_since_last` negative and stall every command for
@@ -229,13 +244,17 @@ class CommandManager:
             except ConfigEntryAuthFailed:
                 raise
             except Exception as err:
-                # Whatever it was, the charger did not leave this command
-                # half-sent: a refusal is a reply, the rest broke before the wire.
-                settled = True
+                # A refusal is a reply, and the rest broke before the wire,
+                # except a reply that came back unreadable: the request did
+                # reach the charger, so its result is read back like a lost one.
+                unreadable = self._graphql_write and isinstance(
+                    err, (UnreadableReply, PayloadError, json.JSONDecodeError)
+                )
+                settled = not unreadable
                 self._consecutive_failures += 1
                 if isinstance(err, ReveCommandUnsupported):
                     self._note_refusal(command)
-                elif self._graphql_write and isinstance(err, (UnreadableReply, PayloadError, json.JSONDecodeError)):
+                elif unreadable:
                     self._last_failure = REVE_BAD_REPLY
                 if self._should_log_error():
                     _LOGGER.debug(

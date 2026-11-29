@@ -68,3 +68,38 @@ def test_force_refresh_tries_graphql_inside_the_pause_after_a_failed_read(monkey
     assert updater._reve.last_source == "main"  # still paused
     asyncio.run(updater.async_force_refresh())
     assert updater._reve.last_source == "graphql"
+
+
+# --- Review B1: Stop outranks One Charge without the settings cache too --------
+
+
+def _known_without_settings(monkeypatch):
+    from test_reve_graphql_writes import _WritableCharger
+    charger = _WritableCharger(_reve_main())
+    charger.schedules = [{"name": "broken"}]  # the settings read fails from the start
+    charger, updater = _known(monkeypatch, charger)
+    assert updater._reve.extras is None
+    return charger, updater
+
+
+def test_a_stop_over_one_charge_keeps_it_without_settings(monkeypatch) -> None:
+    from test_reve_graphql_writes import _send
+    charger, updater = _known_without_settings(monkeypatch)
+    assert _send(updater, "oneCharge", 1) is True
+    assert _poll(updater)[0]["oneCharge"] == 1
+    assert _send(updater, "evseEnabled", 1) is True
+    data, _ = _poll(updater)
+    assert (data["evseEnabled"], data["oneCharge"]) == (1, 1)
+    assert _send(updater, "evseEnabled", 0) is True
+    assert charger.charging_command == 0
+
+
+def test_one_charge_asked_during_a_stop_shows_on_without_settings(monkeypatch) -> None:
+    from test_reve_graphql_writes import _send
+    charger, updater = _known_without_settings(monkeypatch)
+    assert _send(updater, "evseEnabled", 1) is True
+    assert _send(updater, "oneCharge", 1) is True
+    data, _ = _poll(updater)
+    assert (data["evseEnabled"], data["oneCharge"]) == (1, 1)
+    assert _send(updater, "evseEnabled", 0) is True
+    assert charger.charging_command == 0

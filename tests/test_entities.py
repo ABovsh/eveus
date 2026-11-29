@@ -1631,7 +1631,7 @@ def test_device_info_is_built_once_per_snapshot_not_once_per_entity(monkeypatch)
 def test_device_info_snapshot_picks_up_a_late_init_firmware_fallback() -> None:
     """Firmware 1.x has no firmware string in /main; its version arrives from
     /init after the first poll. The per-snapshot metadata must not keep
-    serving "Unknown" for the same payload once the fallback is known."""
+    serving the version-less info for the same payload once the fallback is known."""
 
     class Probe(BaseEveusEntity):
         ENTITY_NAME = "Probe"
@@ -1642,7 +1642,7 @@ def test_device_info_snapshot_picks_up_a_late_init_firmware_fallback() -> None:
     updater._init_fw_fallback = None
     entity = Probe(updater)
     entity._maybe_finalize_device_info()
-    assert entity._build_device_info()["sw_version"] == "Unknown"
+    assert "sw_version" not in entity._build_device_info()
 
     updater._init_fw_fallback = "1.51"  # same payload object, fallback now resolved
     entity._maybe_finalize_device_info()
@@ -1668,7 +1668,9 @@ def test_device_info_before_any_answer_leaves_firmware_model_and_maker_out(data)
     assert entity._device_info_finalized is False
 
 
-def test_device_info_with_an_answer_lacking_firmware_still_says_unknown() -> None:
+def test_device_info_with_an_answer_lacking_firmware_leaves_firmware_out() -> None:
+    # Review A3: a 1.x charger answers /main before /init has given its
+    # version; "Unknown" would overwrite the firmware the registry holds.
     updater = _Updater()
     updater.data = {"state": 2}
     entity = OptimizedEveusSensor(
@@ -1677,4 +1679,5 @@ def test_device_info_with_an_answer_lacking_firmware_still_says_unknown() -> Non
             key="power", name="Power", value_fn=lambda updater, hass: None,
         ),
     )
-    assert entity.device_info["sw_version"] == "Unknown"
+    assert "sw_version" not in entity.device_info
+    assert entity.device_info["model"] == "Eveus EV Charger"

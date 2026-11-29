@@ -221,6 +221,9 @@ class BaseEveusEntity(CoordinatorEntity["EveusUpdater"], RestoreEntity):
             # given over what the device registry already holds.
             for key in ("sw_version", "model", "manufacturer"):
                 info.pop(key, None)
+        if info.get("sw_version") == "Unknown":
+            # An answer without a version yet (1.x reports it only in /init).
+            info.pop("sw_version")
         if data is not None:
             self._updater._device_info_snapshot = (data, inputs, info)
         return dict(info)

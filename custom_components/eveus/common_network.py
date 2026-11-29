@@ -443,6 +443,9 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         self._legacy_min_voltage_write: object = object()  # pragma: no mutate - only identity against a later object() is compared
         self.legacy_socket_limited = False  # pragma: no mutate - False and None are read only for truthiness
         self._legacy_socket_write = object()  # pragma: no mutate - only identity against a later object() is compared
+        # Polls begun so far: a write accepted during a poll is shown only by a
+        # later one (the SOC limit's "Disable limits" hold).
+        self.polls_started = 0
         # True once /init reported a 1.x version: the positive proof the
         # low-code translation and the 1.x command form need.
         self._legacy_confirmed = False  # pragma: no mutate - False vs None is not observable: every read is a truthiness test
@@ -701,7 +704,7 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
             self._limits_save_pending = False
         return True
 
-    async def _persist_meter_reset(self, baseline: dict[str, float]) -> None:
+    async def _persist_meter_reset(self, baseline: dict[str, float]) -> bool:
         """Write an accepted reset to storage now, before this poll publishes it.
 
         A meter lower than its saved reading is a reset (from Home Assistant
@@ -712,16 +715,17 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         """
         store = self._meter_store
         if store is None or self._shutting_down:
-            return
+            return False
         saved = self._meter_saved
         if not any(key in saved and value < saved[key] for key, value in baseline.items()):
-            return
+            return False
         try:
             await store.async_save(baseline)
         except Exception as err:  # noqa: BLE001 - a poll must not fail on storage
             _LOGGER.debug("Could not save the meter readings: %s", type(err).__name__)
-            return
+            return False
         self._meter_saved, self._meter_saved_at = baseline, time.monotonic()
+        return True
 
     def _save_meter_baseline(self) -> None:
         """Save the accepted readings once they changed; between saves only
@@ -1968,6 +1972,7 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         """Fetch current device data."""
         if self._poll_stopping:
             raise asyncio.CancelledError
+        self.polls_started += 1
         # Every deadline here is on the monotonic clock, so a wall-clock step
         # during the request can't record a negative or absurd latency sample
         # or stretch the offline backoff.
@@ -2193,6 +2198,7 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
             new_data, unsupported = normalize_reve_payload(
                 new_data, self._reve.extras,
                 charging_command=self._reve.charging_command,
+                one_charge_held=self._reve.one_charge_held,
             )
             leakage = self._reve.leakage
             if leakage is not None:
@@ -2223,9 +2229,13 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
                             new_data[key] = self.data[key]
                         else:
                             new_data.pop(key, None)
-            await self._persist_meter_reset(meters.baseline())
-            if self._poll_stopping:
+            reset_saved = await self._persist_meter_reset(meters.baseline())
+            # A reset already on disk is kept in the guard too, or the
+            # shutdown save would write the old count back over it.
+            if self._poll_stopping and not reset_saved:
                 raise asyncio.CancelledError
+        if self._poll_stopping:
+            raise asyncio.CancelledError
         self._save_meter_baseline()
         self._legacy_raw_main = raw_legacy_main
         return new_data, response_time, unsupported, state_ambiguous

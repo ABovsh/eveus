@@ -237,9 +237,29 @@ def test_f034_an_accepted_disable_limits_write_holds_back_a_queued_stop():
     ctrl.set_enabled(True)
     generation = ctrl._generation
     assert ctrl._stop_still_due(generation) is True
+    updater.polls_started = 7
     ctrl.note_limits_suspended(True)  # accepted, the next poll has not shown it
     assert ctrl._stop_still_due(generation) is False
+    updater.polls_started = 8
     ctrl.process()  # the poll that shows it ends the interim hold
+    assert ctrl._suspend_write_accepted is False
+
+
+def test_review_b6_a_poll_already_running_at_the_write_keeps_the_hold():
+    """A poll that started before the accepted write read the charger before
+    it: its snapshot still says the limits are on, so it must not end the hold
+    and let the SOC stop through."""
+    updater = _with_entry(_updater(state=4, session_energy=30.0, ev=0))
+    ctrl, _, _ = _make(_calc(target=80, initial=20, cap=50, corr=0), updater)
+    ctrl.set_enabled(True)
+    generation = ctrl._generation
+    updater.polls_started = 7  # poll 7 is in flight
+    ctrl.note_limits_suspended(True)
+    ctrl.process()  # poll 7 lands, read before the write
+    assert ctrl._suspend_write_accepted is True
+    assert ctrl._stop_still_due(generation) is False
+    updater.polls_started = 8
+    ctrl.process()
     assert ctrl._suspend_write_accepted is False
 
 
