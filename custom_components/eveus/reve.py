@@ -1322,7 +1322,10 @@ class ReveApi:
         if service is not None and self._leakage_pair:
             self._leakage = leakage_ma(service.get("adc_plug_temperature"))
         self._check_fields(station)
-        self._last_error = None
+        if not self._settings_streak:
+            # Measurements answering says nothing of the settings: while those
+            # still fail, their error stays what diagnostics report.
+            self._last_error = None
         self._last_source = "graphql"
         extras = None
         self._answered = self._answered or not with_settings

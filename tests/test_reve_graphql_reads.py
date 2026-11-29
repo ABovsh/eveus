@@ -583,3 +583,24 @@ def test_diagnostics_station_is_empty_on_firmware_without_it(monkeypatch: pytest
     charger.station["heapFreeSize"] = "x"
     asyncio.run(updater._async_update_data())
     assert updater.reve_diagnostics()["station"] == {}
+
+
+def test_diagnostics_keep_the_settings_error_while_measurements_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    # F085: measurements answering must not blank the error of settings that still fail.
+    now = _clock(monkeypatch)
+    charger = _Charger(_reve_main())
+    updater = _updater(monkeypatch, charger)
+    asyncio.run(updater._async_update_data())
+    charger.schedules = "not a list"
+    now[0] += reve.EXTRAS_REFRESH_SECONDS
+    asyncio.run(updater._async_update_data())
+    assert updater.reve_diagnostics()["last_error"] == "ValueError"
+    now[0] += 30  # measurements alone; the settings retry is not due
+    asyncio.run(updater._async_update_data())
+    diagnostics = updater.reve_diagnostics()
+    assert diagnostics["last_error"] == "ValueError"
+    # A good settings read clears it.
+    charger.schedules = copy.deepcopy(_Charger(_reve_main()).schedules)
+    now[0] += reve.EXTRAS_RETRY_SECONDS
+    asyncio.run(updater._async_update_data())
+    assert updater.reve_diagnostics()["last_error"] is None
