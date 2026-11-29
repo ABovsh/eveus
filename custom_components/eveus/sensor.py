@@ -6,7 +6,7 @@ import logging
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from . import EveusConfigEntry
+from . import EveusConfigEntry, built_for_reve
 from .const import get_soc_mode, SOC_MODE_ADVANCED
 from .reve import FAMILY_CLASSIC, FAMILY_REVE
 from .sensor_definitions import create_sensor, get_sensor_specifications
@@ -60,21 +60,24 @@ async def async_setup_entry(
 
     # REVE is known only once the charger has answered, as for the REVE API
     # binary sensor: its station sensors are added on the first poll that
-    # identifies it.
+    # identifies it. The last-session voltages come earlier when the entry
+    # already remembers REVE, so a restart with the station off keeps them.
     added = False  # pragma: no mutate - only read for truthiness
+    voltages_added = built_for_reve(entry)
+    if voltages_added:
+        async_add_entities(create_reve_last_session_sensors(updater, device_number))
 
     @callback
     def _add_reve_station_sensors() -> None:
-        nonlocal added
+        nonlocal added, voltages_added
         if added or getattr(updater, "firmware_family", FAMILY_CLASSIC) != FAMILY_REVE:
             return
         added = True
-        async_add_entities(
-            [
-                *create_reve_station_sensors(updater, device_number),
-                *create_reve_last_session_sensors(updater, device_number),
-            ]
-        )
+        sensors = create_reve_station_sensors(updater, device_number)
+        if not voltages_added:
+            voltages_added = True
+            sensors += create_reve_last_session_sensors(updater, device_number)
+        async_add_entities(sensors)
 
     _add_reve_station_sensors()
     if not added:

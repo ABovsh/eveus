@@ -17,7 +17,7 @@ from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.const import UnitOfElectricPotential
 
 from custom_components.eveus import reve
-from test_reve_firmware import _Charger, _classic_main, _updater
+from test_reve_firmware import _Charger, _classic_main, _reve_main, _updater
 from test_reve_graphql_writes import _known
 
 _ITEM = {
@@ -118,7 +118,7 @@ def test_classic_firmware_is_never_asked(monkeypatch: pytest.MonkeyPatch) -> Non
 
 # -- the sensors --------------------------------------------------------------
 
-def _setup(updater: Any) -> tuple[dict[str, Any], list[Any]]:
+def _setup(updater: Any, **data: Any) -> tuple[dict[str, Any], list[Any]]:
     from conftest import disable_state_writes  # noqa: PLC0415
     from custom_components.eveus import EveusRuntimeData
     from custom_components.eveus.sensor import async_setup_entry
@@ -127,7 +127,7 @@ def _setup(updater: Any) -> tuple[dict[str, Any], list[Any]]:
     added: list[Any] = []
     unloads: list[Any] = []
     entry = SimpleNamespace(
-        entry_id="e1", data={"soc_mode": "basic"},
+        entry_id="e1", data={"soc_mode": "basic", **data},
         runtime_data=EveusRuntimeData(
             updater=updater, device_number=1, title="Eveus Charger",
             soc_calculator=None, soc_limit=None, phases=1,
@@ -155,6 +155,21 @@ def test_reve_gets_min_and_max_voltage_enabled_by_default(monkeypatch: pytest.Mo
         assert entity.native_unit_of_measurement == UnitOfElectricPotential.VOLT
         # A once-per-session reading: no long-term statistics.
         assert entity.state_class is None
+
+
+def test_a_switched_off_reve_charger_still_gets_the_voltage_sensors(monkeypatch: pytest.MonkeyPatch) -> None:
+    # F088: after a restart with the station off, the entry remembers REVE; the
+    # sensors must not wait for a poll that identifies it.
+    updater = _updater(monkeypatch, _Charger(_reve_main()))
+    assert updater.firmware_family == "classic"
+    found, _ = _setup(updater, firmware_family="reve")
+    assert set(found) == {"last_session_min_voltage", "last_session_max_voltage"}
+
+
+def test_a_charger_never_heard_as_reve_gets_none_before_it_answers(monkeypatch: pytest.MonkeyPatch) -> None:
+    updater = _updater(monkeypatch, _Charger(_reve_main()))
+    found, _ = _setup(updater)
+    assert found == {}
 
 
 def test_classic_firmware_gets_neither(monkeypatch: pytest.MonkeyPatch) -> None:
