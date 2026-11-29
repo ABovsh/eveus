@@ -3356,3 +3356,40 @@ test('Sync Time retry clears the previous error', async () => {
   assert.match(html(), />Sent<\/span>/);
   assert.doesNotMatch(html(), /Command failed/);
 });
+
+// ---------- F079: a confirmation belongs to the intent, not to the button ----------
+test('F079: a Sure? tap does not undo a Stop that was set from outside meanwhile', async () => {
+  const x = setupStatus();
+  await x.card._statusToggle('stop_charging');
+  x.states['switch.stop'] = {state:'on', attributes:{}};
+  x.card.hass = x.hass;
+  assert.match(x.html(), /data-status-toggle="stop_charging" data-status-want="off"/, 'the button now says Resume');
+  await x.card._statusToggle('stop_charging', 'on'); // the tap of the button that said Sure?
+  assert.deepEqual(x.calls, [], 'never turns the outside Stop off');
+});
+test('F079: the confirmed Stop goes to the entity that was asked about, even if the card now points elsewhere', async () => {
+  const x = setupStatus();
+  await x.card._statusToggle('stop_charging');
+  x.card._ids = {...x.card._ids, stop_charging:'switch.other_stop'};
+  x.states['switch.other_stop'] = {state:'off', attributes:{}};
+  x.card.hass = x.hass;
+  await x.card._statusToggle('stop_charging');
+  assert.deepEqual(x.calls, []);
+});
+test('F079: a stale "Turn off" sends nothing when the switch is already off, and never turns it on', async () => {
+  for (const key of ['one_charge', 'stop_charging']) {
+    const x = setupStatus({one:'off', stop:'off', state:'Standby'});
+    await x.card._statusToggle(key, 'off');
+    assert.deepEqual(x.calls, [], key);
+  }
+  const x = setupStatus({one:'on'});
+  await x.card._statusToggle('one_charge', 'off');
+  assert.deepEqual(x.calls.map((c) => [c[1], c[2].entity_id]), [['turn_off', 'switch.one']]);
+});
+test('F079: status buttons carry the action they show', () => {
+  const a = setupStatus({sections:['actions'], one:'on', stop:'off'}).html();
+  assert.match(a, /data-status-toggle="one_charge" data-status-want="off"/);
+  assert.match(a, /data-status-toggle="stop_charging" data-status-want="on"/);
+  const o = setupAll({sections:['schedules'], charging:false, over:{...SCHED, ...ONE('on')}}).html();
+  assert.match(o, /data-status-toggle="one_charge" data-status-want="off"/);
+});

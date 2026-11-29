@@ -545,7 +545,7 @@ class EveusCard extends HTMLElement {
       if (reset.dataset.reset) void this._resetCounter(reset.dataset.reset);
       else if (reset.dataset.resetConfirm) void this._resetCounter(reset.dataset.resetConfirm, true);
       else this._cancelReset();
-    } else if (statusToggle) void this._statusToggle(statusToggle.dataset.statusToggle);
+    } else if (statusToggle) void this._statusToggle(statusToggle.dataset.statusToggle, statusToggle.dataset.statusWant);
     else if (e.target.closest('[data-manual-off]')) void this._leaveManualMode();
     else if (step) void this._stepLimit(step.dataset.limitStep, Number(step.dataset.dir));
     else if (toggle) void this._toggleLimit(toggle.dataset.limitToggle);
@@ -870,10 +870,14 @@ class EveusCard extends HTMLElement {
     const entity = this._state(key);
     return entity?.attributes?.assumed_state === true && entity.state === 'unknown';
   }
-  async _toggleLimit(key, confirmed = false) {
+  // `want` (true/false) is the action the user saw and tapped; with it the call is an explicit turn_on/turn_off
+  // for `id` and does nothing if the switch is already there or the card now points at another entity.
+  async _toggleLimit(key, confirmed = false, want, id = this._ids?.[key]) {
     const entity = this._state(key);
     if (!this._online || !entity || (!['on', 'off'].includes(entity.state) && !this._assumedUnknown(key))) return;
-    const value = !this._limitOn(key);
+    if (id !== this._ids?.[key]) return;
+    const value = typeof want === 'boolean' ? want : !this._limitOn(key);
+    if (value === this._limitOn(key)) return;
     const weakening = (key === 'ground_protection' && !value)
       || (key === 'household_socket_16_a' && !value)
       || (key === 'limit_disable_all' && value)
@@ -886,7 +890,7 @@ class EveusCard extends HTMLElement {
     const timer = this._setLimitPending(key, value);
     this._render();
     try {
-      await this._hass.callService('switch', value ? 'turn_on' : 'turn_off', {entity_id: this._ids[key]});
+      await this._hass.callService('switch', value ? 'turn_on' : 'turn_off', {entity_id: id});
     } catch {
       this._rejectLimitPending(key, timer);
     }
@@ -1675,8 +1679,8 @@ class EveusCard extends HTMLElement {
   _overrideIcon() { return this._oneChargeNote ? 'mdi:lightning-bolt-circle' : this._stopNote ? 'mdi:stop-circle-outline' : 'mdi:hand-back-right'; }
   _override(kind) {
     const t = this._t;
-    const off = this._oneChargeNote ? `<button class="override-off" data-status-toggle="one_charge" title="${t.oneTitle}">${t.turnOff}</button>`
-      : this._stopNote ? `<button class="override-off" data-status-toggle="stop_charging" title="${t.stopTitle}">${t.turnOff}</button>`
+    const off = this._oneChargeNote ? `<button class="override-off" data-status-toggle="one_charge" data-status-want="off" title="${t.oneTitle}">${t.turnOff}</button>`
+      : this._stopNote ? `<button class="override-off" data-status-toggle="stop_charging" data-status-want="off" title="${t.stopTitle}">${t.turnOff}</button>`
       : this._manualLeavable ? `<button class="override-off" data-manual-off>${t.turnOff}</button>` : '';
     return `<div class="override" role="note"><ha-icon icon="${this._overrideIcon()}"></ha-icon><span>${this._overrideText(kind)}</span>${off}</div>`;
   }
@@ -1863,12 +1867,18 @@ class EveusCard extends HTMLElement {
     }
   }
   // Stopping a running charge asks once, in the button itself; everything else is one tap.
-  async _statusToggle(key) {
+  // `shown` is what the tapped button said ('on' or 'off'); a button that outlived the state it described
+  // therefore never flips the switch the other way.
+  async _statusToggle(key, shown) {
     const entity = this._state(key);
     if (!this._online || !entity || !['on', 'off'].includes(entity.state)) return;
-    if (key === 'stop_charging' && !this._limitOn(key) && this._charging && this._statusAsk !== key) {
+    const asked = this._statusAsk === key && !this._limitOn(key) ? this._statusAskFor : null;
+    if (this._statusAsk === key && !asked) this._statusAsk = null;
+    const want = asked ? true : shown === 'on' ? true : shown === 'off' ? false : undefined;
+    if (key === 'stop_charging' && !asked && !this._limitOn(key) && want !== false && this._charging) {
       haptic('warning');
       this._statusAsk = key;
+      this._statusAskFor = {id: this._ids[key], generation: this._generation};
       clearTimeout(this._statusTimer);
       this._statusTimer = setTimeout(() => { this._statusAsk = null; this._render(); }, 4000);
       this._render();
@@ -1876,7 +1886,8 @@ class EveusCard extends HTMLElement {
     }
     clearTimeout(this._statusTimer);
     this._statusAsk = null;
-    await this._toggleLimit(key);
+    if (asked && asked.generation !== this._generation) return;
+    await this._toggleLimit(key, false, want, asked?.id);
   }
   // Full width for the state and its reason: nothing else competes for this row.
   _statusSection() {
@@ -1897,7 +1908,7 @@ class EveusCard extends HTMLElement {
     const t = this._t;
     if (!buttons.length) return `<div class="message">${t.none.actions}</div>`;
     return `<section class="${['panel actions', this._online ? '' : 'off'].filter(Boolean).join(' ')}"${columns(buttons.length, 3)} aria-label="${t.aria.actions}">${buttons.map((b) => {
-      const on = this._limitOn(b.key), ask = this._statusAsk === b.key;
+      const on = this._limitOn(b.key), ask = this._statusAsk === b.key && !on;
       const known = ['on', 'off'].includes(this._state(b.key)?.state);
       const stop = b.key === 'stop_charging';
       const idle = stop && !on && !ask && !this._charging;
@@ -1905,7 +1916,7 @@ class EveusCard extends HTMLElement {
       const state = ask ? t.tapAgain : stop ? (on ? t.tapResume : idle ? t.tapBlock : t.tapStop) : on ? t.on : t.off;
       const icon = stop && on && !ask ? '<ha-icon icon="mdi:play-circle"></ha-icon>' : b.icon;
       const cls = ['act-btn', `status-${b.key}`, on ? 'on' : '', ask ? 'asking' : '', idle ? 'idle' : ''].filter(Boolean).join(' ');
-      return `<button class="${cls}" data-status-toggle="${b.key}" role="switch" aria-checked="${on}" title="${idle ? t.blockTitle : t[b.title]}" ${!this._online || !known ? 'disabled' : ''}><span class="act-icon">${icon}</span><span class="act-text"><span class="act-label" data-fit="14">${label}</span><span class="act-state" data-fit="11.5">${state}</span></span></button>`;
+      return `<button class="${cls}" data-status-toggle="${b.key}" data-status-want="${on ? 'off' : 'on'}" role="switch" aria-checked="${on}" title="${idle ? t.blockTitle : t[b.title]}" ${!this._online || !known ? 'disabled' : ''}><span class="act-icon">${icon}</span><span class="act-text"><span class="act-label" data-fit="14">${label}</span><span class="act-state" data-fit="11.5">${state}</span></span></button>`;
     }).join('')}</section>`;
   }
   _currentSection() {
