@@ -3436,3 +3436,29 @@ test('F101: removing or disabling a charger entity re-reads the entity list, an 
   await new Promise((r) => setImmediate(r));
   assert.equal(lookups, 2, 'a disabled flag changing on an entity of the card');
 });
+
+// ---------- F102: the month names always belong to the month the numbers were taken for ----------
+test('F102: after midnight on the 1st the numbers are asked again at once and keep their own month name meanwhile', async () => {
+  const x = setupAll({sections:['history'], over:{total_energy:['sensor.total', 5290.16, {unit_of_measurement:'kWh'}]}});
+  let key = '2026-11', asked = 0, release;
+  x.card._monthKey = () => key;
+  x.hass.callWS = async (msg) => { asked++; return msg.calendar?.offset === -1 ? {change:240.4} : {change:182.33}; };
+  await x.card._fetchMonth();
+  assert.match(x.html(), /hist-month-cur">November <b>182[^]*October 240/);
+  asked = 0; key = '2026-12';
+  const gate = new Promise((resolve) => { release = resolve; });
+  x.hass.callWS = async (msg) => { asked++; await gate; return msg.calendar?.offset === -1 ? {change:182.33} : {change:3.1}; };
+  x.card.hass = x.hass;
+  assert.equal(asked, 2, 'asked again although 15 minutes have not passed');
+  assert.match(x.html(), /hist-month-cur">November <b>182[^]*October 240/, 'old numbers keep the old month names until the new ones arrive');
+  release(); await new Promise((r) => setImmediate(r));
+  assert.match(x.html(), /hist-month-cur">December <b>3[^]*November 182/);
+});
+test('F102: with no statistics yet for the new month, last month is still shown', async () => {
+  const x = setupAll({sections:['history'], over:{total_energy:['sensor.total', 5290.16, {unit_of_measurement:'kWh'}]}});
+  x.card._monthKey = () => '2026-12';
+  x.hass.callWS = async (msg) => msg.calendar?.offset === -1 ? {change:182.33} : {change:null};
+  await x.card._fetchMonth();
+  assert.match(x.html(), /class="hist-month"[^]*hist-month-prev">November 182/);
+  assert.doesNotMatch(x.html(), /hist-month-cur/);
+});

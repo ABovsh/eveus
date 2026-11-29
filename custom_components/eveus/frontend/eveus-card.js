@@ -583,7 +583,9 @@ class EveusCard extends HTMLElement {
     const retry = this._resolved && this._ids === null && Date.now() >= (this._retryAt || 0);
     this._watchRegistry();
     if ((!this._resolved || retry) && !this._resolving) void this._resolve();
-    if (this._resolved && this._wantsMonth && !this._monthBusy && Date.now() - (this._monthAt || 0) > MONTH_REFRESH_MS) void this._fetchMonth();
+    // Also at once when the calendar month has turned since these numbers were taken.
+    if (this._resolved && this._wantsMonth && !this._monthBusy
+      && (Date.now() - (this._monthAt || 0) > MONTH_REFRESH_MS || (this._month?.key && this._month.key !== this._monthKey()))) void this._fetchMonth();
     if (this._resolved && typeof this._hass?.callWS === 'function' && this._runKey !== (this._runKeyAsked ?? null)) {
       if (this._runKey === null) { this._runKeyAsked = null; this._runAt = null; } else void this._fetchRunSince();
     }
@@ -2076,7 +2078,8 @@ class EveusCard extends HTMLElement {
       return {label: t.schedules, icon: 'mdi:calendar-clock', cls: '', sum: rows.join(sep)};
     }
     const total = this._online ? this._num('total_energy') : null;
-    const month = this._shows('history', 'month') && this._month?.cur != null ? `${this._monthNames('short')[0]} ${this._kwh(this._month.cur)}` : '';
+    const names = this._monthNames('short'), shown = this._month?.cur != null ? [names[0], this._month.cur] : [names[1], this._month?.prev];
+    const month = this._shows('history', 'month') && shown[1] != null ? `${shown[0]} ${this._kwh(shown[1])}` : '';
     return {label: t.counters, icon: 'mdi:counter', cls: '', sum: [month, total === null ? '' : `${t.total} ${this._kwh(total)}`].filter(Boolean).join(sep)};
   }
   _kwh(v) { return `${this._int(v)}<small>kWh</small>`; }
@@ -2216,6 +2219,7 @@ class EveusCard extends HTMLElement {
     if (!id || typeof this._hass?.callWS !== 'function') return;
     this._monthAt = Date.now();
     this._monthBusy = true;
+    const key = this._monthKey();
     // An answer for a charger or entity the card no longer shows is dropped. A renamed total
     // (same card configuration) is asked for again on the next update.
     const current = () => {
@@ -2229,7 +2233,7 @@ class EveusCard extends HTMLElement {
     try {
       const [cur, prev] = await Promise.all([ask(0), ask(-1)]);
       if (!current()) return;
-      this._month = {cur: change(cur), prev: change(prev)};
+      this._month = {cur: change(cur), prev: change(prev), key};
     } catch {
       if (!current()) return;
       this._month = null;
@@ -2240,11 +2244,20 @@ class EveusCard extends HTMLElement {
   }
   // This month's and last month's names, in Home Assistant's zone and the card's language;
   // 'short' for a folded one-line summary, where the full name clips on a phone.
-  _monthNames(style = 'long') {
+  // The calendar month now, in Home Assistant's zone, as "YYYY-M".
+  _monthKey() {
     const tz = this._hass?.config?.time_zone;
     try {
       const parts = new Intl.DateTimeFormat('en-CA', {year: 'numeric', month: 'numeric', ...(tz ? {timeZone: tz} : {})}).formatToParts(new Date());
-      const y = Number(parts.find((p) => p.type === 'year').value), m = Number(parts.find((p) => p.type === 'month').value);
+      return `${parts.find((p) => p.type === 'year').value}-${Number(parts.find((p) => p.type === 'month').value)}`;
+    } catch {
+      return '';
+    }
+  }
+  // Named for the month the numbers were taken for, not the clock of the moment they are drawn.
+  _monthNames(style = 'long') {
+    try {
+      const [y, m] = (this._month?.key || this._monthKey()).split('-').map(Number);
       const locale = langOf(this._config, this._hass) === 'uk' ? 'uk' : 'en-GB';
       const name = (yy, mm) => new Intl.DateTimeFormat(locale, {month: style, timeZone: 'UTC'}).format(new Date(Date.UTC(yy, mm - 1, 15)));
       const cap = (x) => x.charAt(0).toUpperCase() + x.slice(1);
@@ -2255,9 +2268,10 @@ class EveusCard extends HTMLElement {
   }
   _monthLine() {
     const m = this._month;
-    if (!this._ids?.total_energy || !this._shows('history', 'month') || m?.cur == null) return '';
+    // A new month has no statistics for its first hours: last month is still worth showing then.
+    if (!this._ids?.total_energy || !this._shows('history', 'month') || (m?.cur == null && m?.prev == null)) return '';
     const t = this._t, [cur, prev] = this._monthNames();
-    return `<button class="hist-month" data-more-info="total_energy" title="${t.monthTitle}"><ha-icon icon="mdi:calendar-month"></ha-icon><span class="hist-month-cur">${cur} <b>${this._kwh(m.cur)}</b></span>${m.prev == null ? '' : `<span class="hist-month-prev">${prev} ${this._kwh(m.prev)}</span>`}</button>`;
+    return `<button class="hist-month" data-more-info="total_energy" title="${t.monthTitle}"><ha-icon icon="mdi:calendar-month"></ha-icon>${m.cur == null ? '' : `<span class="hist-month-cur">${cur} <b>${this._kwh(m.cur)}</b></span>`}${m.prev == null ? '' : `<span class="hist-month-prev">${prev} ${this._kwh(m.prev)}</span>`}</button>`;
   }
   _render() {
     if (!this.shadowRoot || !this._hass) return;
