@@ -26,6 +26,7 @@ from .utils import (
 from .const import (
     CONNECTED_STATES,
     DEFAULT_SOC_CORRECTION,
+    DEVICE_STATE_STANDBY,
     PLUG_UNKNOWN_STATES,
     soc_update_signal,
 )
@@ -289,6 +290,11 @@ class BaseEVHelperSensor(EveusSensorBase):
         now_ts = now.timestamp()
         eta = now_ts + seconds
         held = anchors.get(_ESTIMATE_ANCHOR_KEY)
+        if held is not None and held > now_ts and not self._energy_measured:
+            # The energy behind this estimate is the last one measured: a
+            # re-derived finish would only drift later while the charge goes
+            # on. Keep the instant until a measurement can move it.
+            return held
         band = max(
             _ESTIMATE_STEP_SECONDS * 1.5, _ESTIMATE_NOISE_FRACTION * seconds
         )
@@ -339,7 +345,18 @@ class BaseEVHelperSensor(EveusSensorBase):
         (e.g. 1e100) arrives as None and cannot drive SOC %/kWh to a false
         full-battery reading — the same ceiling the Session Energy sensor reads.
         """
-        return self._updater.snapshot.session_energy_kwh
+        snapshot = self._updater.snapshot
+        if snapshot.known_state == DEVICE_STATE_STANDBY and not self._energy_measured:
+            # An unplug seen while REVE's GraphQL was silent: the held figure
+            # belongs to the car that left, not to the next one.
+            return None
+        return snapshot.session_energy_kwh
+
+    @property
+    def _energy_measured(self) -> bool:
+        """False while the session energy is the one held from the last GraphQL
+        read (REVE's ``/main`` fallback) rather than measured by this poll."""
+        return getattr(self._updater, "session_energy_measured", True)
 
     def _session_energy_is_invalid(self) -> bool:
         """True when sessionEnergy is reported but not a usable value.

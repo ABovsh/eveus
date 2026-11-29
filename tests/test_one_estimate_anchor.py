@@ -349,3 +349,42 @@ def test_the_sub_minute_threshold_is_thirty_seconds(monkeypatch) -> None:
 
     poll["seconds"] = 31
     assert eta._get_sensor_value() == "5m"
+
+
+# --- F095: held REVE session energy is not a measurement ---
+
+
+def test_a_held_session_energy_does_not_move_the_finish_time(monkeypatch) -> None:
+    """GraphQL down, `/main` answering: the energy is the last measured one, so
+    a re-derived estimate would only drift later while the charge goes on."""
+    finish, eta, poll = _pair(monkeypatch, 730)
+    first = finish._get_sensor_value()
+    finish._updater.session_energy_measured = False
+    poll["now"] = START + timedelta(seconds=285)
+    poll["seconds"] = 1060  # the stale energy now says "much later"
+    assert finish._get_sensor_value() == first
+    # The countdown still runs off the same anchor.
+    assert _stated_minutes(eta._get_sensor_value()) == 5
+    # Measured again: the estimate follows the new reading.
+    finish._updater.session_energy_measured = True
+    assert finish._get_sensor_value() != first
+
+
+def test_no_session_energy_is_held_for_soc_after_an_unplug(monkeypatch) -> None:
+    from custom_components.eveus.ev_sensors import EVSocKwhSensor
+
+    calculator = CachedSOCCalculator()
+    for key, entity in (
+        ("initial_soc", "input_number.ev_initial_soc"),
+        ("battery_capacity", "input_number.ev_battery_capacity"),
+        ("soc_correction", "input_number.ev_soc_correction"),
+        ("target_soc", "input_number.ev_target_soc"),
+    ):
+        calculator.set_value(key, EV_HELPERS[entity])
+    updater = EveusTestUpdater({"sessionEnergy": "20", "state": 2})
+    updater.session_energy_measured = False
+    sensor = EVSocKwhSensor(updater, 1, calculator)
+    assert sensor._get_sensor_value() == calculator.get_soc_kwh(0.0)
+    # Still plugged in: the held energy is the best reading there is.
+    updater.data["state"] = 4
+    assert sensor._get_sensor_value() == calculator.get_soc_kwh(20.0)
