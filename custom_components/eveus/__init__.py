@@ -404,8 +404,7 @@ async def _async_reve_schedule_weekdays(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
     """Set the days of REVE schedule 1 or 2 from the card."""
-    from .control_base import REVE_NOT_ANSWERING_MESSAGE
-    from .common_command import REVE_NOT_ANSWERING
+    from .control_base import REVE_FAILURE_MESSAGES
 
     updater = _updater_for(hass, msg.get("device_id"))
     if updater is None:
@@ -423,10 +422,8 @@ async def _async_reve_schedule_weekdays(
         return
     # The schema's In((1, 2)) also lets 1.0 and True through: name the slot as a whole number.
     if not await updater.send_command(f"sh{int(msg['schedule'])}Weekdays", days):
-        message = (
-            REVE_NOT_ANSWERING_MESSAGE
-            if updater.last_command_failure == REVE_NOT_ANSWERING
-            else "The charger did not accept the days"
+        message = REVE_FAILURE_MESSAGES.get(
+            updater.last_command_failure, "The charger did not accept the days"
         )
         connection.send_error(msg["id"], "failed", message)
         return

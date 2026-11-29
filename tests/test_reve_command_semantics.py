@@ -406,3 +406,64 @@ def test_a_clear_whose_checks_all_fail_is_not_written_again(monkeypatch: pytest.
     assert _send(updater, "energyLimitS", 0) is False
 
     assert len([c for c in _inputs(charger) if c == {"session": {"energyLimit": None}}]) == 1
+
+
+# ---------------------------------------------------------------------------
+# F052: each REVE write failure says its own cause
+# ---------------------------------------------------------------------------
+
+
+def _stop_on_error(monkeypatch: pytest.MonkeyPatch, reply: Any) -> str:
+    from homeassistant.exceptions import HomeAssistantError
+
+    from test_reve_graphql_writes import _stop_switch
+
+    charger, updater = _known(monkeypatch)
+    real_post = charger.post
+
+    def post(url: str, **kwargs: Any) -> Any:
+        if url.endswith("/graphql"):
+            charger.calls.append(("/graphql", kwargs.get("data")))
+            return reply
+        return real_post(url, **kwargs)
+
+    charger.post = post
+    with pytest.raises(HomeAssistantError) as caught:
+        asyncio.run(_stop_switch(updater).async_turn_on())
+    return str(caught.value)
+
+
+@pytest.mark.parametrize("body", ["this is not json", "[]", {"nothing": True}])
+def test_an_unreadable_reply_is_not_called_a_refusal(monkeypatch: pytest.MonkeyPatch, body: Any) -> None:
+    message = _stop_on_error(monkeypatch, _Response(200, body))
+
+    assert "could not be read" in message
+    assert "did not accept" not in message
+    assert "not answering" not in message
+
+
+def test_a_permanent_http_error_is_not_called_an_outage(monkeypatch: pytest.MonkeyPatch) -> None:
+    message = _stop_on_error(monkeypatch, _Response(404, ""))
+
+    assert "HTTP error" in message
+    assert "not answering" not in message
+    assert "few minutes" not in message
+
+
+def test_a_permanent_http_error_is_not_retried(monkeypatch: pytest.MonkeyPatch) -> None:
+    from custom_components.eveus.common_command import REVE_REQUEST_REFUSED
+
+    charger, updater = _known(monkeypatch)
+    charger.graphql_status = 404
+
+    assert _send(updater, "evseEnabled", 1) is False
+
+    assert updater.last_command_failure == REVE_REQUEST_REFUSED
+    assert charger.paths() == ["/graphql"]
+
+
+def test_a_refusal_and_an_outage_keep_their_texts(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert "not answering" in _stop_on_error(monkeypatch, _Response(503, ""))
+    assert "did not accept" in _stop_on_error(
+        monkeypatch, _Response(200, {"data": {"updateStationData": {"success": False}}})
+    )

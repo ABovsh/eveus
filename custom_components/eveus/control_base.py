@@ -10,7 +10,13 @@ from homeassistant.core import callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 
 from .common_base import BaseEveusEntity, OptimisticControlMixin
-from .common_command import REVE_NOT_ANSWERING, REVE_REFUSED, REVE_RELEASE_PARTIAL
+from .common_command import (
+    REVE_BAD_REPLY,
+    REVE_NOT_ANSWERING,
+    REVE_REFUSED,
+    REVE_RELEASE_PARTIAL,
+    REVE_REQUEST_REFUSED,
+)
 from .const import OPTIMISTIC_CONTROL_TTL
 
 _LOGGER = logging.getLogger(__name__)
@@ -22,12 +28,29 @@ REVE_NOT_ANSWERING_MESSAGE = (
 )
 
 
+REVE_BAD_REPLY_MESSAGE = (
+    "The charger's REVE interface answered, but the reply could not be read; "
+    "the setting may or may not have changed"
+)
+REVE_REQUEST_REFUSED_MESSAGE = (
+    "The charger's REVE interface answered with an HTTP error and did not take the "
+    "command; waiting will not help until the charger's firmware or the integration is fixed"
+)
+
+# What each REVE failure the command manager names says to the user.
+REVE_FAILURE_MESSAGES: dict[str, str] = {
+    REVE_NOT_ANSWERING: REVE_NOT_ANSWERING_MESSAGE,
+    REVE_BAD_REPLY: REVE_BAD_REPLY_MESSAGE,
+    REVE_REQUEST_REFUSED: REVE_REQUEST_REFUSED_MESSAGE,
+}
+
+
 def command_failure(updater: Any, rejected_message: str) -> HomeAssistantError:
-    """The error for a command ``send_command`` reported failed: REVE's
-    interface not answering when that is why, else ``rejected_message``."""
+    """The error for a command ``send_command`` reported failed: the REVE
+    interface's own failure when that is why, else ``rejected_message``."""
     failure = getattr(updater, "last_command_failure", None)
-    if failure == REVE_NOT_ANSWERING:
-        return HomeAssistantError(REVE_NOT_ANSWERING_MESSAGE)
+    if failure in REVE_FAILURE_MESSAGES:
+        return HomeAssistantError(REVE_FAILURE_MESSAGES[failure])
     if failure == REVE_REFUSED and isinstance(reason := getattr(updater, "last_command_refusal", None), str):
         return HomeAssistantError(reason)
     if failure == REVE_RELEASE_PARTIAL:

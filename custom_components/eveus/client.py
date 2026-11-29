@@ -50,6 +50,11 @@ class GraphQLError(ValueError):
         self.errors = errors
 
 
+class UnreadableReply(GraphQLError):
+    """The charger answered ``/graphql`` with a body that is no GraphQL reply
+    (not an object, or without ``data``): not a refusal, which is a reply."""
+
+
 def basic_auth(username: str, password: str) -> aiohttp.BasicAuth | None:
     """The charger's Basic Auth, or ``None`` to send no credentials at all:
     REVE has no web-interface password, and ``/main`` answers without one."""
@@ -198,7 +203,7 @@ async def post_graphql(
     ) as response:
         result = await read_json_capped(response)
     if not isinstance(result, dict):
-        raise GraphQLError("GraphQL reply is not an object")  # pragma: no mutate - message text; only the exception type is ever logged
+        raise UnreadableReply("GraphQL reply is not an object")  # pragma: no mutate - message text; only the exception type is ever logged
     data = result.get("data")
     if errors := result.get("errors"):
         raise GraphQLError(
@@ -207,5 +212,5 @@ async def post_graphql(
             errors=errors,
         )
     if not isinstance(data, dict):
-        raise GraphQLError("GraphQL reply has no data")  # pragma: no mutate - message text; only the exception type is ever logged
+        raise UnreadableReply("GraphQL reply has no data")  # pragma: no mutate - message text; only the exception type is ever logged
     return data

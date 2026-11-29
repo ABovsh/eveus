@@ -1,6 +1,7 @@
 """Command handling for Eveus integration."""
 import logging
 import asyncio
+import json
 import random
 import time
 from collections.abc import Awaitable, Callable
@@ -10,7 +11,8 @@ import aiohttp
 from homeassistant.exceptions import ConfigEntryAuthFailed
 
 from .const import ERROR_LOG_RATE_LIMIT
-from .client import COMMAND_TIMEOUT_OBJ, post_ocpp_event, post_page_event
+from ._payload import PayloadError
+from .client import COMMAND_TIMEOUT_OBJ, UnreadableReply, post_ocpp_event, post_page_event
 from .reve import FAMILY_CLASSIC, ReveCommandUnsupported
 from .utils import RateLog
 
@@ -49,6 +51,10 @@ REVE_NOT_ANSWERING = "reve_not_answering"
 REVE_RELEASE_PARTIAL = "reve_release_partial"
 # A REVE write the charger's own limit rules refused after it had queued.
 REVE_REFUSED = "reve_refused"
+# The REVE interface answered with a body that is no GraphQL reply.
+REVE_BAD_REPLY = "reve_bad_reply"
+# It answered with a permanent HTTP error (404, 403, ...): no outage.
+REVE_REQUEST_REFUSED = "reve_request_refused"
 _COMMAND_RETRY_BACKOFF: tuple[float, ...] = (0.5, 1.5)
 _COMMAND_RETRY_JITTER = 0.25
 
@@ -152,6 +158,7 @@ class CommandManager:
             # Unknown until a reply, a definite rejection or a veto settles it.
             settled = False
             follow_up: Callable[[], Awaitable[None]] | None = None
+            permanent_http_error = False
             try:
                 last_error: Exception | None = None
                 retry_attempts = _COMMAND_RETRY_ATTEMPTS if retry else 0
@@ -186,6 +193,7 @@ class CommandManager:
                         if err.status not in (408, 425, 429, 500, 502, 503, 504):
                             last_error = err
                             settled = True
+                            permanent_http_error = True
                             break
                         last_error = err
                         if attempt >= retry_attempts:
@@ -204,8 +212,11 @@ class CommandManager:
                 self._consecutive_failures += 1
                 if self._graphql_write:
                     # A refusal is a reply (GraphQLError, the path below);
-                    # this is a server that timed out or answered HTTP 5xx.
-                    self._last_failure = REVE_NOT_ANSWERING
+                    # this is a server that timed out or answered HTTP 5xx,
+                    # or a permanent HTTP error that no wait will cure.
+                    self._last_failure = (
+                        REVE_REQUEST_REFUSED if permanent_http_error else REVE_NOT_ANSWERING
+                    )
                 if self._consecutive_failures <= 5 and self._should_log_error():
                     # Log only the error type — ClientResponseError.__str__ embeds
                     # the request URL (the charger host), which we scrub elsewhere.
@@ -224,6 +235,8 @@ class CommandManager:
                 self._consecutive_failures += 1
                 if isinstance(err, ReveCommandUnsupported):
                     self._note_refusal(command)
+                elif self._graphql_write and isinstance(err, (UnreadableReply, PayloadError, json.JSONDecodeError)):
+                    self._last_failure = REVE_BAD_REPLY
                 if self._should_log_error():
                     _LOGGER.debug(
                         "Command %s unexpected error: %s",

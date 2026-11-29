@@ -785,7 +785,7 @@ def test_unusable_graphql_replies_are_errors(monkeypatch: pytest.MonkeyPatch, bo
     charger.post = _reply
     asyncio.run(updater._async_update_data())
     assert updater.snapshot.supports("sh1Enabled") is False
-    assert updater.reve_diagnostics()["last_error"] in {"JSONDecodeError", "PayloadError", "GraphQLError"}
+    assert updater.reve_diagnostics()["last_error"] in {"JSONDecodeError", "PayloadError", "GraphQLError", "UnreadableReply"}
 
 
 def test_a_plain_true_mutation_result_is_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
