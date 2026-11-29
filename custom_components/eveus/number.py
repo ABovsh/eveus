@@ -1102,14 +1102,23 @@ async def async_setup_entry(
     ]
     if model:
         entities.append(EveusCurrentNumber(updater, model, device_number))
+        reve = entry.data.get(CONF_FIRMWARE_FAMILY) == FAMILY_REVE
+        # REVE cannot switch on a limit of 0 (it has no value to apply), so its
+        # numbers start at one step; a station that reports none still reads 0.
         entities += [
-            EveusSetpointNumber(updater, desc, device_number)
+            EveusSetpointNumber(
+                updater,
+                dataclasses.replace(desc, native_min_value=desc.native_step, read_min_value=0.0)
+                if reve
+                else desc,
+                device_number,
+            )
             for desc in GLOBAL_LIMIT_NUMBERS
         ]
         model_max = float(MODEL_MAX_CURRENT[model])
         skipped = (
             {key for platform, key in EVEUS_FIRMWARE_ONLY_ENTITIES if platform == "number"}
-            if entry.data.get(CONF_FIRMWARE_FAMILY) == FAMILY_REVE
+            if reve
             else set()
         )
         for desc in SCHEDULE_LIMIT_NUMBERS:

@@ -108,6 +108,7 @@ import asyncio as _asyncio  # noqa: E402
 from custom_components.eveus.common_command import REVE_RELEASE_PARTIAL  # noqa: E402
 from test_reve_firmware import _Response  # noqa: E402
 from test_reve_manual_mode import _in_manual_mode  # noqa: E402
+from test_setup_entry import _patch_issue_registry  # noqa: E402,F401 - autouse fixture
 
 
 def _graphql_body(kwargs: dict[str, Any]) -> dict[str, Any]:
@@ -312,3 +313,39 @@ def test_adaptive_mode_on_reve_does_not_offer_power(monkeypatch: pytest.MonkeyPa
     select = EveusAdaptiveModeSelect(updater)
 
     assert select.options == ["Off", "Voltage", "Auto"]
+
+
+# ---------------------------------------------------------------------------
+# F008: a REVE limit cannot be set to 0
+# ---------------------------------------------------------------------------
+
+
+def _limit_numbers(monkeypatch: pytest.MonkeyPatch, family_updater: str) -> dict[str, Any]:
+    from custom_components.eveus.number import async_setup_entry as setup_numbers
+    from test_reve_eveus_only_entities import _ClassicUpdater, _ReveUpdater, _setup
+
+    _hass, entry = _setup(monkeypatch, _ReveUpdater if family_updater == "reve" else _ClassicUpdater)
+    added: list[Any] = []
+    asyncio.run(setup_numbers(None, entry, added.extend))
+    keys = ("limit_time", "limit_energy", "limit_cost")
+    return {
+        entity.entity_description.key: entity
+        for entity in added
+        if getattr(getattr(entity, "entity_description", None), "key", "") in keys
+    }
+
+
+def test_reve_limit_numbers_start_at_one_step_not_at_zero(monkeypatch: pytest.MonkeyPatch) -> None:
+    numbers = _limit_numbers(monkeypatch, "reve")
+
+    assert {key: n.native_min_value for key, n in numbers.items()} == {
+        "limit_time": 5, "limit_energy": 1, "limit_cost": 1,
+    }
+    # A station that reports no limit (0) still shows 0, not "unknown".
+    assert all(n._read_min == 0 for n in numbers.values())
+
+
+def test_other_firmware_limit_numbers_keep_zero(monkeypatch: pytest.MonkeyPatch) -> None:
+    numbers = _limit_numbers(monkeypatch, "classic")
+
+    assert {n.native_min_value for n in numbers.values()} == {0}
