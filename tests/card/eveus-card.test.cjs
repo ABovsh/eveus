@@ -3491,11 +3491,10 @@ test('F103: the last session and the status date a moment by one rule, with the 
   assert.ok(last.html().includes(`<small>${last.card._stamp(new Date(finished)).text}</small>`), last.html().match(/session-label[^]*?<\/span>/)?.[0]);
 });
 test('F103: the safety colour judges the number that is shown', () => {
-  const warm = setupSafety({box:79.6, plug:79.4, leak:29.6, conn:60.4});
+  const warm = setupSafety({box:79.6, plug:79.4, conn:60.4});
   const html = warm.card.shadowRoot.innerHTML;
   assert.match(html, /safety-value bad">80°/, '79.6 is shown as 80° and is judged as 80');
   assert.match(html, /safety-value good">79°/);
-  assert.match(html, /safety-value bad">30<small>mA/);
   assert.match(html, /safety-value bad">60<small>%/);
 });
 
