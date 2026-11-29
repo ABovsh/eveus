@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### 🔧 Changed
+
+- **Target SOC is now 10–100 %.** A lower target had no use, and 0 % never stopped a charge although the slider allowed it. A Target SOC below 10 % becomes 10 %; to charge without a SOC stop, turn off **Limit: SOC enabled**.
+
 ### 🐛 Fixed
 
 - **Commands could run in a different order than you gave them.** A Stop could overtake an earlier Stop release or One Charge and be undone by it; commands now run in the order given.
@@ -11,7 +15,7 @@
 - **A SOC stop could go without `eveus_soc_limit_reached`** when the charger's reply was lost or Target SOC was raised in the meantime. The event now arrives, with the exact `target_soc`.
 - **A restart with Disable all limits on turned the SOC limit off**, even though you had turned it on again. It now turns off only when Disable all limits is switched on, also while Home Assistant was off.
 - **A SOC stop could reach the charger right after Disable all limits was accepted.** It now waits for the next reading.
-- **Initial SOC: a value typed before the car was plugged in kept the car sensor from being read.** The car sensor is now read at every plug-in; the typed value is used only if the car sensor gives no reading, and a car reading older than the plug-in is not used.
+- **Initial SOC: a value typed before the car was plugged in kept the car sensor from being read.** The car sensor is now read at every plug-in; the typed value is used only if the car sensor gives no reading.
 - **The car SOC sensor list offered this integration's own sensors.** They are no longer listed.
 - **REVE: One Charge could cancel Stop Charging, because REVE keeps both in one setting.** Stop Charging now always outranks One Charge: One Charge turned on during a stop starts the charge when the stop is turned off.
 - **REVE: Turning off Stop Charging or One Charge could undo a Pause made in the charger's app, or leave the charger in manual mode.** Home Assistant now checks the charger first and leaves manual mode only when the charger is in it.

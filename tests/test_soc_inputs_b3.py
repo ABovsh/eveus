@@ -117,24 +117,17 @@ def test_f032_an_equal_stored_number_is_still_not_rewritten(monkeypatch) -> None
     assert entity.hass.updates == []
 
 
-# --- F021: a stale car reading is not an anchor ------------------------------
+# --- F021: the car's last reading counts, however old --------------------------
+# A car whose cloud reports once an hour must not leave Initial SOC at a typed
+# value for the whole session (2026-11-29): its last reading is the best
+# value Home Assistant has.
 
 
-def test_f021_a_reading_older_than_the_plug_in_is_not_taken() -> None:
+def test_f021_a_reading_older_than_the_plug_in_is_taken_at_once() -> None:
     entity, updater, _ = _build(car_soc=55, seed=20)
     _aged(entity, 55, age=3600)  # reported an hour ago
     _poll(entity, updater, 4, session_energy=0.0, session_time=120)
-    assert entity.native_value == 20
-    assert not entity._session_seeded
-
-
-def test_f021_the_fresh_reading_replaces_it_when_the_car_reports() -> None:
-    entity, updater, _ = _build(car_soc=55, seed=20)
-    _aged(entity, 55, age=3600)
-    _poll(entity, updater, 4, session_energy=0.0, session_time=120)
-    _aged(entity, 61, age=30)  # the car's cloud reported after the plug-in
-    _poll(entity, updater, 4, session_energy=0.0, session_time=180)
-    assert entity.native_value == 61
+    assert entity.native_value == 55
     assert entity._session_seeded
 
 
@@ -147,19 +140,5 @@ def test_f021_a_reading_after_the_plug_in_is_taken_at_once() -> None:
 
 def test_f021_a_state_without_report_times_is_accepted() -> None:
     entity, updater, _ = _build(car_soc=55, seed=20)  # fake states carry no times
-    _poll(entity, updater, 4, session_energy=0.0, session_time=120)
-    assert entity.native_value == 55
-
-
-def test_f021_without_a_session_clock_the_age_is_not_judged() -> None:
-    entity, updater, _ = _build(car_soc=55, seed=20)
-    _aged(entity, 55, age=3600)
-    _poll(entity, updater, 4, session_energy=0.0)
-    assert entity.native_value == 55
-
-
-def test_f021_a_car_that_reports_as_it_is_plugged_in_counts() -> None:
-    entity, updater, _ = _build(car_soc=55, seed=20)
-    _aged(entity, 55, age=150)  # 30 s before the plug-in, within the tolerance
     _poll(entity, updater, 4, session_energy=0.0, session_time=120)
     assert entity.native_value == 55

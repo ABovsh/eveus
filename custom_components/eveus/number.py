@@ -5,7 +5,6 @@ import asyncio
 import logging
 import math
 import time
-from datetime import datetime, timedelta
 from typing import Any
 
 import dataclasses
@@ -23,7 +22,6 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.entity import EntityCategory
-from homeassistant.util import dt as dt_util
 from homeassistant.const import (
     UnitOfElectricCurrent,
 )
@@ -190,9 +188,6 @@ GLOBAL_LIMIT_NUMBERS: tuple[EveusSetpointNumberDescription, ...] = (
 # derived from one of these; a malformed or off-list minVoltage (e.g. -1000) must
 # not be trusted to widen the writable threshold below the safe static floor.
 _VALID_MIN_VOLTAGES = frozenset(float(v) for v in MIN_VOLTAGE_OPTIONS)
-
-# How much older than the plug-in a car reading may be and still count.
-_PLUG_IN_TOLERANCE = timedelta(minutes=1)
 
 UNDERVOLTAGE_THRESHOLD_NUMBER = EveusSetpointNumberDescription(
     key="undervoltage_threshold",
@@ -999,26 +994,7 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         # Rejects NaN and both infinities along with out-of-range readings.
         if not 0 <= value <= 100:
             return f"the sensor reads {value}, outside 0-100%"
-        if self._reported_before_plug_in(state):
-            return "the sensor has not reported since this plug-in"
         return value
-
-    def _reported_before_plug_in(self, state: Any) -> bool:
-        """Whether the sensor's last report is older than this plug-in.
-
-        The plug-in is dated by the charger's session clock. A cloud that has
-        not refreshed keeps its last number in Home Assistant, and that number
-        would otherwise become the anchor for the whole connection. Without a
-        session clock or a report time the reading is accepted as before. A
-        minute of tolerance covers a car that reports as it is plugged in.
-        """
-        clock = self._updater.snapshot.session_time_s
-        reported = getattr(state, "last_reported", None) or getattr(
-            state, "last_updated", None
-        )
-        if clock is None or not isinstance(reported, datetime):
-            return False
-        return reported < dt_util.utcnow() - timedelta(seconds=clock) - _PLUG_IN_TOLERANCE
 
 
 class EveusTargetSocNumber(EveusSocConfigNumber):

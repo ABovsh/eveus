@@ -310,7 +310,7 @@ SOC_CORRECTION_MAX: Final[float] = 20
 # (min, max) guardrails shared by number ranges and config-flow validation.
 SOC_INPUT_LIMITS: Final[Dict[str, tuple]] = {
     "initial_soc": (0, 100),
-    "target_soc": (0, 100),
+    "target_soc": (10, 100),
     "battery_capacity": (10, 160),
     "soc_correction": (0, SOC_CORRECTION_MAX),
 }

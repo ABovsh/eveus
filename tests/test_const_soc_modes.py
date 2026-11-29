@@ -27,7 +27,7 @@ def test_seed_conf_keys_and_defaults():
     assert const.SOC_INPUT_LIMITS["battery_capacity"] == (10, 160)
     assert const.SOC_INPUT_LIMITS["soc_correction"] == (0, 20)
     assert const.SOC_INPUT_LIMITS["initial_soc"] == (0, 100)
-    assert const.SOC_INPUT_LIMITS["target_soc"] == (0, 100)
+    assert const.SOC_INPUT_LIMITS["target_soc"] == (10, 100)
 
 
 def test_dispatcher_signal_is_entry_scoped():

@@ -270,9 +270,10 @@ charge starts, with a schedule on, it prices the energy in the schedule windows,
 where the charger will draw it: at 19:00 a charge that Schedule 1 runs from
 23:00 is priced at the night rate.
 
-With a car plugged in, the estimates need the charger's session energy. If the
-charger does not report it, for example on REVE while only `/main` answers, they
-have no value instead of falling back to **Initial SOC**.
+With a car plugged in, **SOC Percent**, **SOC Energy** and the estimates need
+the charger's session energy. If the charger does not report it, for example on
+REVE while only `/main` answers, they read `unknown` instead of falling back to
+**Initial SOC**.
 
 Setting a target alone does not stop charging: turn on **Limit: SOC enabled**.
 Home Assistant sends that stop, so it must be running and able to reach the
@@ -289,7 +290,7 @@ provided by another integration.
 
 - The sensor is read once per plug-in, when charging starts. If it is unavailable then, the integration retries and counts the energy already delivered. On REVE it also waits while only `/main` answers: the session energy shown then is the last one read, not a new measurement.
 - A value you enter by hand while the car is plugged in wins until the next plug-in, including after a reload or when an unavailable car sensor recovers.
-- A value entered before the car is plugged in is used only if the car sensor gives no reading at the plug-in. The car sensor must report after the plug-in; a reading older than the plug-in is not used.
+- A value entered before the car is plugged in is used only if the car sensor gives no reading at the plug-in. The car's last reading counts even if the car sent it before the plug-in.
 - After you pull the connector out and plug it in again, a new initial value is needed.
 - The car's reading is applied before the SOC limit decides whether to Stop.
 - The source and any failed reading are in the `soc_anchor` attribute of **SOC Percent**.
@@ -639,7 +640,7 @@ The charger did not lower its packet size on a link with an MTU below 1500. When
 
 R3.01.x and firmware 1.x and 2.x (EnergyStar V-series, the first two
 hardware generations) are supported with fewer readings; the ones the charger
-does not report have no value. Below, 1.x also covers 2.x. On 1.x,
+does not report read `unknown`. Below, 1.x also covers 2.x. On 1.x,
 **State** follows the charger's own status names, and controls are sent the
 way its web page sends them. An unknown state shows `Unknown`, with its code
 in the **State** sensor's `raw_state` attribute.
@@ -796,7 +797,7 @@ Advanced mode provides four `number` entities for SOC settings.
 | Entity ID | Unit | Range | Default | What it gives you |
 | --- | --- | --- | --- | --- |
 | `number.eveus_ev_charger_initial_soc` | % | 0-100, step 1 | 20 | Battery SOC at the start of the current charging session |
-| `number.eveus_ev_charger_target_soc` | % | 0-100, step 5 | 80 | Target battery level for forecasts and the SOC limit; 0 sets no stop |
+| `number.eveus_ev_charger_target_soc` | % | 10-100, step 5 | 80 | Target battery level for forecasts and the SOC limit |
 | `number.eveus_ev_charger_battery_capacity` | kWh | 10-160, step 1 | 50 | EV battery capacity |
 | `number.eveus_ev_charger_soc_correction` | % | 0-20, step 0.5 | 7.5 | Charging loss correction |
 | `sensor.eveus_ev_charger_soc_energy` | kWh | - | - | Estimated energy currently in the EV battery |
