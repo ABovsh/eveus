@@ -73,11 +73,8 @@
 
 ### ⚠️ Breaking
 
-- **Eveus: Leakage Current and Leakage Current Peak now show milliamperes; before they were 100 times too large.** The charger reports hundredths of a milliampere and its own display divides by 100, so a reading of 34 is 0.34 mA. Both sensors now have two decimals, and their history before this version is 100 times higher. An automation that compares these sensors with a fixed number needs that number divided by 100. REVE and firmware 1.x and 2.x are unchanged. Closes [#25](https://github.com/ABovsh/eveus/issues/25) reported by @pirelly.
-
-### 🐛 Fixed
-
-- **Eveus: A leakage notice appeared while the charger reported no fault.** Leakage notices now come only from the charger's own leakage fault, and the card no longer colours the leakage reading; the charger trips well below the old 30 mA threshold.
+- **Eveus: Leakage Current was shown 100 times too high and raised a false leakage notice.** It now shows mA (34 is 0.34 mA), and a leakage notice appears only when the charger reports a leakage fault. Closes [#25](https://github.com/ABovsh/eveus/issues/25) reported by @pirelly.
+- **Eveus: Leakage history before 4.32.1 is 100 times higher.** An automation that compares Leakage Current or Leakage Current Peak with a fixed number needs that number divided by 100. The card no longer colours the leakage reading. REVE and firmware 1.x and 2.x are unchanged.
 
 ## 4.32.0 - 2026-11-25
 
