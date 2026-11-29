@@ -8,9 +8,11 @@ blueprint:
 
     Use a voltage sensor on the grid side of the inverter. A reading below the
     threshold, `unavailable` or `unknown` counts as no grid, so a sensor that
-    stays offline keeps charging stopped. While One Charge is on, nothing is
-    stopped. To resume charging, add "Eveus — resume charging when the grid
-    returns".
+    stays offline keeps charging stopped. While the grid stays gone it checks
+    every five minutes that Stop Charging is on, and turns it on again if it is
+    not, unless One Charge is on. After a Home Assistant restart it acts if the
+    sensor already reads below the threshold. To resume charging, add "Eveus —
+    resume charging when the grid returns".
   domain: automation
   source_url: https://github.com/ABovsh/eveus/blob/main/blueprints/automation/eveus/stop_on_no_grid.yaml
   input:
@@ -26,7 +28,8 @@ blueprint:
       name: No grid below (V)
       description: >-
         Keep it well below normal voltage: the car's own load pulls the line
-        down, and a low grid is still a grid.
+        down, and a low grid is still a grid. The resume blueprint's "Grid is
+        back above" starts at 181 V, so the two never overlap.
       default: 100
       selector:
         number:
@@ -50,6 +53,11 @@ blueprint:
             integration: eveus
 
 mode: single
+max_exceeded: silent
+
+variables:
+  voltage: !input voltage_sensor
+  limit: !input threshold
 
 trigger_variables:
   voltage: !input voltage_sensor
@@ -61,23 +69,75 @@ triggers:
   # The reading is converted to volts from the sensor's unit (none means V); a
   # unit that is not a voltage has no number.
   - trigger: template
+    id: gone
     value_template: >-
       {% set scale = {'V': 1, 'mV': 0.001, 'μV': 0.000001, 'µV': 0.000001, 'kV': 1000, 'MV': 1000000} %}
       {% set unit = state_attr(voltage, 'unit_of_measurement') or 'V' %}
       {% set raw = states(voltage) %}
-      {% set volts = (raw | float) * scale[unit] if is_number(raw) and unit in scale else none %}
+      {% set volts = ((raw | float) * scale[unit]) | round(3) if is_number(raw) and unit in scale else none %}
       {{ volts is none or volts < limit | float }}
     for: "00:05:00"
+  # A sensor that had no number when Home Assistant started, and then loads
+  # with a reading below the threshold. The trigger above is already true then.
+  - trigger: template
+    id: low_reading
+    value_template: >-
+      {% set scale = {'V': 1, 'mV': 0.001, 'μV': 0.000001, 'µV': 0.000001, 'kV': 1000, 'MV': 1000000} %}
+      {% set unit = state_attr(voltage, 'unit_of_measurement') or 'V' %}
+      {% set raw = states(voltage) %}
+      {% set volts = ((raw | float) * scale[unit]) | round(3) if is_number(raw) and unit in scale else none %}
+      {{ volts is not none and volts < limit | float }}
+    for: "00:05:00"
+  # A restart in the middle of an outage: the triggers above connect already
+  # true and never arm. Only a real reading counts here; a sensor that is still
+  # loading says nothing about the grid.
+  - trigger: homeassistant
+    event: start
+    id: started
 
 conditions:
-  - condition: state
-    entity_id: !input stop_switch
-    state: "off"
-  - condition: state
-    entity_id: !input one_charge_switch
-    state: "off"
+  - condition: template
+    value_template: >-
+      {% set scale = {'V': 1, 'mV': 0.001, 'μV': 0.000001, 'µV': 0.000001, 'kV': 1000, 'MV': 1000000} %}
+      {% set unit = state_attr(voltage, 'unit_of_measurement') or 'V' %}
+      {% set raw = states(voltage) %}
+      {% set volts = ((raw | float) * scale[unit]) | round(3) if is_number(raw) and unit in scale else none %}
+      {{ trigger.id != 'started' or (volts is not none and volts < limit | float) }}
 
 actions:
-  - action: switch.turn_on
-    target:
-      entity_id: !input stop_switch
+  # While the grid stays gone, make sure the stop is on: One Charge may have
+  # been turned off, the charger may have been away, or a stop that was on
+  # before the outage may have been lifted since. The state is read again
+  # right before each command. The loop ends as soon as the grid returns.
+  - repeat:
+      while:
+        - condition: template
+          value_template: >-
+            {% set scale = {'V': 1, 'mV': 0.001, 'μV': 0.000001, 'µV': 0.000001, 'kV': 1000, 'MV': 1000000} %}
+            {% set unit = state_attr(voltage, 'unit_of_measurement') or 'V' %}
+            {% set raw = states(voltage) %}
+            {% set volts = ((raw | float) * scale[unit]) | round(3) if is_number(raw) and unit in scale else none %}
+            {{ volts is none or volts < limit | float }}
+      sequence:
+        - if:
+            - condition: state
+              entity_id: !input stop_switch
+              state: "off"
+            - condition: state
+              entity_id: !input one_charge_switch
+              state: "off"
+          then:
+            - action: switch.turn_on
+              continue_on_error: true
+              target:
+                entity_id: !input stop_switch
+        - wait_for_trigger:
+            - trigger: template
+              value_template: >-
+                {% set scale = {'V': 1, 'mV': 0.001, 'μV': 0.000001, 'µV': 0.000001, 'kV': 1000, 'MV': 1000000} %}
+                {% set unit = state_attr(voltage, 'unit_of_measurement') or 'V' %}
+                {% set raw = states(voltage) %}
+                {% set volts = ((raw | float) * scale[unit]) | round(3) if is_number(raw) and unit in scale else none %}
+                {{ volts is not none and volts >= limit | float }}
+          timeout: "00:05:00"
+          continue_on_timeout: true
