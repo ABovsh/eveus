@@ -266,3 +266,38 @@ def test_a_cost_whose_energy_stops_being_reported_is_written_every_minute(monkey
     poll(entity, updater, clock, 180, **{field: 10.01})
     assert entity.native_value == 10.01
     assert entity.async_write_ha_state.call_count == 2
+
+
+def test_session_cost_opens_a_new_window_when_the_session_time_restarts(monkeypatch):
+    # F089: a missed unplug, and the new session is already dearer than the
+    # old one: the cost never drops, but the session clock does.
+    entity, updater, clock, field = make_meter(monkeypatch, 'session_cost')
+    rows = []
+    entity.async_write_ha_state = lambda: rows.append((entity._attr_native_value, entity._attr_last_reset))
+    entity._handle_coordinator_update()
+    old_window = entity._attr_last_reset
+    clock[0] = 155
+    updater.data[field] = 12
+    updater.data['sessionTime'] = 5
+    entity._handle_coordinator_update()
+    assert rows[-1][0] == 12
+    assert rows[-1][1] > old_window
+    assert all(window == old_window for _value, window in rows[:-1])
+
+
+def test_session_cost_tail_is_published_when_its_field_goes_missing_on_reve(monkeypatch):
+    # M06: the held REVE session expires, the field becomes unsupported; the
+    # last observed tail still belongs to the statistic.
+    entity, updater, clock, field = make_meter(monkeypatch, 'session_cost')
+    rows = []
+    entity.async_write_ha_state = lambda: rows.append((entity._attr_native_value, entity._attr_last_reset))
+    entity._handle_coordinator_update()
+    clock[0] = 130
+    updater.data[field] = 10.5
+    entity._handle_coordinator_update()
+    assert [value for value, _ in rows] == [10]
+    clock[0] = 155
+    updater.data.pop(field)
+    updater.unsupported_fields = frozenset({field})
+    entity._handle_coordinator_update()
+    assert [value for value, _ in rows][:2] == [10, 10.5]

@@ -151,6 +151,9 @@ class OptimizedEveusSensor(EveusSensorBase):
         self._publication_override = False
         self._publication_value = None
         self._band_anchor = None
+        # Set when the session clock restarted: the next published value opens
+        # a new statistics window (see ``MonetaryCostSensor``).
+        self._clock_restarted = False
 
     def _publish_meter_value(self, value) -> None:
         """Use the normal availability, cost-reset and write-on-change path."""
@@ -182,6 +185,8 @@ class OptimizedEveusSensor(EveusSensorBase):
             # Publish the last observed tail BEFORE a reset/new window. Both
             # rows go through MonetaryCostSensor's last_reset bookkeeping.
             self._publish_meter_value(self._meter_latest)
+        if clock is not None and self._meter_clock is not None and clock < self._meter_clock:
+            self._clock_restarted = True
         banded = snapshot.get(self._spec.publish_band_key) if self._spec.publish_band_key else None
         publish = (
             terminal
@@ -217,6 +222,10 @@ class OptimizedEveusSensor(EveusSensorBase):
         """Connectivity-describing sensors stay available while polls fail."""
         if self._spec.available_when_offline:
             return True
+        if self._spec.minute_publication and self._publication_override and self._updater.available:
+            # The held tail of a meter whose source has just gone missing still
+            # counts for the statistics; the firmware gate only hides the sensor.
+            return self._publication_value is not None
         if self._spec.minute_publication and self._updater.available:
             # A reachable charger can omit one meter. Flush its held tail through
             # the publication override, then expose the missing source as unavailable.
@@ -419,9 +428,14 @@ class MonetaryCostSensor(OptimizedEveusSensor):
             # First reading opens the accumulation window; a drop in cumulative
             # cost can only mean a charger-side reset (new session or manual
             # counter clear), since cost can only rise within a window.
-            window_restart = self._attr_last_reset is None or (
-                self._prev_cost_value is not None and value < self._prev_cost_value
+            # The session clock starting over is a new session too, even when
+            # its cost is already above the old one's (a missed unplug).
+            window_restart = (
+                self._attr_last_reset is None
+                or self._clock_restarted
+                or (self._prev_cost_value is not None and value < self._prev_cost_value)
             )
+            self._clock_restarted = False
             if window_restart:
                 self._attr_last_reset = dt_util.utcnow()
             self._prev_cost_value = value
