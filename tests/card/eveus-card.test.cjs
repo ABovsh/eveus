@@ -326,9 +326,15 @@ test('high temperature turns only that reading bad, the other stays good',()=>{
   assert.match(html,/safety-value good">12°/);
 });
 
-test('high leakage current turns bad',()=>{
+test('a high leakage reading is shown without colour: the charger trip is the alarm (#25)',()=>{
   const {card}=setupSafety({leak:32});
-  assert.match(card.shadowRoot.innerHTML,/safety-value bad">32<small>mA/);
+  assert.match(card.shadowRoot.innerHTML,/safety-value ">32<small>mA/);
+  assert.equal(card._safetyStatus(),'good');
+});
+
+test('a fractional leakage reading keeps one decimal',()=>{
+  const {card}=setupSafety({leak:0.34});
+  assert.match(card.shadowRoot.innerHTML,/safety-value ">0\.3<small>mA/);
 });
 
 test('ground not connected is bad even while protection stays on',()=>{
@@ -2966,11 +2972,10 @@ test('safety: a healthy Fahrenheit or Kelvin temperature is not a fault, a hot o
   x.card.hass=x.hass;
   assert.equal(x.card._safetyStatus(),'bad');
 });
-test('safety: leakage shown in A still trips the 30 mA threshold and reads in mA',()=>{
+test('safety: leakage shown in A reads in mA',()=>{
   const x=setupSafety();
   x.states['sensor.leak']={state:'0.04',attributes:{unit_of_measurement:'A'}};
   x.card.hass=x.hass;
-  assert.equal(x.card._safetyStatus(),'bad');
   assert.equal(x.card._safetyReadings().leak,40);
 });
 test('safety: a reading in a unit that is not its measurement is no reading',()=>{
@@ -3082,11 +3087,11 @@ test('REVE leakage is a plain reading: no colour and no part in the safety tint'
   assert.equal(onlyLeak.card._safetyReadings().anyKnown,false);
 });
 
-test('classic leakage keeps its colours',()=>{
-  assert.equal(setupSafety({leak:3}).card._safetyReadings().leakCls,'good');
+test('classic leakage is information only too (#25)',()=>{
+  assert.equal(setupSafety({leak:3}).card._safetyReadings().leakCls,'');
   const high=setupSafety({leak:45});
-  assert.equal(high.card._safetyReadings().leakCls,'bad');
-  assert.equal(high.card._safetyStatus(),'bad');
+  assert.equal(high.card._safetyReadings().leakCls,'');
+  assert.equal(high.card._safetyStatus(),'good');
 });
 
 test('a REVE leak fault names no leakage reading, classic still does',()=>{
@@ -3116,15 +3121,15 @@ test('REVE firmware from the entity lookup keeps a 50 mA reading informational w
   assert.match(detail,/electrician/);
 });
 
-test('classic 3.x firmware from the entity lookup keeps leakage tint and fault detail',async()=>{
+test('classic 3.x firmware from the entity lookup names the leakage in a fault, without a tint',async()=>{
   const x=setupSafety({leak:30});
   const entities={...x.card._ids};
   x.hass.callWS=async()=>({entities,reve:false});
   x.card.setConfig({sections:['safety']});
   x.card.hass=x.hass;
   await new Promise((r)=>setImmediate(r));
-  assert.match(x.card.shadowRoot.innerHTML,/class="safety-value bad">30<small>mA/);
-  assert.equal(x.card._safetyStatus(),'bad');
+  assert.match(x.card.shadowRoot.innerHTML,/class="safety-value ">30<small>mA/);
+  assert.equal(x.card._safetyStatus(),'good');
   assert.match(x.card._faultDetail('Current Leak High'),/30 mA/);
 });
 

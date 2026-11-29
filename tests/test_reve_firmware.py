@@ -332,10 +332,13 @@ def test_the_firmware_leakage_fault_still_raises_the_notice() -> None:
     assert (trigger, recovered) == (True, False)
 
 
-def test_classic_missing_leak_reading_still_freezes_the_streaks() -> None:
+def test_classic_leakage_notice_follows_the_fault_code_not_the_reading() -> None:
     main = _classic_main()
     del main["leakValue"]
-    assert evaluate_policy_signals(_LEAKAGE, EveusSnapshot.parse(main, None)) == (None, None)
+    with_reading = {**_classic_main(), "leakValue": 3400}
+    assert evaluate_policy_signals(_LEAKAGE, EveusSnapshot.parse(main, None)) == evaluate_policy_signals(
+        _LEAKAGE, EveusSnapshot.parse(with_reading, None)
+    )
 
 
 # ---------------------------------------------------------------------------

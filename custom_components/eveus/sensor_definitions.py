@@ -623,10 +623,30 @@ get_battery_voltage = _make_value_getter(
     "vBat",
     precision=2,
 )
-get_leak_current = _make_value_getter(
-    "leakValue", precision=0)
-get_leak_current_peak = _make_value_getter(
-    "leakValueH", precision=0)
+def _make_leak_getter(key: str):
+    """Leakage in mA. Classic R3 firmware reports hundredths of a milliampere:
+    the charger's own display divides by 100 before printing "mA" (issue #25).
+    REVE's reading is already in mA; the 1.x scale is not established, so its
+    number is passed on as reported."""
+    def getter(updater, hass):
+        if not updater.available:
+            return None
+        value = updater.snapshot.get(key)
+        if value is None:
+            return None
+        if (
+            getattr(updater, "firmware_family", FAMILY_CLASSIC) == FAMILY_CLASSIC
+            and not getattr(updater, "is_legacy_firmware", False)
+        ):
+            value = value / 100
+        return round(value, 2)
+    getter.source_keys = (key,)
+    return getter
+
+
+get_leak_current = _make_leak_getter("leakValue")
+# The charger's fast leakage estimate (firmware trace 2026-11-24), not a stored peak.
+get_leak_current_peak = _make_leak_getter("leakValueH")
 # RSSI is reported in dBm — physically always ≤ 0 (typical floor ~ −120 dBm).
 # 5 dBm: measured on the live charger, RSSI wanders across ~7 dBm with the link
 # unchanged, so a 3 dBm band still published one reading in seven — and this
@@ -1328,10 +1348,10 @@ def create_sensor_specifications(phases: int = 1) -> tuple[EveusSensorEntityDesc
                 # Averaging a healthy 0 mA every five minutes forever buys nothing.
                 ("leak_current", "Leakage Current", get_leak_current,
                  "mdi:current-dc", SensorDeviceClass.CURRENT,
-                 UnitOfElectricCurrent.MILLIAMPERE, 0, None, None),
+                 UnitOfElectricCurrent.MILLIAMPERE, 2, None, None),
                 ("leak_current_peak", "Leakage Current Peak", get_leak_current_peak,
                  "mdi:current-dc", SensorDeviceClass.CURRENT,
-                 UnitOfElectricCurrent.MILLIAMPERE, 0, None, None),
+                 UnitOfElectricCurrent.MILLIAMPERE, 2, None, None),
                 # 5 dBm: measured on the live charger, RSSI wanders across ~7
                 # dBm with the link unchanged — see get_wifi_rssi's comment.
                 # Mirrored onto the updater for the Connection Quality

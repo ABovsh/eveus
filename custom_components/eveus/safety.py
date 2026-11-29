@@ -25,10 +25,6 @@ from .const import (
     GROUND_CONTROL_CLEAR_POLLS,
     GROUND_CONTROL_TRIGGER_POLLS,
     GROUND_TRIGGER_POLLS,
-    LEAKAGE_HIGH_MA,
-    LEAKAGE_RECOVERED_MA,
-    LEAKAGE_RECOVERY_POLLS,
-    LEAKAGE_TRIGGER_POLLS,
     TEMPERATURE_HIGH_C,
     TEMPERATURE_RECOVERED_C,
     TEMPERATURE_RECOVERY_POLLS,
@@ -241,15 +237,11 @@ POLICIES: tuple[SafetyPolicy, ...] = (
         trigger_polls=GROUND_CONTROL_TRIGGER_POLLS,
         recovery_polls=GROUND_CONTROL_CLEAR_POLLS,
     ),
-    _policy(
-        "leakage_detected",
-        2,
-        4,
-        raw_trigger=_at_least("leakValue", LEAKAGE_HIGH_MA),
-        raw_recovered=_below("leakValue", LEAKAGE_RECOVERED_MA),
-        trigger_polls=LEAKAGE_TRIGGER_POLLS,
-        recovery_polls=LEAKAGE_RECOVERY_POLLS,
-    ),
+    # Leakage comes only from the charger's own fault codes: its protection
+    # trips on processed estimates (4.20 mA slow RMS, 8.01 mA fast) that the
+    # published readings do not reproduce, and the scale differs by firmware
+    # (issue #25). A threshold of HA's own could only add false alarms.
+    _policy("leakage_detected", 2, 4),
     _policy("relay_fault", 3),
     _policy(
         "box_overheat",

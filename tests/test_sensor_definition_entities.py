@@ -1057,7 +1057,7 @@ def test_diagnostic_spec_display_precisions() -> None:
     assert by_key["box_temperature"].suggested_display_precision == 0
     assert by_key["plug_temperature"].suggested_display_precision == 0
     assert by_key["battery_voltage"].suggested_display_precision == 2
-    assert by_key["leak_current"].suggested_display_precision == 0
+    assert by_key["leak_current"].suggested_display_precision == 2
 
 
 def test_tail_diagnostic_spec_keys_and_precisions() -> None:
@@ -1067,7 +1067,7 @@ def test_tail_diagnostic_spec_keys_and_precisions() -> None:
 
     by_key = {s.key: s for s in create_sensor_specifications(phases=1)}
     assert by_key["leak_current_peak"].key == "leak_current_peak"
-    assert by_key["leak_current_peak"].suggested_display_precision == 0
+    assert by_key["leak_current_peak"].suggested_display_precision == 2
     assert by_key["wifi_signal"].key == "wifi_signal"
     assert by_key["wifi_signal"].suggested_display_precision == 0
 

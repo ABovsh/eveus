@@ -7,11 +7,10 @@ const currentNumber = (entity) => {
   return Number.isFinite(value) ? value : null;
 };
 const amps = (value) => value === null ? '—' : String(Number(value.toFixed(1)));
-// Mirrors custom_components/eveus/safety.py TEMPERATURE_HIGH_C / LEAKAGE_HIGH_MA — the
+// Mirrors custom_components/eveus/safety.py TEMPERATURE_HIGH_C — the
 // charger's own firmware fault trip points. No live attribute exposes these, so this UI
 // threshold is duplicated here and must be kept in sync if the firmware limits change.
 const SAFETY_TEMP_HIGH_C = 80;
-const SAFETY_LEAK_HIGH_MA = 30;
 // The integration's own Connection Quality (HA→charger poll success %), with its Poor/Critical
 // boundary: a poor connection also means the rest of the row may be stale. Kept out of the
 // card-wide safety tint below — a connectivity hiccup is not an electrical hazard.
@@ -1036,14 +1035,13 @@ class EveusCard extends HTMLElement {
     const protectionKnown = ['on', 'off'].includes(this._state('ground_protection')?.state);
     const protectionOn = this._limitOn('ground_protection');
     const tempCls = (value) => value === null ? '' : value >= SAFETY_TEMP_HIGH_C ? 'bad' : 'good';
-    // REVE's leakage is shown as the charger's display shows it, for information:
-    // no colour, no part in the tint; the charger's own trip is the alarm.
-    const leakJudged = leak !== null && !this._isReveFirmware;
-    const leakCls = !leakJudged ? '' : leak >= SAFETY_LEAK_HIGH_MA ? 'bad' : 'good';
+    // Leakage is shown for information on every firmware: no colour, no part in
+    // the tint. The charger's own trip (a fault state) is the alarm (issue #25).
+    const leakCls = '';
     const connCls = conn === null ? '' : conn <= SAFETY_CONN_QUALITY_BAD_PCT ? 'bad' : 'good';
     const groundCls = groundKnown ? (groundOk ? 'good' : 'bad') : '';
     const protectionCls = protectionKnown ? (protectionOn ? 'good' : 'bad') : '';
-    const anyKnown = box !== null || plug !== null || leakJudged || groundKnown || protectionKnown;
+    const anyKnown = box !== null || plug !== null || groundKnown || protectionKnown;
     const anyBad = tempCls(box) === 'bad' || tempCls(plug) === 'bad' || leakCls === 'bad'
       || groundCls === 'bad' || protectionCls === 'bad';
     return {box, plug, leak, conn, groundKnown, groundOk, protectionKnown, protectionOn,
@@ -1071,7 +1069,7 @@ class EveusCard extends HTMLElement {
         `<button class="safety-item safety-ground" data-limit-toggle="ground_protection" role="switch" aria-checked="${r.protectionOn}" aria-label="${t.groundProt}" title="${t.groundTitle}" ${disabled ? 'disabled' : ''}>
           ${GROUND_SVG}<span class="safety-value ${r.groundCls}">${r.groundKnown ? (r.groundOk ? t.ok : t.bad) : '—'}</span><i class="${r.protectionCls}"></i>
         </button>`,
-        `<button class="safety-item" data-more-info="leakage_current" title="${t.leak} — ${d}"><ha-icon icon="mdi:current-dc"></ha-icon><span class="safety-value ${r.leakCls}">${r.leak === null ? '—' : Math.round(r.leak)}<small>mA</small></span></button>`,
+        `<button class="safety-item" data-more-info="leakage_current" title="${t.leak} — ${d}"><ha-icon icon="mdi:current-dc"></ha-icon><span class="safety-value ${r.leakCls}">${r.leak === null ? '—' : Number.isInteger(r.leak) ? r.leak : r.leak.toFixed(1)}<small>mA</small></span></button>`,
         `<button class="safety-item" data-more-info="connection_quality" title="${t.conn} — ${d}"><ha-icon icon="${connectionIcon(r.conn)}"></ha-icon><span class="safety-value ${r.connCls}">${r.conn === null ? '—' : Math.round(r.conn)}<small>%</small></span></button>`,
         this._socketItem(),
       ].filter((html, i) => html && this._shows('safety', ITEMS.safety[i]) && !this._unsupported(SAFETY_SOURCES[i])).join('')}</div>

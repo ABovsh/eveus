@@ -390,8 +390,9 @@ def test_reve_leakage_never_raises_a_warning() -> None:
     assert evaluate_policy_signals(_LEAK_POLICY, _snapshot(300, informational=True)) == (False, True)
 
 
-def test_classic_leakage_warning_is_unchanged() -> None:
-    assert evaluate_policy_signals(_LEAK_POLICY, _snapshot(300, informational=False)) == (True, False)
+def test_classic_leakage_reading_raises_no_warning_either() -> None:
+    # Issue #25: only the charger's own fault codes raise the leakage notice.
+    assert evaluate_policy_signals(_LEAK_POLICY, _snapshot(300, informational=False)) == (False, True)
     assert evaluate_policy_signals(_LEAK_POLICY, _snapshot(0, informational=False)) == (False, True)
 
 
