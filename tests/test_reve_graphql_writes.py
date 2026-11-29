@@ -229,7 +229,7 @@ def test_a_limit_switched_on_writes_its_value(
 ) -> None:
     charger, updater = _known_charging(monkeypatch)
     assert _send(updater, command, value) is True  # off: kept, not written
-    assert charger.calls == []
+    assert _inputs(charger) == []
 
     assert _send(updater, switch, 1) is True
 

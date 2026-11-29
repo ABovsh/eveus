@@ -1504,13 +1504,27 @@ class ReveApi:
         for when it is switched on."""
         self._require_limit_window(key)
         written = _whole(value)
-        enabled = self._written_limit_flags.get(flag, self._updater.snapshot.get_int(flag) == 1)
+        enabled = await self._limit_enabled(field)
+        if enabled is None:
+            enabled = self._written_limit_flags.get(flag, self._updater.snapshot.get_int(flag) == 1)
         if enabled:
             await self._mutate({"session": {field: written}})
         self._keep_limit_value(key, written / factor if factor != 1 else written)
         if not enabled:
             # The station has no copy to recover after a process restart.
             await self._updater.async_flush_reve_limits()
+
+    async def _limit_enabled(self, field: str) -> bool | None:
+        """Whether the station has this limit on right now, as it says itself:
+        the app may have switched it since the last poll. ``None`` when it
+        cannot be asked."""
+        try:
+            session = (await self._station(SESSION_LIMITS_QUERY)).get("session")
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+            return None
+        if isinstance(session, dict) and field in session:
+            return session[field] is not None
+        return None
 
     def _keep_limit_value(self, key: str, value: int | float) -> None:
         if self._limit_values.get(key) == value:

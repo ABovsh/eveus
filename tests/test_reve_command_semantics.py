@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from test_reve_graphql_writes import _inputs, _known, _send
+from test_reve_graphql_writes import _inputs, _known, _known_charging, _send
 
 
 def _poll(updater: Any) -> dict[str, Any]:
@@ -267,3 +267,34 @@ def test_the_exit_follows_the_station_not_the_latch(monkeypatch: pytest.MonkeyPa
     assert _send(updater, "evseEnabled", 0) is True
 
     assert _manual_exits(charger) == [{"chargingManualControl": False}]
+
+
+def test_a_limit_value_does_not_switch_back_on_a_limit_the_app_just_switched_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # F105: the last poll saw the limit on; the app switched it off since.
+    charger, updater = _known_charging(monkeypatch)
+    _send(updater, "energyLimit", 5000)
+    _send(updater, "energyLimitS", 1)
+    _poll(updater)
+    charger.station["session"]["energyLimit"] = None
+    charger.calls.clear()
+
+    assert _send(updater, "energyLimit", 6000) is True
+
+    assert _inputs(charger) == []
+
+
+def test_a_limit_value_reaches_a_limit_the_app_just_switched_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # F105: the last poll saw the limit off; the app switched it on since, so
+    # a value kept only here would leave the station with its old one.
+    charger, updater = _known_charging(monkeypatch)
+    _poll(updater)
+    charger.station["session"]["energyLimit"] = 7000
+    charger.calls.clear()
+
+    assert _send(updater, "energyLimit", 6000) is True
+
+    assert _inputs(charger) == [{"session": {"energyLimit": 6000}}]
