@@ -913,10 +913,12 @@ class EveusCard extends HTMLElement {
       this._rejectLimitPending(key, timer);
     }
   }
+  // Target SOC is the integration's own number, available whether or not the charger answers.
+  _editable(key) { return this._online || key === 'target_soc'; }
   async _stepLimit(key, direction) {
     const entity = this._state(key), attrs = entity?.attributes;
     const value = this._limitValue(key);
-    if (!this._online || value === null || !attrs || ![attrs.min, attrs.max, attrs.step].every(Number.isFinite)) return;
+    if (!this._editable(key) || value === null || !attrs || ![attrs.min, attrs.max, attrs.step].every(Number.isFinite)) return;
     const next = Math.max(attrs.min, Math.min(attrs.max, value + direction * attrs.step));
     if (next === value) return;
     const rounded = Number(next.toFixed(6));
@@ -932,7 +934,7 @@ class EveusCard extends HTMLElement {
   async _commitLimitEdit(key, raw) {
     this._editingLimit = null;
     const entity = this._state(key), attrs = entity?.attributes;
-    if (!this._online || !attrs || ![attrs.min, attrs.max, attrs.step].every(Number.isFinite)) { this._render(); return; }
+    if (!this._editable(key) || !attrs || ![attrs.min, attrs.max, attrs.step].every(Number.isFinite)) { this._render(); return; }
     if (raw == null || (typeof raw === 'string' && !raw.trim())) { this._render(); return; }
     const parsed = Number(raw);
     if (!Number.isFinite(parsed)) { this._render(); return; }
@@ -951,7 +953,7 @@ class EveusCard extends HTMLElement {
   }
   // Target SOC can show in Limits and Advanced controls at once: `scope` opens only the tapped one.
   _startLimitEdit(key, scope = null) {
-    if (!this._online) return;
+    if (!this._editable(key)) return;
     this._editingLimit = key;
     this._editingScope = scope || null;
     this._render();
@@ -968,7 +970,7 @@ class EveusCard extends HTMLElement {
     const entity = this._state(key), attrs = entity?.attributes || {};
     const value = this._limitValue(key);
     const unit = showUnit ? `<small>${this._unit(key, fallbackUnit)}</small>` : '';
-    const disabled = !this._online || locked || value === null || ![attrs.min, attrs.max, attrs.step].every(Number.isFinite);
+    const disabled = !this._editable(key) || locked || value === null || ![attrs.min, attrs.max, attrs.step].every(Number.isFinite);
     const shown = value === null ? '—' : Number(value.toFixed(attrs.step < 1 ? 1 : 0));
     if (readonly) return `<div class="limit-value readonly"><b data-fit>${shown}${unit}</b></div>`;
     const editing = this._editingLimit === key && (!this._editingScope || this._editingScope === scope);

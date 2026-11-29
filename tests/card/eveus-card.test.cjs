@@ -3498,3 +3498,21 @@ test('F103: the safety colour judges the number that is shown', () => {
   assert.match(html, /safety-value bad">30<small>mA/);
   assert.match(html, /safety-value bad">60<small>%/);
 });
+
+// ---------- F037: Target SOC is the integration's own number: editable with the charger offline ----------
+test('F037: Target SOC can be stepped and edited while the charger is offline; charger limits cannot', async () => {
+  const {card, calls} = setupLimits({online:false});
+  const html = card.shadowRoot.innerHTML;
+  assert.doesNotMatch(html, /data-limit-step="target_soc"[^>]*disabled/);
+  assert.match(html, /data-limit-step="limit_time"[^>]*disabled/);
+  await card._stepLimit('target_soc', 1);
+  assert.deepEqual(calls.map((c) => [c[0], c[1], c[2].entity_id, c[2].value]), [['number', 'set_value', 'number.soc', 81]]);
+  await card._stepLimit('limit_time', 1);
+  assert.equal(calls.length, 1);
+  card._startLimitEdit('target_soc');
+  assert.equal(card._editingLimit, 'target_soc');
+  card._editingLimit = null; card._startLimitEdit('limit_time');
+  assert.equal(card._editingLimit, null);
+  await card._commitLimitEdit('target_soc', '90');
+  assert.equal(calls.at(-1)[2].value, 90);
+});
