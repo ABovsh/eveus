@@ -2,13 +2,8 @@
 
 ## Unreleased
 
-### ⚠️ Breaking
-
-- **Eveus: Leakage Current and Leakage Current Peak now show milliamperes; before they were 100 times too large.** The charger reports hundredths of a milliampere and its own display divides by 100, so a reading of 34 is 0.34 mA. Both sensors now have two decimals, and their history before this version is 100 times higher. An automation that compares these sensors with a fixed number needs that number divided by 100. REVE and firmware 1.x and 2.x are unchanged. Closes [#25](https://github.com/ABovsh/eveus/issues/25) reported by @pirelly.
-
 ### 🐛 Fixed
 
-- **Eveus: A leakage notice appeared while the charger reported no fault.** Leakage notices now come only from the charger's own leakage fault, and the card no longer colours the leakage reading; the charger trips well below the old 30 mA threshold.
 - **Commands could run in a different order than you gave them.** A Stop could overtake an earlier Stop release or One Charge and be undone by it; commands now run in the order given.
 - **A command whose reply was lost was not checked.** Home Assistant now reads the charger again after it, and a Counter A or B reset without a reply shows at once.
 - **REVE: A limit refused because its window closed while the command waited said only that the charger did not accept it.** The message now gives the reason.
@@ -47,6 +42,16 @@
 - **Card: An unavailable limit switch could count as confirmation that the limit was off.** The card now waits for the switch to show Off.
 - **Card: Target SOC could not be changed in Limits when SOC settings were also on the card, and the REVE lock note read as if Target SOC had to wait for a charge.** Target SOC can now be changed in both places, and the note names only the Energy, Time and Cost limits.
 - **Card: Sync Time could show Sent before the command finished.** It now waits for the result and accepts one press at a time.
+
+## 4.32.1 - 2026-11-29
+
+### ⚠️ Breaking
+
+- **Eveus: Leakage Current and Leakage Current Peak now show milliamperes; before they were 100 times too large.** The charger reports hundredths of a milliampere and its own display divides by 100, so a reading of 34 is 0.34 mA. Both sensors now have two decimals, and their history before this version is 100 times higher. An automation that compares these sensors with a fixed number needs that number divided by 100. REVE and firmware 1.x and 2.x are unchanged. Closes [#25](https://github.com/ABovsh/eveus/issues/25) reported by @pirelly.
+
+### 🐛 Fixed
+
+- **Eveus: A leakage notice appeared while the charger reported no fault.** Leakage notices now come only from the charger's own leakage fault, and the card no longer colours the leakage reading; the charger trips well below the old 30 mA threshold.
 
 ## 4.32.0 - 2026-11-25
 
