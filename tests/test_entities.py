@@ -396,9 +396,6 @@ def test_base_entity_device_info_falls_back_when_payload_is_malformed() -> None:
     assert entity.device_info == {
         "identifiers": {("eveus", TEST_HOST)},
         "name": "Eveus EV Charger",
-        "manufacturer": "Eveus",
-        "model": "Eveus EV Charger",
-        "sw_version": "Unknown",
         "configuration_url": TEST_BASE_URL,
     }
 
@@ -1651,3 +1648,33 @@ def test_device_info_snapshot_picks_up_a_late_init_firmware_fallback() -> None:
     entity._maybe_finalize_device_info()
 
     assert entity._attr_device_info["sw_version"] == "1.51"
+
+
+@pytest.mark.parametrize("data", [None, {}])
+def test_device_info_before_any_answer_leaves_firmware_model_and_maker_out(data) -> None:
+    # F098: a restart with the charger off must not overwrite the registry's
+    # real firmware and model with "Unknown" and the generic model.
+    updater = _Updater()
+    updater.data = data
+    entity = OptimizedEveusSensor(
+        updater,
+        EveusSensorEntityDescription(
+            key="power", name="Power", value_fn=lambda updater, hass: None,
+        ),
+    )
+    for key in ("sw_version", "model", "manufacturer"):
+        assert key not in entity.device_info
+    assert entity.device_info["identifiers"] == {("eveus", TEST_HOST)}
+    assert entity._device_info_finalized is False
+
+
+def test_device_info_with_an_answer_lacking_firmware_still_says_unknown() -> None:
+    updater = _Updater()
+    updater.data = {"state": 2}
+    entity = OptimizedEveusSensor(
+        updater,
+        EveusSensorEntityDescription(
+            key="power", name="Power", value_fn=lambda updater, hass: None,
+        ),
+    )
+    assert entity.device_info["sw_version"] == "Unknown"
