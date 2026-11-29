@@ -3416,3 +3416,23 @@ test('F040: an accepted change shows no message', async () => {
   card.hass = hass; accept(); await new Promise((r) => setImmediate(r));
   assert.doesNotMatch(card.shadowRoot.innerHTML, /Could not set current/);
 });
+
+// ---------- F101: a removed or disabled entity is dropped without a page reload ----------
+test('F101: removing or disabling a charger entity re-reads the entity list, an unrelated one does not', async () => {
+  const x = setupAll({sections:['session']});
+  let registryEvent, lookups = 0;
+  x.hass.connection = {subscribeEvents:async (cb) => { registryEvent = cb; return () => {}; }};
+  const without = Object.fromEntries(Object.entries(x.card._ids).filter(([k]) => k !== 'session_energy'));
+  x.hass.callWS = async () => { lookups++; return {entities: without}; };
+  x.card.hass = x.hass;
+  registryEvent({data:{action:'remove', entity_id:'sensor.unrelated'}});
+  registryEvent({data:{action:'update', entity_id:'sensor.unrelated', changes:{name:'x'}}});
+  assert.equal(lookups, 0);
+  registryEvent({data:{action:'remove', entity_id:'sensor.se'}});
+  await new Promise((r) => setImmediate(r));
+  assert.equal(lookups, 1);
+  assert.equal(x.card._ids.session_energy, undefined);
+  registryEvent({data:{action:'update', entity_id:'sensor.state', changes:{disabled_by:null}}});
+  await new Promise((r) => setImmediate(r));
+  assert.equal(lookups, 2, 'a disabled flag changing on an entity of the card');
+});

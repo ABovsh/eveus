@@ -692,13 +692,19 @@ class EveusCard extends HTMLElement {
     if (this._resolveAgain) { this._resolveAgain = false; void this._resolve(); return; }
     this.hass = this._hass;
   }
-  // Look up deferred entities on creation and re-find known entities after a rename.
+  // Look up deferred entities on creation, re-find known entities after a rename, and drop removed or disabled ones.
   _watchRegistry() {
     if (this._registryUnsub || this.isConnected === false || typeof this._hass?.connection?.subscribeEvents !== 'function') return;
     const subscription = this._registryUnsub = this._hass.connection.subscribeEvents((event) => {
       const data = event?.data;
       const old = data?.old_entity_id;
-      if (data?.action !== 'create' && (!old || !Object.values(this._ids || {}).includes(old))) return;
+      const ours = Object.values(this._ids || {});
+      // A new entity, a rename of one of ours, one of ours removed, or an entity enabled or disabled.
+      const relevant = data?.action === 'create'
+        || (old && ours.includes(old))
+        || (data?.action === 'remove' && ours.includes(data.entity_id))
+        || (data?.action === 'update' && data.changes && 'disabled_by' in data.changes);
+      if (!relevant) return;
       if (this._resolving) this._resolveAgain = true;
       else void this._resolve();
     }, 'entity_registry_updated');

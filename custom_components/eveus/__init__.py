@@ -308,6 +308,7 @@ def _ws_card_entities(
     Keyed by unique_id, so the card keeps working after a user renames an
     entity_id. Without a device_id the first readable charger is used.
     The loaded charger's firmware family is independent of entity permissions.
+    Disabled entities are left out, so the card stops counting them as present.
     """
     registry = er.async_get(hass)
     wanted = msg.get("device_id")
@@ -322,6 +323,9 @@ def _ws_card_entities(
                 continue
             if wanted is not None and ent.device_id != wanted:
                 continue
+            # A disabled entity has no state: the card must not count it as present.
+            if ent.disabled_by is not None:
+                continue
             # Never enumerate an entity (or a charger) the user may not read.
             if not read_all and not permissions.check_entity(ent.entity_id, POLICY_READ):
                 continue
@@ -331,7 +335,12 @@ def _ws_card_entities(
             result: dict[str, Any] = {"device_id": device_id, "entities": entities}
             runtime_data = getattr(entry, "runtime_data", None)
             if runtime_data is not None:
-                result["reve"] = runtime_data.updater.firmware_family == FAMILY_REVE
+                updater = runtime_data.updater
+                # Until the charger has answered, the family is what the entry last heard
+                # (a REVE station switched off at restart is not an Eveus one).
+                result["reve"] = updater.firmware_family == FAMILY_REVE or (
+                    not getattr(updater, "last_update_success", True) and built_for_reve(entry)
+                )
             connection.send_result(msg["id"], result)
             return
     connection.send_error(msg["id"], "not_found", "No Eveus charger found")

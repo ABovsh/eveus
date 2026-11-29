@@ -150,16 +150,22 @@ def test_manifest_loads_after_frontend_and_lovelace():
 
 # --- entity lookup by unique_id -------------------------------------------------
 
-def _reg_entry(unique_id, entity_id, device_id="dev1", platform="eveus"):
-    return SimpleNamespace(unique_id=unique_id, entity_id=entity_id, device_id=device_id, platform=platform)
+def _reg_entry(unique_id, entity_id, device_id="dev1", platform="eveus", disabled_by=None):
+    return SimpleNamespace(
+        unique_id=unique_id, entity_id=entity_id, device_id=device_id, platform=platform, disabled_by=disabled_by
+    )
 
 
-def _ws_hass(entries, *, families=None):
-    config_entries = [SimpleNamespace(entry_id=entry_id) for entry_id in entries]
+def _ws_hass(entries, *, families=None, answered=True, stored=None):
+    """``families``: what the charger last answered; ``answered``: whether the last poll succeeded;
+    ``stored``: the firmware family kept in the config entry."""
+    config_entries = [SimpleNamespace(entry_id=entry_id, data={}) for entry_id in entries]
     for entry in config_entries:
+        if stored and entry.entry_id in stored:
+            entry.data = {eveus.CONF_FIRMWARE_FAMILY: stored[entry.entry_id]}
         if families and entry.entry_id in families:
             entry.runtime_data = SimpleNamespace(
-                updater=SimpleNamespace(firmware_family=families[entry.entry_id])
+                updater=SimpleNamespace(firmware_family=families[entry.entry_id], last_update_success=answered)
             )
     return SimpleNamespace(
         config_entries=SimpleNamespace(async_entries=lambda domain: config_entries),
@@ -351,3 +357,32 @@ async def test_the_card_is_served_once_but_its_resource_is_restored_on_a_later_r
     await eveus._async_register_card(hass)
     assert hass.http.async_register_static_paths.await_count == 1, "a second route would be refused"
     assert [i["url"].split("?")[0] for i in resources.items] == [eveus.CARD_URL]
+
+
+# --- F088 / F101: what the card is told about the charger's firmware and its entities ---
+
+
+def test_a_charger_that_has_not_answered_is_reported_as_the_firmware_the_entry_remembers():
+    """After a Home Assistant restart with the station switched off the live family is unknown."""
+    registry = {"e1": [_reg_entry("eveus_state", "sensor.state")]}
+    hass = _ws_hass(["e1"], families={"e1": eveus.FAMILY_CLASSIC}, answered=False, stored={"e1": eveus.FAMILY_REVE})
+    _, result = _run_ws(hass, registry).send_result.call_args[0]
+    assert result["reve"] is True
+
+
+def test_an_answering_charger_is_reported_as_what_it_says_it_is():
+    registry = {"e1": [_reg_entry("eveus_state", "sensor.state")]}
+    hass = _ws_hass(["e1"], families={"e1": eveus.FAMILY_CLASSIC}, answered=True, stored={"e1": eveus.FAMILY_REVE})
+    assert _run_ws(hass, registry).send_result.call_args[0][1]["reve"] is False
+    hass = _ws_hass(["e1"], families={"e1": eveus.FAMILY_REVE}, answered=False)
+    assert _run_ws(hass, registry).send_result.call_args[0][1]["reve"] is True
+
+
+def test_disabled_entities_are_not_offered_to_the_card():
+    registry = {"e1": [
+        _reg_entry("eveus_state", "sensor.state"),
+        _reg_entry("eveus_soc_percent", "sensor.soc", disabled_by="user"),
+        _reg_entry("eveus_current", "sensor.current", disabled_by=None),
+    ]}
+    _, result = _run_ws(_ws_hass(["e1"]), registry).send_result.call_args[0]
+    assert result["entities"] == {"state": "sensor.state", "current": "sensor.current"}
