@@ -831,7 +831,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 self.hass.config_entries.async_update_entry(
                     entry,
                     unique_id=entry_data[CONF_HOST],
-                    title=info["title"],
+                    title=title_after_edit(entry, info["title"]),
                     data=entry_data,
                 )
                 reload_ok = await self.hass.config_entries.async_reload(entry.entry_id)
@@ -914,7 +914,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 self.hass.config_entries.async_update_entry(
                     entry,
                     unique_id=entry_data[CONF_HOST],
-                    title=info["title"],
+                    title=title_after_edit(entry, info["title"]),
                     data=entry_data,
                 )
                 reload_ok = await self.hass.config_entries.async_reload(entry.entry_id)
@@ -1057,6 +1057,17 @@ class EveusOptionsFlow(OptionsFlow):
         if reload_ok is False:
             return self.async_abort(reason="reload_failed")
         return self.async_create_entry(title="", data={})
+
+
+def title_after_edit(entry: Any, new_title: str) -> str:
+    """The title an edited entry keeps: the new default, but only when the entry
+    still carries the default for its present address; a name the user gave it
+    stays."""
+    title = getattr(entry, "title", None)
+    old_host = entry.data.get(CONF_HOST)
+    if not title or (old_host and title == f"Eveus Charger ({old_host})"):
+        return new_title
+    return title
 
 
 def migrate_device_identifiers(hass, entry, old_host: str, new_host: str) -> None:
