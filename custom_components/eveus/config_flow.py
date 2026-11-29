@@ -19,7 +19,7 @@ from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import AbortFlow, FlowResult
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import aiohttp_client, device_registry as dr
+from homeassistant.helpers import aiohttp_client, device_registry as dr, entity_registry as er
 from homeassistant.helpers.selector import (
     EntitySelector,
     EntitySelectorConfig,
@@ -96,11 +96,24 @@ _PRESERVED_ENTRY_KEYS: tuple[str, ...] = (
     CONF_FIRMWARE_FAMILY,
 )
 
-# Entity picker for the optional car SOC sensor. Filtering on the battery
-# device class keeps the dropdown to sensors that report a percentage.
-_EXTERNAL_SOC_SELECTOR = EntitySelector(
-    EntitySelectorConfig(domain="sensor", device_class="battery")
-)
+def _external_soc_selector(hass) -> EntitySelector:
+    """Entity picker for the optional car SOC sensor.
+
+    Filtering on the battery device class keeps the dropdown to sensors that
+    report a percentage. This integration's own sensors (SOC Percent among
+    them) are left out: an estimate computed from the car sensor cannot also
+    be the car sensor.
+    """
+    own = [
+        entity.entity_id
+        for entity in (
+            er.async_get(hass).entities.values() if getattr(hass, "data", None) else ()
+        )
+        if entity.platform == DOMAIN and entity.domain == "sensor"
+    ]
+    return EntitySelector(
+        EntitySelectorConfig(domain="sensor", device_class="battery", exclude_entities=own)
+    )
 
 _SOC_MODE_SELECTOR = SelectSelector(
     SelectSelectorConfig(
@@ -160,7 +173,7 @@ def build_soc_step_schema(hass, defaults: Mapping[str, Any] | None = None) -> vo
                 description={
                     "suggested_value": defaults.get(CONF_EXTERNAL_SOC_ENTITY)
                 },
-            ): _EXTERNAL_SOC_SELECTOR,
+            ): _external_soc_selector(hass),
         }
     )
 
@@ -1005,7 +1018,7 @@ class EveusOptionsFlow(OptionsFlow):
                     CONF_EXTERNAL_SOC_ENTITY,
                     description={"suggested_value": self._external_soc},
                 )
-            ] = _EXTERNAL_SOC_SELECTOR
+            ] = _external_soc_selector(self.hass)
         return self.async_show_form(step_id="init", data_schema=vol.Schema(fields))
 
     async def async_step_soc(
