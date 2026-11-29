@@ -907,6 +907,16 @@ def _coerce_slot_value(field: str, value: Any) -> Any:
     return _whole(value)
 
 
+@dataclass(frozen=True)
+class WeekdayChange:
+    """One day switched on or off, for a schedule's days: applied to the list
+    read right before the write, so days changed meanwhile in the charger's app
+    survive."""
+
+    day: int
+    on: bool
+
+
 def apply_schedule_command(
     schedules: list[dict[str, Any]], command: str, value: Any
 ) -> list[dict[str, Any]]:
@@ -925,6 +935,12 @@ def apply_schedule_command(
     if len(schedules) < slot:
         raise ReveCommandUnsupported(f"schedule {slot} does not exist")  # pragma: no mutate - message text; only the exception type is ever logged
     updated = [dict(item) for item in schedules]
+    if isinstance(value, WeekdayChange):
+        if type(value.day) is not int or type(value.on) is not bool:
+            raise ValueError("not a weekday change")  # pragma: no mutate - message text; only the exception type is ever logged
+        days = set(updated[slot - 1]["weekdays"])
+        (days.add if value.on else days.discard)(value.day)
+        value = sorted(days)  # the coercion below refuses an empty list or a day outside 0-6
     updated[slot - 1][field] = _coerce_slot_value(field, value)
     return updated
 

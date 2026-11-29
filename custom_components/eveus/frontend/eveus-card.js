@@ -1568,7 +1568,7 @@ class EveusCard extends HTMLElement {
     this._render();
     const device = this._config.device_id || this._deviceId;
     try {
-      const result = await this._hass.callWS({type: 'eveus/reve_schedule_weekdays', ...(device ? {device_id: device} : {}), schedule: n, weekdays: next});
+      const result = await this._hass.callWS({type: 'eveus/reve_schedule_weekdays', ...(device ? {device_id: device} : {}), schedule: n, weekday: day, on: !days.includes(day)});
       if (generation !== this._generation) return;
       const written = Array.isArray(result?.weekdays) ? result.weekdays : next;
       // A read that failed meanwhile left no schedules to update; the write still went through.

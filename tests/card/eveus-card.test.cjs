@@ -2303,6 +2303,8 @@ test('REVE: the card asks for every schedule of its charger; classic firmware as
   await Promise.resolve();
   assert.equal(asked.filter((m) => m.type === 'eveus/reve_schedules').length, 0);
 });
+// What the charger answers to one changed day: the schedule's days with that day switched.
+const daysAfter = (msg) => { const d = new Set(reveSchedules().schedules[msg.schedule - 1].weekdays); msg.on ? d.add(msg.weekday) : d.delete(msg.weekday); return [...d].sort((p, q) => p - q); };
 const openDays = (x, n) => x.card._onClick({target: {closest: (s) => s === '[data-days-edit]' ? {dataset: {daysEdit: String(n)}} : null}});
 test('REVE: each schedule row says its days in a word; a tap opens them for change', async () => {
   const x = await setupReve();
@@ -2330,13 +2332,13 @@ test('REVE: the open days run Monday first; days that are off are not pressed', 
   assert.match(uk.html(), /data-weekday="1:1"[^>]*>Пн</);
   assert.match(uk.html(), /data-weekday="1:0"[^>]*>Нд</);
 });
-test('REVE: a tapped day shows at once and is written as the whole set', async () => {
+test('REVE: a tapped day shows at once and is written as that one day, not the whole set', async () => {
   let release;
   const x = await setupReve({answer: (msg) => msg.type === 'eveus/reve_schedule_weekdays'
-    ? new Promise((resolve) => { release = () => resolve({weekdays: msg.weekdays}); }) : reveSchedules()});
+    ? new Promise((resolve) => { release = () => resolve({weekdays: daysAfter(msg)}); }) : reveSchedules()});
   openDays(x, 2);
   x.card._onClick({target: {closest: (s) => s === '[data-weekday]' ? {dataset: {weekday: '2:6'}} : null}});
-  assert.deepEqual(JSON.parse(JSON.stringify(x.asked.at(-1))), {type: 'eveus/reve_schedule_weekdays', device_id: 'dev1', schedule: 2, weekdays: [1, 2, 3, 4, 5, 6]});
+  assert.deepEqual(JSON.parse(JSON.stringify(x.asked.at(-1))), {type: 'eveus/reve_schedule_weekdays', device_id: 'dev1', schedule: 2, weekday: 6, on: true});
   assert.match(x.html(), /data-weekday="2:6" aria-pressed="true"/, 'painted while the write is still pending');
   release(); await new Promise((r) => setImmediate(r));
   assert.match(x.html(), /data-weekday="2:6" aria-pressed="true"/);
@@ -2358,7 +2360,7 @@ test('REVE: a config change while the schedules are being read does not stop lat
 test('REVE: days tapped on two schedules at once both settle on what the charger holds', async () => {
   const releases = [];
   const x = await setupReve({answer: (msg) => msg.type === 'eveus/reve_schedule_weekdays'
-    ? new Promise((resolve) => { releases.push(() => resolve({weekdays: msg.weekdays})); }) : reveSchedules()});
+    ? new Promise((resolve) => { releases.push(() => resolve({weekdays: daysAfter(msg)})); }) : reveSchedules()});
   openDays(x, 1);
   x.card._onClick({target: {closest: (s) => s === '[data-weekday]' ? {dataset: {weekday: '1:6'}} : null}});
   x.card._onClick({target: {closest: (s) => s === '[data-weekday]' ? {dataset: {weekday: '2:6'}} : null}});
@@ -2394,7 +2396,7 @@ test('REVE: an old charger weekday reply cannot change the next write to a new c
   x.hass.callWS = async (msg) => {
     x.asked.push(msg);
     if (msg.type === 'eveus/card_entities') return {entities, device_id: 'dev2'};
-    if (msg.type === 'eveus/reve_schedule_weekdays') return {weekdays: msg.weekdays};
+    if (msg.type === 'eveus/reve_schedule_weekdays') return {weekdays: daysAfter(msg)};
     return {...reveSchedules(), schedules: [{...reveSchedules().schedules[0], weekdays: [1, 3]}]};
   };
   x.card.setConfig({sections: ['schedules'], device_id: 'dev2'});
@@ -2406,7 +2408,7 @@ test('REVE: an old charger weekday reply cannot change the next write to a new c
   await oldWrite;
   await x.card._toggleWeekday('1:5');
   assert.deepEqual(JSON.parse(JSON.stringify(x.asked.at(-1))), {
-    type: 'eveus/reve_schedule_weekdays', device_id: 'dev2', schedule: 1, weekdays: [1, 3, 5],
+    type: 'eveus/reve_schedule_weekdays', device_id: 'dev2', schedule: 1, weekday: 5, on: true,
   });
 });
 test('REVE: a late failed weekday write cannot clear a new charger pending change', async () => {
@@ -2435,7 +2437,7 @@ test('REVE: a late failed weekday write cannot clear a new charger pending chang
 });
 test('REVE: a refused day on one schedule goes back although another schedule was tapped after it', async () => {
   const x = await setupReve({answer: (msg) => {
-    if (msg.type === 'eveus/reve_schedule_weekdays') { if (msg.schedule === 1) return Promise.reject(new Error('failed')); return {weekdays: msg.weekdays}; }
+    if (msg.type === 'eveus/reve_schedule_weekdays') { if (msg.schedule === 1) return Promise.reject(new Error('failed')); return {weekdays: daysAfter(msg)}; }
     return reveSchedules();
   }});
   openDays(x, 1);
@@ -2447,7 +2449,7 @@ test('REVE: a refused day on one schedule goes back although another schedule wa
 test('REVE: a write that succeeds is not reported as failed because a read failed meanwhile', async () => {
   let release;
   const x = await setupReve({answer: (msg) => msg.type === 'eveus/reve_schedule_weekdays'
-    ? new Promise((resolve) => { release = () => resolve({weekdays: msg.weekdays}); }) : reveSchedules()});
+    ? new Promise((resolve) => { release = () => resolve({weekdays: daysAfter(msg)}); }) : reveSchedules()});
   openDays(x, 2);
   x.card._onClick({target: {closest: (s) => s === '[data-weekday]' ? {dataset: {weekday: '2:6'}} : null}});
   x.card._reveSchedules = null;

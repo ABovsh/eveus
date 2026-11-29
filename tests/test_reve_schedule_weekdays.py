@@ -485,3 +485,56 @@ def test_schedule_reads_require_entity_read_permission(readable: set[str], allow
     else:
         connection.send_result.assert_not_called()
         connection.send_error.assert_called_once_with(5, "unauthorized", "Unauthorized")
+
+
+# ---------------------------------------------------------------------------
+# F002: the card sends one changed day, applied to the list read right before the write
+# ---------------------------------------------------------------------------
+
+
+def test_a_single_day_is_applied_to_the_list_that_was_just_read() -> None:
+    items = _items()
+    assert apply_schedule_command(items, "sh2Weekdays", reve.WeekdayChange(6, True))[1]["weekdays"] == [1, 2, 3, 4, 5, 6]
+    assert apply_schedule_command(items, "sh2Weekdays", reve.WeekdayChange(3, False))[1]["weekdays"] == [1, 2, 4, 5]
+    assert apply_schedule_command(items, "sh2Weekdays", reve.WeekdayChange(3, True))[1]["weekdays"] == [1, 2, 3, 4, 5]
+    assert items[1]["weekdays"] == [1, 2, 3, 4, 5]
+
+
+def test_a_single_day_cannot_empty_a_schedule_or_be_out_of_range() -> None:
+    items = _items()
+    items[1]["weekdays"] = [3]
+    with pytest.raises(ValueError):
+        apply_schedule_command(items, "sh2Weekdays", reve.WeekdayChange(3, False))
+    for day in (7, -1, True):
+        with pytest.raises(ValueError):
+            apply_schedule_command(_items(), "sh1Weekdays", reve.WeekdayChange(day, True))
+
+
+def test_days_changed_in_the_app_meanwhile_survive_a_card_tap(monkeypatch: pytest.MonkeyPatch) -> None:
+    charger = _Charger(_reve_main())
+    updater = _updater(monkeypatch, charger)
+    asyncio.run(updater._async_update_data())
+    # The card (and the integration's cache) still show every day; the app has just changed them.
+    charger.schedules[0]["weekdays"] = [1, 2]
+    assert asyncio.run(updater._command_manager.send_command("sh1Weekdays", reve.WeekdayChange(5, True))) is True
+    assert charger.schedules[0]["weekdays"] == [1, 2, 5]
+    assert updater.reve_schedules()[0]["weekdays"] == [1, 2, 5]
+
+
+def test_the_card_sends_one_day_and_hears_the_days_the_charger_now_has() -> None:
+    updater = _fake_updater()
+    updater.reve_schedules = lambda: ({"weekdays": [0]}, {"weekdays": [1, 2, 5]})
+    connection = _weekdays(updater, weekday=5, on=True)
+    assert updater.sent == [("sh2Weekdays", reve.WeekdayChange(5, True))]
+    connection.send_result.assert_called_once_with(9, {"weekdays": [1, 2, 5]})
+
+
+def test_the_days_command_takes_the_whole_set_or_one_day_not_both_or_neither() -> None:
+    schema = eveus._ws_reve_schedule_weekdays._ws_schema
+    base = {"id": 1, "type": "eveus/reve_schedule_weekdays", "schedule": 1}
+    schema({**base, "weekdays": [1]})
+    schema({**base, "weekday": 3, "on": True})
+    for bad in ({**base}, {**base, "weekdays": [1], "weekday": 3, "on": True}, {**base, "weekday": 3},
+                {**base, "weekday": 7, "on": True}):
+        with pytest.raises(Exception):
+            schema(bad)

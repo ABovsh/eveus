@@ -67,7 +67,7 @@ from .common_network import EveusUnreachable, EveusUpdater
 from .meter_guard import METER_STORE_VERSION, meter_store_key
 from .reve import REVE_LIMIT_STORE_VERSION, reve_limit_store_key
 from .soc_limit import SOC_LIMIT_STORE_VERSION, soc_limit_store_key
-from .reve import FAMILY_CLASSIC, FAMILY_REVE
+from .reve import FAMILY_CLASSIC, FAMILY_REVE, WeekdayChange
 from .issues import (
     BatteryLowTracker,
     ClockDriftTracker,
@@ -413,30 +413,52 @@ async def _async_reve_schedule_weekdays(
     if updater.firmware_family != FAMILY_REVE:
         connection.send_error(msg["id"], "not_supported", "Only REVE schedules have days of the week")
         return
-    days = sorted(set(msg["weekdays"]))
-    if not days:
+    # One changed day is applied to the list read right before the write; the whole set is the older form.
+    change = WeekdayChange(msg["weekday"], msg["on"]) if "weekday" in msg else None
+    days = sorted(set(msg.get("weekdays") or ()))
+    if change is None and not days:
         connection.send_error(msg["id"], "invalid_format", "A schedule needs at least one day")
         return
     if not _schedule_permitted(hass, connection, updater, int(msg["schedule"]), POLICY_CONTROL):
         connection.send_error(msg["id"], "unauthorized", "Unauthorized")
         return
     # The schema's In((1, 2)) also lets 1.0 and True through: name the slot as a whole number.
-    if not await updater.send_command(f"sh{int(msg['schedule'])}Weekdays", days):
+    if not await updater.send_command(f"sh{int(msg['schedule'])}Weekdays", change or days):
         message = REVE_FAILURE_MESSAGES.get(
             updater.last_command_failure, "The charger did not accept the days"
         )
         connection.send_error(msg["id"], "failed", message)
         return
+    if change is not None:
+        # The days the charger holds now, after the write merged them with its own.
+        schedules = updater.reve_schedules() or ()
+        slot = int(msg["schedule"])
+        if len(schedules) >= slot:
+            days = list(schedules[slot - 1]["weekdays"])
     connection.send_result(msg["id"], {"weekdays": days})
 
 
+def _one_form_of_days(msg: dict[str, Any]) -> dict[str, Any]:
+    """The whole set of days, or one day with on/off: exactly one of the two."""
+    if ("weekdays" in msg) == ("weekday" in msg) or ("weekday" in msg) != ("on" in msg):
+        raise vol.Invalid("send either weekdays, or weekday with on")
+    return msg
+
+
 _ws_reve_schedule_weekdays = websocket_api.websocket_command(
-    {
-        vol.Required("type"): "eveus/reve_schedule_weekdays",
-        vol.Optional("device_id"): str,
-        vol.Required("schedule"): vol.In((1, 2)),
-        vol.Required("weekdays"): [vol.All(int, vol.Range(min=0, max=6))],
-    }
+    vol.All(
+        vol.Schema(
+            {
+                vol.Required("type"): "eveus/reve_schedule_weekdays",
+                vol.Optional("device_id"): str,
+                vol.Required("schedule"): vol.In((1, 2)),
+                vol.Optional("weekdays"): [vol.All(int, vol.Range(min=0, max=6))],
+                vol.Optional("weekday"): vol.All(int, vol.Range(min=0, max=6)),
+                vol.Optional("on"): bool,
+            }
+        ),
+        _one_form_of_days,
+    )
 )(websocket_api.async_response(_async_reve_schedule_weekdays))
 
 
