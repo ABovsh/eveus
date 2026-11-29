@@ -158,3 +158,42 @@ def test_older_settings_read_must_not_restore_the_schedules_just_written(
     assert bool(api._extras.schedules[0]["enabled"]) is (not before), (
         "An older settings read put the previous schedule back"
     )
+
+
+def test_a_current_write_during_a_settings_read_keeps_the_schedules_it_read(monkeypatch):
+    """F007: only a schedule write makes a read's schedules stale."""
+    import time
+
+    charger = _WritableCharger(_reve_main())
+    charger, updater = _known_charging(monkeypatch, charger)
+    monkeypatch.setattr(updater, "_schedule_post_command_refresh", lambda: None)
+    api = updater._reve
+    api._fetched_at = time.monotonic() - 1000  # the settings are due
+    # The app changed a schedule since the last read.
+    charger.schedules[0]["start"] = 1234
+
+    async def scenario():
+        old_read = asyncio.Event()
+        release_read = asyncio.Event()
+        original = api._station
+        delayed = False
+
+        async def delayed_station(document):
+            nonlocal delayed
+            reply = deepcopy(await original(document))
+            if not delayed and document == MEASUREMENTS_AND_SETTINGS_QUERY:
+                delayed = True
+                old_read.set()
+                await release_read.wait()
+            return reply
+
+        monkeypatch.setattr(api, "_station", delayed_station)
+        poll = asyncio.create_task(updater._async_update_data())
+        await asyncio.wait_for(old_read.wait(), 2)
+        assert await updater.send_command("currentSet", 8)
+        release_read.set()
+        return await asyncio.wait_for(poll, 2)
+
+    data = asyncio.run(scenario())
+    assert data["sh1Start"] == 1234
+    assert api.extras.schedules[0]["start"] == 1234

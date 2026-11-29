@@ -53,7 +53,7 @@ def test_a_read_that_a_whole_write_landed_inside_keeps_what_the_write_set() -> N
     asyncio.run(api._mutate({"first": 1}))
 
     async def read_across_a_write() -> ReveExtras:
-        await api._mutate({"second": 1})
+        await api._mutate({"scheduleV2": []})  # a schedule write (F007)
         return _extras(0, "read", rate=5.0)
 
     api._read_extras = read_across_a_write  # type: ignore[method-assign]

@@ -1169,6 +1169,9 @@ class ReveApi:
         self.on_limit_values_changed: Callable[[], None] | None = None
         self._write_epoch = 0  # pragma: no mutate - any start is equivalent: the epoch is only compared with itself
         self._writes_in_flight = 0
+        # Schedule writes alone make a read's schedules stale (F007).
+        self._schedule_epoch = 0
+        self._schedule_writes_in_flight = 0
         self._measure_mark: int | None = None  # pragma: no mutate - any non-int start fails _read_current alike
         self._charging_write: object | None = object()
         # One Charge asked for while Stop holds the command (see ReveExtras).
@@ -1227,21 +1230,43 @@ class ReveApi:
         """Whether no write started or ended since ``mark`` was taken."""
         return mark is not None and mark == self._write_epoch and not self._writes_in_flight
 
-    def _keep_written(self, extras: ReveExtras) -> ReveExtras:
+    def _schedule_mark(self) -> int | None:
+        """Taken as a read starts: ``None`` while a schedule write is in flight."""
+        return None if self._schedule_writes_in_flight else self._schedule_epoch
+
+    def _schedules_current(self, mark: int | None) -> bool:
+        """Whether no schedule write started or ended since ``mark``."""
+        return (
+            mark is not None
+            and mark == self._schedule_epoch
+            and not self._schedule_writes_in_flight
+        )
+
+    def _keep_written(self, extras: ReveExtras, schedules_current: bool = False) -> ReveExtras:
         """A read older than the last write: keep what writes set, the charging
-        command and the schedules (the read also restarts the settings clock,
-        so its older schedules would stand for minutes)."""
+        command and, unless the read is still good for them, the schedules (the
+        read also restarts the settings clock, so its older schedules would
+        stand for minutes)."""
         held = self._extras
         if held is None:
             return extras
-        return replace(extras, charging_command=held.charging_command, schedules=held.schedules)
+        return replace(
+            extras,
+            charging_command=held.charging_command,
+            schedules=extras.schedules if schedules_current else held.schedules,
+        )
 
     async def refresh(self) -> None:
         """Re-read schedules and rates now; a failure only schedules the retry."""
         try:
             mark = self._read_mark()
+            schedule_mark = self._schedule_mark()
             extras = await self._read_extras()
-            self._store(extras if self._read_current(mark) else self._keep_written(extras))
+            self._store(
+                extras
+                if self._read_current(mark)
+                else self._keep_written(extras, self._schedules_current(schedule_mark))
+            )
         except asyncio.CancelledError:
             raise
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as err:
@@ -1276,6 +1301,7 @@ class ReveApi:
         did not fail."""
         with_settings = self._settings_streak == 0 and self._settings_due(time.monotonic())
         mark = self._measure_mark = self._read_mark()
+        schedule_mark = self._schedule_mark()
         self._measured_command_mark = self._charging_write
         self._leakage = None
         document = MEASUREMENTS_AND_SETTINGS_QUERY if with_settings else MEASUREMENTS_QUERY
@@ -1325,7 +1351,11 @@ class ReveApi:
                 current = self._read_current(mark)
         self._measured_command = command
         if extras is not None:
-            self._store(extras if current else self._keep_written(extras))
+            self._store(
+                extras
+                if current
+                else self._keep_written(extras, self._schedules_current(schedule_mark))
+            )
         self._session = (
             {key: main[key] for key in SESSION_FIELDS if key in main},
             time.monotonic(),
@@ -1932,13 +1962,20 @@ class ReveApi:
         # awaited its read must not change the charger afterwards.
         if getattr(self._updater, "_shutting_down", False):
             raise ReveCommandAbandoned
+        schedules = "scheduleV2" in change
         self._write_epoch += 1
         self._writes_in_flight += 1
+        if schedules:
+            self._schedule_epoch += 1
+            self._schedule_writes_in_flight += 1
         try:
             data = await self._post("UpdateStationData", UPDATE_MUTATION, {"input": change})
         finally:
             self._write_epoch += 1
             self._writes_in_flight -= 1
+            if schedules:
+                self._schedule_epoch += 1
+                self._schedule_writes_in_flight -= 1
         result = data.get("updateStationData")
         accepted = result is True or (
             isinstance(result, dict) and result.get("success") is True
