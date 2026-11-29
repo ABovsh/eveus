@@ -657,6 +657,20 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if isinstance(host, str) and isinstance(entry.title, str) and host in entry.title:
             update_kwargs["title"] = entry.title.replace(host, new_data[CONF_HOST])
 
+    if "unique_id" not in update_kwargs and getattr(entry, "unique_id", None) is None:
+        # Entries made before the flow set a unique_id (2025-01 .. 02): without
+        # one, reauth ends in wrong_device and nothing guards against a duplicate.
+        canonical = new_data.get(CONF_HOST)
+        if (
+            isinstance(canonical, str)
+            and canonical
+            and not any(
+                other.entry_id != entry.entry_id and other.unique_id == canonical
+                for other in hass.config_entries.async_entries(DOMAIN)
+            )
+        ):
+            update_kwargs["unique_id"] = canonical
+
     if getattr(entry, "version", 1) < CONFIG_ENTRY_VERSION:  # pragma: no mutate - default (1 vs 2) only matters for a version-less entry, and CONFIG_ENTRY_VERSION == 4 makes both "< 4" identically True
         update_kwargs["version"] = CONFIG_ENTRY_VERSION
 

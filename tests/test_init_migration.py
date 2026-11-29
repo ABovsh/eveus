@@ -676,6 +676,34 @@ def test_migration_canonicalizes_unique_id_when_other_entries_dont_collide() -> 
     assert update["unique_id"] == "mycharger.local"
 
 
+def test_migration_gives_an_entry_without_unique_id_its_address() -> None:
+    # F094: entries from 2025-01..02 have none; reauth then always read wrong_device.
+    entries = _MigrationEntries([])
+    entry = SimpleNamespace(
+        entry_id="e1",
+        data={"host": "mycharger.local", "scheme": "http", "soc_mode": "basic", "phases": 1},
+        unique_id=None,
+        title="Eveus Charger (mycharger.local)",
+        version=1,
+    )
+    assert asyncio.run(async_migrate_entry(_migration_hass(entries), entry))
+    assert entries.updates[-1]["unique_id"] == "mycharger.local"
+
+
+def test_migration_leaves_unique_id_unset_when_another_entry_has_the_address() -> None:
+    other = SimpleNamespace(entry_id="e2", unique_id="mycharger.local")
+    entries = _MigrationEntries([other])
+    entry = SimpleNamespace(
+        entry_id="e1",
+        data={"host": "mycharger.local", "scheme": "http", "soc_mode": "basic", "phases": 1},
+        unique_id=None,
+        title="Eveus Charger",
+        version=1,
+    )
+    assert asyncio.run(async_migrate_entry(_migration_hass(entries), entry))
+    assert all("unique_id" not in update for update in entries.updates)
+
+
 def test_async_remove_entry_deletes_all_per_entry_issues(monkeypatch) -> None:
     from custom_components import eveus
 
