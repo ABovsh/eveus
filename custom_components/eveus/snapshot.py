@@ -156,13 +156,13 @@ _FIELDS: Final[dict[str, _Field]] = {
     "aiMode": _i(),
     "aiVoltage": _f(),
     "aiModecurrent": _f(0, MODEL_MAX),
-    # --- schedule slots -----------------------------------------------------
+    # --- schedule slots (charger-local minutes of day, like the Time entity) --
     "sh1Enabled": _i(),
     "sh2Enabled": _i(),
-    "sh1Start": _i(),
-    "sh1Stop": _i(),
-    "sh2Start": _i(),
-    "sh2Stop": _i(),
+    "sh1Start": _i(0, 1439),
+    "sh1Stop": _i(0, 1439),
+    "sh2Start": _i(0, 1439),
+    "sh2Stop": _i(0, 1439),
     "sh1CurrentEnable": _i(),
     "sh2CurrentEnable": _i(),
     "sh1EnergyEnable": _i(),
