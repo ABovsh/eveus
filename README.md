@@ -76,7 +76,7 @@ All SOC features require **Advanced mode**. [Set up SOC →](#battery-level-soc)
 - **All three hardware generations:** firmware 1.x on the first, 2.x on the second, R3.x on the third. The integration recognizes the firmware by itself and sends each control the way that firmware expects.
 - **REVE firmware is recognized automatically:** no setup change after the charger updates to REVE. The integration reads and writes through REVE's local interface, the one the charger's app uses: current, schedules with their days of the week, tariffs and limits.
 - **Manual Mode** sensor and card notes show when REVE ignores its schedules and limits. [More about REVE →](#reve-firmware)
-- **Built for the latest firmware of each line;** on older versions some features may be missing, and readings the charger does not report stay unavailable. [Which charger supports what →](#supported-chargers)
+- **Built for the latest firmware of each line;** on older versions some features may be missing, and readings the charger does not report have no value. [Which charger supports what →](#supported-chargers)
 
 ### 🛡️ Faults and conflicting controls
 
@@ -272,7 +272,7 @@ where the charger will draw it: at 19:00 a charge that Schedule 1 runs from
 
 With a car plugged in, the estimates need the charger's session energy. If the
 charger does not report it, for example on REVE while only `/main` answers, they
-read `unavailable` instead of falling back to **Initial SOC**.
+have no value instead of falling back to **Initial SOC**.
 
 Setting a target alone does not stop charging: turn on **Limit: SOC enabled**.
 Home Assistant sends that stop, so it must be running and able to reach the
@@ -607,6 +607,7 @@ The **Manual Mode** sensor shows the mode the charger reports, and the card show
 - **Adaptive Mode** has Off, Voltage and Auto; REVE has no Power option.
 - **Schedule 1** and **Schedule 2** are the first two schedules in the charger's app. Their days of the week are changed on the card; the days set in the app are kept. The card also lists the other schedules and the tariffs set up in the app, for viewing only. Schedules and tariffs changed in the app appear in Home Assistant within about five minutes.
 - Changing a schedule's weekdays requires Home Assistant control permission for its enable switch. The card lists the schedules and tariffs only to users who may read both schedule switches.
+- REVE takes only the whole list of schedules and has no conditional write. A schedule, Stop or One Charge change made in the charger's app in the same second as one from Home Assistant can be lost; check the app after changing both at once.
 - **Primary Rate Cost** is REVE's base price; **Rate 2** and **Rate 3** are its first two rates. **Active Rate Cost** is the price in effect now, as the charger reports it. Its `rate_name` attribute is the rate's name in the app. The third and fourth rates have no entities of their own, but **Active Rate Cost** shows their price while they are in effect.
 - **Cost to Target SOC** follows the hours of the first two rates and of the schedules, not their days of the week. Before the charge starts, if a schedule runs on some days only, or a third or later schedule is enabled, it uses the price in effect now.
 - **REVE API** (diagnostic) shows whether REVE's interface answers; it turns off after two failed reads in a row. The interface sometimes stops answering for a few minutes. Meanwhile readings come from the older `/main` page, schedules and tariffs keep their last values, and changing a setting fails with "REVE interface is not answering".
@@ -633,7 +634,7 @@ The charger did not lower its packet size on a link with an MTU below 1500. When
 
 R3.01.x and firmware 1.x and 2.x (EnergyStar V-series, the first two
 hardware generations) are supported with fewer readings; the ones the charger
-does not report stay unavailable. Below, 1.x also covers 2.x. On 1.x,
+does not report have no value. Below, 1.x also covers 2.x. On 1.x,
 **State** follows the charger's own status names, and controls are sent the
 way its web page sends them. An unknown state shows `Unknown`, with its code
 in the **State** sensor's `raw_state` attribute.
@@ -764,10 +765,10 @@ no long-term statistics.
 | `sensor.eveus_ev_charger_session_cost` | UAH | Current session cost from the charger |
 | `sensor.eveus_ev_charger_counter_a_cost` | UAH | Cost accumulated on counter A |
 | `sensor.eveus_ev_charger_counter_b_cost` | UAH | Cost accumulated on counter B |
-| `sensor.eveus_ev_charger_primary_rate_cost` | UAH/kWh | Primary tariff |
-| `sensor.eveus_ev_charger_active_rate_cost` | UAH/kWh | Currently active tariff |
-| `sensor.eveus_ev_charger_rate_2_cost` | UAH/kWh | Rate 2 price |
-| `sensor.eveus_ev_charger_rate_3_cost` | UAH/kWh | Rate 3 price |
+| `sensor.eveus_ev_charger_primary_rate_cost` | ₴/kWh | Primary tariff |
+| `sensor.eveus_ev_charger_active_rate_cost` | ₴/kWh | Currently active tariff |
+| `sensor.eveus_ev_charger_rate_2_cost` | ₴/kWh | Rate 2 price |
+| `sensor.eveus_ev_charger_rate_3_cost` | ₴/kWh | Rate 3 price |
 | `sensor.eveus_ev_charger_rate_2_status` | Sensor | Whether Rate 2 schedule is enabled |
 | `sensor.eveus_ev_charger_rate_3_status` | Sensor | Whether Rate 3 schedule is enabled |
 | `sensor.eveus_ev_charger_last_session_energy` | kWh | Last finished session energy; retained across restarts and outages |
