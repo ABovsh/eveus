@@ -147,10 +147,51 @@ def _lost_reply_updater():
         for _attempt in range(2):
             if preflight is not None and not preflight():
                 return False
+        updater.command_reply_lost = True
         return False
 
     updater.send_command = AsyncMock(side_effect=send)
     return updater
+
+
+def test_a_stop_whose_retry_is_vetoed_after_a_lost_reply_is_kept_for_confirmation():
+    """Ultrareview 2026-11-30: the first attempt went out and timed out, the
+    retry was vetoed (a poll failed meanwhile). The Stop may have taken effect,
+    as the command manager's reply_lost says: keep it for the next poll."""
+    updater = _with_entry(_updater(state=4, session_energy=30.0, ev=0))
+
+    async def send(_cmd, _val, *, preflight=None, **_kw):
+        assert preflight()  # first attempt goes out, no reply
+        updater.last_update_success = False
+        assert preflight() is False  # the retry is vetoed
+        updater.last_update_success = True
+        updater.command_reply_lost = True
+        return False
+
+    updater.send_command = AsyncMock(side_effect=send)
+    ctrl, _, events = _make(_calc(target=80, initial=20, cap=50, corr=0), updater)
+    ctrl.set_enabled(True)
+    ctrl.process()
+    assert ctrl._pending is not None
+    _confirm(updater)
+    ctrl.process()
+    assert [data["target_soc"] for _, data in events] == [80]
+
+
+def test_a_stop_answered_with_server_errors_to_the_end_is_kept_like_a_lost_reply():
+    """The command manager counts a 5xx to the end of the retries as unknown."""
+    updater = _with_entry(_updater(state=4, session_energy=30.0, ev=0))
+
+    async def send(_cmd, _val, *, preflight=None, **_kw):
+        assert preflight()
+        updater.command_reply_lost = True
+        return False
+
+    updater.send_command = AsyncMock(side_effect=send)
+    ctrl, _, _events = _make(_calc(target=80, initial=20, cap=50, corr=0), updater)
+    ctrl.set_enabled(True)
+    ctrl.process()
+    assert ctrl._pending is not None
 
 
 def test_f104_a_stop_with_a_lost_reply_is_reported_when_the_poll_shows_it_took_effect():
@@ -180,6 +221,8 @@ def test_f104_a_stop_refused_outright_is_not_kept_for_confirmation():
 
     async def refused(_cmd, _val, *, preflight=None, **_kw):
         assert preflight()  # one attempt, answered with an HTTP 4xx
+        assert preflight()  # even a second pass is no lost reply
+        updater.command_reply_lost = False
         return False
 
     updater.send_command = AsyncMock(side_effect=refused)

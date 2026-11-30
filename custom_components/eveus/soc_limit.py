@@ -494,23 +494,11 @@ class SocLimitController:
             self._clear_pending()
             _LOGGER.debug("SOC-limit Stop aborted: suspendLimits enabled mid-flight")
             return
-        # How many attempts got past the preflight. The command manager only
-        # retries timeouts and 5xx, so a second attempt means the first one may
-        # have reached the charger without a reply coming back; a single
-        # attempt that failed was refused outright (an HTTP 4xx) or never sent.
-        attempts = 0
-
-        def _preflight() -> bool:
-            nonlocal attempts
-            due = self._stop_still_due(generation)
-            attempts += due
-            return due
-
         try:
             # evseEnabled=1 is the Stop command (0 = keep charging); this matches
             # the Stop Charging switch, not the field's misleading name.
             stopped = await self._updater.send_command(
-                "evseEnabled", 1, preflight=_preflight
+                "evseEnabled", 1, preflight=lambda: self._stop_still_due(generation)
             )
         except asyncio.CancelledError:
             raise
@@ -534,11 +522,13 @@ class SocLimitController:
             # Superseded by a re-arm; do not disturb the current epoch.
             return
         if not stopped:
-            if attempts > 1 and self._pending is not None:
-                # The Stop went out but no reply came back (timeouts to the end
-                # of the retries). It may still have taken effect: keep the
-                # token, so the next poll showing evseEnabled == 1 confirms it
-                # as ours, and re-send while the charger is still charging.
+            # Read before any await: the next command resets it.
+            if self._updater.command_reply_lost is True and self._pending is not None:
+                # The Stop went out but its outcome is unknown (no reply, a
+                # 5xx to the end of the retries or an unreadable reply). It may
+                # still have taken effect: keep the token, so the next poll
+                # showing evseEnabled == 1 confirms it as ours, and re-send
+                # while the charger is still charging.
                 self._stop_attempted = True
                 _LOGGER.debug("SOC-limit Stop unanswered; awaiting the next poll")
                 return

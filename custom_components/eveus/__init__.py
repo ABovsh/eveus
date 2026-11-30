@@ -656,19 +656,10 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if isinstance(host, str) and isinstance(entry.title, str) and host in entry.title:
             update_kwargs["title"] = entry.title.replace(host, new_data[CONF_HOST])
 
-    if "unique_id" not in update_kwargs and getattr(entry, "unique_id", None) is None:
-        # Entries made before the flow set a unique_id (2025-01 .. 02): without
-        # one, reauth ends in wrong_device and nothing guards against a duplicate.
-        canonical = new_data.get(CONF_HOST)
-        if (
-            isinstance(canonical, str)
-            and canonical
-            and not any(
-                other.entry_id != entry.entry_id and other.unique_id == canonical
-                for other in hass.config_entries.async_entries(DOMAIN)
-            )
-        ):
-            update_kwargs["unique_id"] = canonical
+    if "unique_id" not in update_kwargs:
+        missing = _missing_unique_id(hass, entry, new_data.get(CONF_HOST))
+        if missing is not None:
+            update_kwargs["unique_id"] = missing
 
     if getattr(entry, "version", 1) < CONFIG_ENTRY_VERSION:  # pragma: no mutate - default (1 vs 2) only matters for a version-less entry, and CONFIG_ENTRY_VERSION == 4 makes both "< 4" identically True
         update_kwargs["version"] = CONFIG_ENTRY_VERSION
@@ -677,6 +668,22 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.config_entries.async_update_entry(entry, **update_kwargs)
 
     return True
+
+
+def _missing_unique_id(hass: HomeAssistant, entry: ConfigEntry, canonical: Any) -> str | None:
+    """The address to give an entry made before the flow set a unique_id
+    (2025-01 .. 02), or ``None``. Without one, reauth ends in wrong_device and
+    nothing guards against a duplicate; another entry with that address keeps it."""
+    if getattr(entry, "unique_id", None) is not None:
+        return None
+    if not isinstance(canonical, str) or not canonical:
+        return None
+    if any(
+        other.entry_id != entry.entry_id and other.unique_id == canonical
+        for other in hass.config_entries.async_entries(DOMAIN)
+    ):
+        return None
+    return canonical
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: EveusConfigEntry) -> bool:
@@ -695,6 +702,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: EveusConfigEntry) -> boo
         if not isinstance(host, str):
             _create_invalid_config_issue(hass, entry, "invalid_host")
             raise ConfigEntryError("Host is not a string")
+        # An entry already at the current version never reaches migration.
+        missing = _missing_unique_id(hass, entry, host)
+        if missing is not None:
+            hass.config_entries.async_update_entry(entry, unique_id=missing)
 
         from .config_flow import _split_host_and_scheme
 

@@ -1087,6 +1087,11 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         """Build a charger URL with the configured transport."""
         return f"{self.scheme}://{self.host}{path}"
 
+    @property
+    def command_reply_lost(self) -> bool:
+        """Whether the last command went out without a known outcome."""
+        return self._command_manager.reply_lost
+
     async def send_command(
         self,
         command: str,

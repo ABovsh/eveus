@@ -57,7 +57,7 @@ from typing import Any, Final
 import aiohttp
 
 from .charge_reason import reached_limit
-from .client import GraphQLError, post_graphql
+from .client import GraphQLError, UnknownOutcome, post_graphql
 from .const import (
     CONNECTED_STATES,
     DEVICE_STATE_CHARGING,
@@ -1697,6 +1697,7 @@ class ReveApi:
             return
         except GraphQLError:
             pass
+        answered = False
         for _ in range(LIMIT_CLEAR_CHECKS):
             await asyncio.sleep(LIMIT_CLEAR_WAIT_SECONDS)
             try:
@@ -1705,8 +1706,13 @@ class ReveApi:
                 # A check that fails is not the answer: ask again. Raising
                 # here would have the queue write the ``null`` once more.
                 continue
+            answered = True
             if isinstance(session, dict) and field in session and session[field] is None:
                 return
+        if not answered:
+            # REVE drops the limit despite ``success: false``, and no check
+            # said otherwise: the outcome is unknown, not refused.
+            raise UnknownOutcome("REVE did not answer the limit checks")  # pragma: no mutate - message text; only the exception type is ever logged
         raise GraphQLError("REVE did not clear the limit")  # pragma: no mutate - message text; only the exception type is ever logged
 
     async def set_station_current(self, value: Any) -> None:

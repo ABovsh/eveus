@@ -466,9 +466,9 @@ car charges; with none set, charging starts at once. It does not stop charging:
 use it with the previous blueprint, the low-battery blueprint or your own
 automation.
 
-- **It lifts only a Stop Charging that came on while the grid was gone,** including one you turned on by hand during the outage. A stop turned on earlier, or while the grid read above **Grid is back above** (by hand, by the low-battery blueprint or by the SOC limit), stays on.
+- **It lifts only a Stop Charging that came on while the grid was gone,** that is below **No grid below** or with no reading, including one you turned on by hand during the outage. A stop turned on earlier, or while the grid read **No grid below** or more (by hand, by the low-battery blueprint or by the SOC limit, also while the car's load pulls a weak grid down), stays on.
 - **While One Charge is on, it changes nothing.** Stop Charging then stays on until you turn it off.
-- **A restart or a sensor that drops out for a moment lifts nothing.** If Home Assistant starts while the grid is still gone, it waits for the grid; if the sensor is still `unavailable` then, Stop Charging stays on until you turn it off. If the grid returns while Home Assistant is off, Stop Charging stays on until you turn it off.
+- **A restart or a sensor that drops out for a moment lifts nothing.** If Home Assistant starts while the grid is still gone, it waits for the grid. A grid sensor or Stop Charging that is still loading at start is waited for up to 30 minutes; if it then shows the grid present, or does not load, Stop Charging stays on until you turn it off. If the grid returns while Home Assistant is off, Stop Charging stays on until you turn it off.
 - **On REVE before REVE_PLUS 1.0.3,** [manual mode](#manual-mode) stays on after the stop is lifted, so schedules and limits apply only after the connector is pulled out of the car.
 - **The car may not take current after a pause.** If it does not, pull the connector out of the car and plug it back in.
 
@@ -482,6 +482,7 @@ automation.
 | --- | --- |
 | Grid voltage sensor | The sensor described above |
 | Grid is back above (V) | 181–250. Default: 190. Keep it above **No grid below** of the stop blueprint |
+| No grid below (V) | 1–180. Default: 100. The same value as **No grid below** of the stop blueprint |
 | The charger's "Stop Charging" switch | The **Stop Charging** switch of your charger |
 | The charger's "One Charge" switch | The **One Charge** switch of your charger |
 

@@ -484,3 +484,41 @@ def test_an_unreadable_reply_is_checked_like_a_lost_one(monkeypatch: pytest.Monk
     charger.post = post
     assert _send(updater, "rstEM1", 1) is False
     assert updater._command_manager.reply_lost is True
+
+
+def test_a_clear_whose_checks_all_fail_is_an_unknown_outcome(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ultrareview 2026-11-30: no check answered, so REVE may well have dropped
+    the limit. That is not a refusal: the charger is read back and the user is
+    told the interface is not answering."""
+    from custom_components.eveus.common_command import REVE_NOT_ANSWERING
+
+    def answer(_n: int, _real: Any) -> Any:
+        raise _asyncio.TimeoutError
+
+    _charger, updater, _checks = _limit_on_charger(monkeypatch, answer)
+
+    assert _send(updater, "energyLimitS", 0) is False
+
+    assert updater._command_manager.reply_lost is True
+    assert updater._command_manager.last_failure == REVE_NOT_ANSWERING
+
+
+def test_a_clear_whose_answered_check_still_shows_the_limit_is_a_refusal(monkeypatch: pytest.MonkeyPatch) -> None:
+    from custom_components.eveus import reve
+
+    _charger, updater, _checks = _limit_on_charger(monkeypatch, lambda _n, real: real())
+    monkeypatch.setattr(reve, "LIMIT_CLEAR_CHECKS", 2)
+    calls: list[int] = []
+
+    async def station(_query: str) -> dict:
+        calls.append(1)
+        if len(calls) == 1:
+            return {"session": {"energyLimit": 5000}}  # answered: still set
+        raise _asyncio.TimeoutError
+
+    monkeypatch.setattr(updater._reve, "_station", station)
+
+    assert _send(updater, "energyLimitS", 0) is False
+
+    assert calls == [1, 1]
+    assert updater._command_manager.reply_lost is False

@@ -55,6 +55,11 @@ class UnreadableReply(GraphQLError):
     (not an object, or without ``data``): not a refusal, which is a reply."""
 
 
+class UnknownOutcome(GraphQLError):
+    """A write went out, but nothing that would say whether it took effect
+    answered: not a refusal, so it is read back like a lost reply."""
+
+
 def basic_auth(username: str, password: str) -> aiohttp.BasicAuth | None:
     """The charger's Basic Auth, or ``None`` to send no credentials at all:
     REVE has no web-interface password, and ``/main`` answers without one."""

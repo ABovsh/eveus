@@ -13,7 +13,13 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 
 from .const import ERROR_LOG_RATE_LIMIT
 from ._payload import PayloadError
-from .client import COMMAND_TIMEOUT_OBJ, UnreadableReply, post_ocpp_event, post_page_event
+from .client import (
+    COMMAND_TIMEOUT_OBJ,
+    UnknownOutcome,
+    UnreadableReply,
+    post_ocpp_event,
+    post_page_event,
+)
 from .reve import FAMILY_CLASSIC, ReveCommandUnsupported
 from .utils import RateLog
 
@@ -250,14 +256,16 @@ class CommandManager:
                 # except a reply that came back unreadable: the request did
                 # reach the charger, so its result is read back like a lost one.
                 unreadable = self._graphql_write and isinstance(
-                    err, (UnreadableReply, PayloadError, json.JSONDecodeError)
+                    err, (UnreadableReply, UnknownOutcome, PayloadError, json.JSONDecodeError)
                 )
                 settled = not unreadable
                 self._consecutive_failures += 1
                 if isinstance(err, ReveCommandUnsupported):
                     self._note_refusal(command)
                 elif unreadable:
-                    self._last_failure = REVE_BAD_REPLY
+                    self._last_failure = (
+                        REVE_NOT_ANSWERING if isinstance(err, UnknownOutcome) else REVE_BAD_REPLY
+                    )
                 if self._should_log_error():
                     _LOGGER.debug(
                         "Command %s unexpected error: %s",

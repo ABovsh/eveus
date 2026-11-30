@@ -8,9 +8,13 @@ blueprint:
 
 
     Use a voltage sensor on the grid side of the inverter. It lifts only a Stop
-    Charging that came on while the grid was gone: one turned on earlier, or
-    while the grid read above "Grid is back above" (by hand, by the low-battery
-    blueprint or by a SOC limit), stays on. A Stop turned on during an outage by hand is lifted too.
+    Charging that came on while the grid was gone, that is below "No grid
+    below" or with no reading: one turned on earlier, or while the grid still
+    read "No grid below" or more (by hand, by the low-battery blueprint or by a
+    SOC limit, also while the car's load pulls a weak grid down), stays on. A
+    Stop turned on during an outage by hand is lifted too. After a Home
+    Assistant restart it waits until the grid sensor and the Stop Charging
+    switch have loaded.
     While One Charge is on, nothing is changed. This does not stop charging; for
     that, add "Eveus — stop charging when the grid is gone" or your own
     automation.
@@ -37,6 +41,19 @@ blueprint:
           max: 250
           unit_of_measurement: "V"
           mode: box
+    no_grid_threshold:
+      name: No grid below (V)
+      description: >-
+        Use the "No grid below" value of the stop blueprint. A Stop that comes
+        on while the grid reads below it, or has no reading, counts as an
+        outage stop.
+      default: 100
+      selector:
+        number:
+          min: 1
+          max: 180
+          unit_of_measurement: "V"
+          mode: box
     stop_switch:
       name: The charger's "Stop Charging" switch
       selector:
@@ -57,12 +74,15 @@ mode: restart
 variables:
   voltage: !input voltage_sensor
   limit: !input threshold
+  no_grid: !input no_grid_threshold
   stop_entity: !input stop_switch
   one_charge_entity: !input one_charge_switch
 
 trigger_variables:
   voltage: !input voltage_sensor
   limit: !input threshold
+  no_grid: !input no_grid_threshold
+  no_grid: !input no_grid_threshold
 
 triggers:
   # The wait below starts when the Stop comes on (or Home Assistant starts)
@@ -78,27 +98,45 @@ triggers:
     id: started
 
 conditions:
-  - condition: state
-    entity_id: !input stop_switch
-    state: "on"
+  # At start the switch may still be loading; the actions wait for it.
+  - condition: template
+    value_template: >-
+      {{ trigger.id == 'started' and not is_state(stop_entity, 'off')
+         or is_state(stop_entity, 'on') }}
   # The reading is converted to volts from the sensor's unit (none means V); a
   # unit that is not a voltage has no number. A Stop turned on while the sensor
   # has no number counts as turned on without a grid; at start only a real
-  # reading below the threshold does, because a sensor that is still loading
-  # says nothing about the grid.
+  # reading below "No grid below" does, so the actions wait for the sensor.
   - condition: template
     value_template: >-
       {% set scale = {'V': 1, 'mV': 0.001, 'μV': 0.000001, 'µV': 0.000001, 'kV': 1000, 'MV': 1000000} %}
       {% set unit = state_attr(voltage, 'unit_of_measurement') or 'V' %}
       {% set raw = states(voltage) %}
       {% set volts = ((raw | float) * scale[unit]) | round(3) if is_number(raw) and unit in scale else none %}
-      {% if trigger.id == 'started' %}
-      {{ volts is not none and volts <= limit | float }}
-      {% else %}
-      {{ volts is none or volts <= limit | float }}
-      {% endif %}
+      {{ trigger.id == 'started' or volts is none or volts < no_grid | float }}
 
 actions:
+  # After a restart: wait until the grid sensor has a number and the Stop
+  # switch a state, then go on only for a Stop that is on without a grid.
+  - if:
+      - condition: template
+        value_template: "{{ trigger.id == 'started' }}"
+    then:
+      - wait_template: >-
+          {% set scale = {'V': 1, 'mV': 0.001, 'μV': 0.000001, 'µV': 0.000001, 'kV': 1000, 'MV': 1000000} %}
+          {% set unit = state_attr(voltage, 'unit_of_measurement') or 'V' %}
+          {% set raw = states(voltage) %}
+          {{ is_number(raw) and unit in scale and states(stop_entity) in ['on', 'off'] }}
+        timeout: "00:30:00"
+        continue_on_timeout: false
+      - condition: state
+        entity_id: !input stop_switch
+        state: "on"
+      - condition: template
+        value_template: >-
+          {% set scale = {'V': 1, 'mV': 0.001, 'μV': 0.000001, 'µV': 0.000001, 'kV': 1000, 'MV': 1000000} %}
+          {% set unit = state_attr(voltage, 'unit_of_measurement') or 'V' %}
+          {{ ((states(voltage) | float) * scale[unit]) | round(3) < no_grid | float }}
   # The One Charge switch is only a safeguard if it is the same charger's.
   - if:
       - condition: template

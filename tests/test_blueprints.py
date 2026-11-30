@@ -111,6 +111,7 @@ def test_grid_blueprints_actions_validate_after_substitution(name: str) -> None:
         {
             "voltage_sensor": "sensor.grid_voltage",
             "threshold": 150,
+            "no_grid_threshold": 100,
             "stop_switch": "switch.charger_stop_charging",
             "one_charge_switch": "switch.charger_one_charge",
         },

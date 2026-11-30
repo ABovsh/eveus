@@ -4,7 +4,7 @@
 
 ### 🔧 Changed
 
-- **Target SOC is now 10–100 %.** A lower target had no use, and 0 % never stopped a charge although the slider allowed it. A Target SOC below 10 % becomes 10 %; to charge without a SOC stop, turn off **Limit: SOC enabled**.
+- **Target SOC is now 10–100 %.** A lower target had no use, and 0 % never stopped a charge although the slider allowed it. A Target SOC of 1–9 % becomes 10 %. A Target SOC of 0 %, which never stopped a charge, becomes 100 %, so an upgrade adds no stop. To charge without a SOC stop, turn off **Limit: SOC enabled**.
 
 ### 🐛 Fixed
 
@@ -44,7 +44,7 @@
 
 #### Blueprints
 
-- **"Resume charging when the grid returns" lifted any Stop Charging, also after a voltage sensor blip or a Home Assistant restart.** It now lifts only a stop that came on while the grid was gone. **Grid is back above** is now 181–250 V; existing automations keep their value.
+- **"Resume charging when the grid returns" lifted any Stop Charging, also after a voltage sensor blip or a Home Assistant restart.** It now lifts only a stop that came on while the grid was gone, that is below the new **No grid below** (100 V, as in the stop blueprint) or with no reading, so a SOC or low-battery stop made while the car's load pulls a weak grid down stays on. After a restart it waits until the grid sensor and Stop Charging have loaded. **Grid is back above** is now 181–250 V; existing automations keep their value.
 - **"Stop charging when the grid is gone" and "Stop charging on low house battery" tried once.** They now try again every 5 minutes, also after a Home Assistant restart during an outage, report a missing sensor or switches of two different chargers, and the low-battery one ignores a battery % outside 0–100.
 
 ### 🧹 Other minor fixes
@@ -61,7 +61,7 @@
   - The car SOC sensor list no longer offers this integration's own sensors.
   - Setup says the model is wrong when it is below the charger's current; reconfigure, reauthentication and repair keep the entry name you gave; reauthentication works for entries added before version 1.0.
 - **REVE:**
-  - Each failure has its own message: a limit whose window closed while the command waited, a failed check after turning a limit off, an unreadable reply and a permanent HTTP error.
+  - Each failure has its own message: a limit whose window closed while the command waited, a failed check after turning a limit off, an unreadable reply and a permanent HTTP error. A limit turned off whose checks all went unanswered is read back and reported as not answering, not as refused.
   - On REVE_PLUS 1.0.3 and later, the manual-mode message for limits also says to turn off Stop Charging and One Charge.
   - Adaptive Mode no longer offers Power, which REVE rejects.
   - The Time, Energy and Cost limits start at one step instead of 0, which could not be turned on.
