@@ -1,4 +1,4 @@
 {
-  "_comment": "Survivor-count ratchet for the single mutmut 3 run: increases fail the job; decreases tighten this baseline. OBSERVED: 685 survivors from a local mutmut 3.8.1 run on the 4.32.0 release candidate (rc after the review fixes; 12190 mutants, 42 timeouts, 18 without tests), 2026-11-25. Down from 706: the 1.x/2.x round and its review fixes added survivors; tests now kill them (socket write token, /init identification and refresh, fault events, partial GraphQL replies) and four verified-equivalent lines carry pragma: no mutate with a reason. Equivalent mutants remain in the count; only verified unobservable lines use pragma: no mutate with a reason.",
-  "survivors": 685
+  "_comment": "Survivor-count ratchet for the single mutmut 3 run: increases fail the job; decreases tighten this baseline. OBSERVED: 480 survivors from a local mutmut 3.9.0 run on rc d464e9c (13434 mutants, 31 timeouts, 178 without tests), 2026-11-30. Down from 685: the rc stability and audit rounds added 327 survivors (869 before d464e9c; main 4.32.1 measures 554 with the same mutmut), and the d464e9c tests kill them in the REVE API and manual mode, polling and /init state, the SOC limit, the command queue, setup and platforms. Equivalent mutants remain in the count; only verified unobservable lines use pragma: no mutate with a reason.",
+  "survivors": 480
 }
