@@ -2210,3 +2210,11 @@ def test_async_setup_entry_leaves_unique_id_unset_when_another_entry_has_the_add
     assert asyncio.run(eveus.async_setup_entry(hass, entry)) is True
 
     assert not any("unique_id" in update for update in hass.config_entries.updated)
+
+
+def test_an_empty_address_gives_no_unique_id() -> None:
+    entry = _Entry(_data())
+    entry.unique_id = None
+    assert eveus._missing_unique_id(_hass(), entry, "") is None
+    assert eveus._missing_unique_id(_hass(), entry, None) is None
+    assert eveus._missing_unique_id(_hass(), entry, TEST_HOST) == TEST_HOST

@@ -1697,7 +1697,7 @@ class ReveApi:
             return
         except GraphQLError:
             pass
-        answered = False
+        answered = False  # pragma: no mutate - only read as `not answered`; None is falsy too
         for _ in range(LIMIT_CLEAR_CHECKS):
             await asyncio.sleep(LIMIT_CLEAR_WAIT_SECONDS)
             try:

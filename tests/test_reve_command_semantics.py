@@ -522,3 +522,20 @@ def test_a_clear_whose_answered_check_still_shows_the_limit_is_a_refusal(monkeyp
 
     assert calls == [1, 1]
     assert updater._command_manager.reply_lost is False
+
+
+def test_each_clear_check_waits_the_clear_interval(monkeypatch: pytest.MonkeyPatch) -> None:
+    from custom_components.eveus import reve
+
+    _charger, updater, _checks = _limit_on_charger(monkeypatch, lambda _n, real: real())
+    waits: list[Any] = []
+
+    async def sleep(delay: Any) -> None:
+        waits.append(delay)
+
+    monkeypatch.setattr(reve.asyncio, "sleep", sleep)
+
+    _send(updater, "energyLimitS", 0)
+
+    assert reve.LIMIT_CLEAR_WAIT_SECONDS in waits
+    assert None not in waits
