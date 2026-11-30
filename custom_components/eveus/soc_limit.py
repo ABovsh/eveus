@@ -20,6 +20,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.storage import Store
 
+from .const import SOC_LIMIT_MIN_TARGET
 from .reve import FAMILY_REVE
 from .snapshot import EveusSnapshot
 
@@ -232,6 +233,16 @@ class SocLimitController:
     def enabled(self) -> bool:
         return self._enabled
 
+    @property
+    def target_soc(self) -> float | None:
+        return self._calc.target_soc
+
+    @property
+    def target_below_minimum(self) -> bool:
+        """Whether Target SOC is set below the minimum the limit stops at."""
+        target = self._calc.target_soc
+        return target is not None and target < SOC_LIMIT_MIN_TARGET
+
     def process(self) -> None:
         """Evaluate the latest successful poll and fire the stop if due."""
         if (
@@ -354,10 +365,11 @@ class SocLimitController:
         # ``_pending`` is intentionally NOT cleared here: it is the confirmation
         # token and is held across retries. While it is set and the charger is
         # still charging (no evseEnabled==1 yet), we fall through and re-send Stop.
-        # A 0% target has no useful meaning as a stop point (every real SOC
-        # reading is already "at or above" it) — treat it the same as unset
-        # rather than stopping the charge the instant the session starts.
-        if target is None or target <= 0:
+        # Below the minimum every real SOC is already past the target: treat it
+        # as unset rather than stopping the charge the instant it starts. The
+        # switch turns itself off for such a target; this covers the moment
+        # between the two.
+        if target is None or target < SOC_LIMIT_MIN_TARGET:
             return
         if self._confirmed_target is not None and target <= self._confirmed_target:
             return
@@ -411,7 +423,7 @@ class SocLimitController:
             or snapshot.get_int("evseEnabled") != 0
             or energy is None
             or target is None
-            or target <= 0
+            or target < SOC_LIMIT_MIN_TARGET
             or (self._confirmed_target is not None and target <= self._confirmed_target)
             or (self._pending_energy is not None
                 and energy < self._pending_energy - _SESSION_RESET_EPS_KWH)

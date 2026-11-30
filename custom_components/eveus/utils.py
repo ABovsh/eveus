@@ -25,8 +25,7 @@ def normalize_soc_input(key: str, value, default: float) -> float:
     """Coerce a SOC input to a finite, in-range float.
 
     Non-numeric / non-finite -> default. Finite but out-of-range -> clamped to
-    the SOC_INPUT_LIMITS[key] bounds, except a Target SOC of 0: before the
-    10 % minimum it meant "no SOC stop", so it becomes the full charge. Used by migration seeding, config-flow
+    the SOC_INPUT_LIMITS[key] bounds. Used by migration seeding, config-flow
     prefill consumption, and number construction so a bad value can never reach
     the SOC calculator.
     """
@@ -42,8 +41,6 @@ def normalize_soc_input(key: str, value, default: float) -> float:
         return float(default)
     if not math.isfinite(v):
         return float(default)
-    if key == "target_soc" and v == 0:
-        return float(hi)
     return float(min(hi, max(lo, v)))
 
 

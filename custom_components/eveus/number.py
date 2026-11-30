@@ -677,9 +677,6 @@ class EveusSocConfigNumber(
                 except (TypeError, ValueError, OverflowError):
                     restored = None
             lo, hi = SOC_INPUT_LIMITS[self._soc_key]
-            if restored == 0 and self._soc_key == "target_soc":
-                # 0 % meant "no SOC stop" before the 10 % minimum.
-                restored = float(hi)
             if restored is not None and lo <= restored <= hi:
                 self._attr_native_value = restored
                 self._value_restored = True

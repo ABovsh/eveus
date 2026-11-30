@@ -279,6 +279,10 @@ Setting a target alone does not stop charging: turn on **Limit: SOC enabled**.
 Home Assistant sends that stop, so it must be running and able to reach the
 charger. The charger itself enforces the time, energy and cost limits.
 
+The SOC limit works from a Target SOC of 20 %. A Target SOC set below 20 %
+turns it off and the logbook says why; turning it on below 20 % is refused. It
+stays off when Target SOC is raised again.
+
 ### Filling Initial SOC from your car (optional)
 
 In Advanced mode, **Initial SOC** can be filled from your car's battery sensor
@@ -798,7 +802,7 @@ Advanced mode provides four `number` entities for SOC settings.
 | Entity ID | Unit | Range | Default | What it gives you |
 | --- | --- | --- | --- | --- |
 | `number.eveus_ev_charger_initial_soc` | % | 0-100, step 1 | 20 | Battery SOC at the start of the current charging session |
-| `number.eveus_ev_charger_target_soc` | % | 10-100, step 5 | 80 | Target battery level for forecasts and the SOC limit |
+| `number.eveus_ev_charger_target_soc` | % | 0-100, step 5 | 80 | Target battery level for forecasts and the SOC limit (from 20 %) |
 | `number.eveus_ev_charger_battery_capacity` | kWh | 10-160, step 1 | 50 | EV battery capacity |
 | `number.eveus_ev_charger_soc_correction` | % | 0-20, step 0.5 | 7.5 | Charging loss correction |
 | `sensor.eveus_ev_charger_soc_energy` | kWh | - | - | Estimated energy currently in the EV battery |

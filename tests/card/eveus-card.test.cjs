@@ -1422,6 +1422,20 @@ test('a fault names the reading behind it and what to do',()=>{
   const strip=setupAll({sections:['session'],over:{state:['sensor.state','Error'],substate:['sensor.sub','Plug Overheat'],plug_temperature:['sensor.plug',86,{unit_of_measurement:'°C'}]}});
   assert.match(strip.html(),/alert-strip fault[^]*Plug Overheat · plug 86°/);
 });
+test('SOC limit below Target SOC 20 %: the toggle is disabled and says from what target it works',()=>{
+  const low=setupAll({sections:['limits'],over:{limit_soc_enabled:['switch.socen','off'],target_soc:['number.tsoc',5,{min:0,max:100,step:5,unit_of_measurement:'%'}]}}).html();
+  assert.match(low,/data-limit-toggle="limit_soc_enabled"[^>]*title="The SOC limit works from a Target SOC of 20 %"[^>]*disabled/);
+  assert.match(low,/<small class="tile-unit">≥20 %<\/small>/);
+  // From 20 % it is an ordinary toggle again.
+  const at=setupAll({sections:['limits'],over:{limit_soc_enabled:['switch.socen','off'],target_soc:['number.tsoc',20,{min:0,max:100,step:5,unit_of_measurement:'%'}]}}).html();
+  assert.doesNotMatch(at,/data-limit-toggle="limit_soc_enabled"[^>]*disabled/);
+  assert.doesNotMatch(at,/≥20 %/);
+  // A limit still on (Home Assistant turns it off a moment later) can be turned off.
+  const on=setupAll({sections:['limits'],over:{target_soc:['number.tsoc',5,{min:0,max:100,step:5,unit_of_measurement:'%'}]}}).html();
+  assert.doesNotMatch(on,/data-limit-toggle="limit_soc_enabled"[^>]*disabled/);
+  const uk=setupAll({sections:['limits'],locale:'uk',over:{limit_soc_enabled:['switch.socen','off'],target_soc:['number.tsoc',0,{min:0,max:100,step:5,unit_of_measurement:'%'}]}}).html();
+  assert.match(uk,/title="SOC-ліміт працює від Target SOC 20 %"/);
+});
 test('limits that are off read as off: dim values, a "none on" note, and no Disable all to press',()=>{
   const off=setupAll({sections:['limits'],over:{limit_soc_enabled:['switch.socen','off']}});
   assert.equal((off.html().match(/class="limit-tile inactive/g)||[]).length,4);

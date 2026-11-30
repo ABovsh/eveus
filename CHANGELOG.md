@@ -4,7 +4,7 @@
 
 ### 🔧 Changed
 
-- **Target SOC is now 10–100 %.** A lower target had no use, and 0 % never stopped a charge although the slider allowed it. A Target SOC of 1–9 % becomes 10 %. A Target SOC of 0 %, which never stopped a charge, becomes 100 %, so the SOC limit stops only when the estimate reaches 100 %. To charge without a SOC stop, turn off **Limit: SOC enabled**.
+- **The SOC limit works from a Target SOC of 20 %.** Below 20 % it stopped a charge as soon as it began, and at 0 % it never stopped one. A Target SOC set below 20 % now turns **Limit: SOC enabled** off, with the reason in the logbook, also after a restart. Turning the limit on below 20 % is refused, and the card's toggle is unavailable until Target SOC is 20 % or more. Raising Target SOC again does not turn the limit back on. Target SOC still takes 0–100 %, and the forecasts read "Target reached" for a target already met.
 
 ### 🐛 Fixed
 

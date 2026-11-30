@@ -507,10 +507,10 @@ def test_session_time_reset_discards_stale_token_even_when_energy_barely_moves()
     assert events == []
 
 
-def test_target_of_one_percent_is_a_valid_stop_point():
-    # Only target <= 0 is meaningless; target == 1 is a real, enforceable value.
+def test_target_at_the_limit_minimum_is_a_valid_stop_point():
+    # Below 20 % a target stops nothing; 20 % itself is a real, enforceable value.
     ctrl, scheduled, events = _make(
-        _calc(target=1, initial=20, cap=50, corr=0), _updater(session_energy=30.0)
+        _calc(target=20, initial=20, cap=50, corr=0), _updater(session_energy=30.0)
     )
     ctrl.set_enabled(True)
     ctrl.process()
@@ -1278,7 +1278,7 @@ def test_unknown_master_switch_at_the_pre_lock_read_is_left_to_the_wire_check():
 @pytest.mark.parametrize(('change', 'expected'), [
     ('clock_reset', 0), ('clock_equal', 1), ('clock_missing', 1),
     ('new_clock', 1), ('energy_reset', 0), ('energy_boundary', 1),
-    ('zero_target', 0), ('one_target', 1), ('unset_target', 0),
+    ('zero_target', 0), ('below_min_target', 0), ('min_target', 1), ('unset_target', 0),
     ('missing_energy', 0), ('already_stopped', 0), ('unset_soc', 0),
 ])
 def test_wire_guard_session_identity_and_optional_fields(monkeypatch, change, expected):
@@ -1302,8 +1302,8 @@ def test_wire_guard_session_identity_and_optional_fields(monkeypatch, change, ex
         elif change in ('energy_reset', 'energy_boundary'):
             ctrl._calc.set_value('target_soc', 70)
             _seed(updater, {**updater.data, 'sessionEnergy':29.49 if change == 'energy_reset' else 29.5})
-        elif change in ('zero_target', 'one_target', 'unset_target'):
-            ctrl._calc.set_value('target_soc', {'zero_target':0,'one_target':1,'unset_target':None}[change])
+        elif change in ('zero_target', 'below_min_target', 'min_target', 'unset_target'):
+            ctrl._calc.set_value('target_soc', {'zero_target':0,'below_min_target':19.9,'min_target':20,'unset_target':None}[change])
         elif change == 'missing_energy':
             _seed(updater, {k:v for k,v in updater.data.items() if k != 'sessionEnergy'})
         elif change == 'already_stopped':

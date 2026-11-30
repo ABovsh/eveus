@@ -306,11 +306,14 @@ DEFAULT_INITIAL_SOC: Final[float] = 20
 DEFAULT_TARGET_SOC: Final[float] = 80
 DEFAULT_BATTERY_CAPACITY: Final[float] = 50
 SOC_CORRECTION_MAX: Final[float] = 20
+# The SOC limit stops only at a Target SOC of this much or more: below it any
+# real SOC is already past the target, so the stop would end the charge at once.
+SOC_LIMIT_MIN_TARGET: Final[float] = 20
 
 # (min, max) guardrails shared by number ranges and config-flow validation.
 SOC_INPUT_LIMITS: Final[Dict[str, tuple]] = {
     "initial_soc": (0, 100),
-    "target_soc": (10, 100),
+    "target_soc": (0, 100),
     "battery_capacity": (10, 160),
     "soc_correction": (0, SOC_CORRECTION_MAX),
 }

@@ -7,6 +7,8 @@ from typing import Any
 
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
 from homeassistant.core import HomeAssistant, State, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity, RestoredExtraData
@@ -23,8 +25,10 @@ from .const import (
     CONF_FOLLOW_HA_TIME_ZONE,
     EVEUS_FIRMWARE_ONLY_ENTITIES,
     RESTRICTED_MODE_KEY,
+    SOC_LIMIT_MIN_TARGET,
     SOC_MODE_ADVANCED,
     get_soc_mode,
+    soc_update_signal,
 )
 from .reve import FAMILY_REVE
 
@@ -430,8 +434,49 @@ class EveusSocLimitSwitch(BaseEveusEntity, RestoreEntity, SwitchEntity):
             self._note_suspended(raw == 1)
         self._controller.set_enabled(self._attr_is_on)
         self._controller.restore_latch()
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                soc_update_signal(self._updater.config_entry.entry_id),
+                self._on_target_changed,
+            )
+        )
+        # A Target SOC stored below the minimum (0 % used to mean "no stop").
+        self._on_target_changed()
+
+    @callback
+    def _on_target_changed(self) -> None:
+        """Turn the limit off for a Target SOC below the minimum, saying why.
+
+        Raising the target again does not turn it back on, as after Disable
+        limits: a limit that comes back by itself could stop a charge unasked.
+        """
+        if not self._attr_is_on or self._controller.target_below_minimum is not True:
+            return
+        self._attr_is_on = False
+        self._controller.set_enabled(False)
+        self.async_write_ha_state()
+        target = self._controller.target_soc
+        shown = f"{target:g}" if isinstance(target, (int, float)) else "?"
+        self.hass.bus.async_fire(
+            "logbook_entry",
+            {
+                "name": self.name,
+                "message": (
+                    f"turned off: Target SOC {shown} % is below "
+                    f"{SOC_LIMIT_MIN_TARGET:g} %"
+                ),
+                "domain": "eveus",
+                "entity_id": self.entity_id,
+            },
+        )
 
     async def async_turn_on(self, **kwargs: Any) -> None:
+        if self._controller.target_below_minimum is True:
+            raise HomeAssistantError(
+                f"To turn on the SOC limit, set Target SOC to "
+                f"{SOC_LIMIT_MIN_TARGET:g} % or more"
+            )
         self._attr_is_on = True
         self._controller.set_enabled(True)
         self.async_write_ha_state()

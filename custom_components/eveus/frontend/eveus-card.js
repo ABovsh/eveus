@@ -11,6 +11,8 @@ const amps = (value) => value === null ? '—' : String(Number(value.toFixed(1))
 // charger's own firmware fault trip points. No live attribute exposes these, so this UI
 // threshold is duplicated here and must be kept in sync if the firmware limits change.
 const SAFETY_TEMP_HIGH_C = 80;
+// Home Assistant's SOC limit stops only at a Target SOC of this much or more (const.SOC_LIMIT_MIN_TARGET).
+const SOC_LIMIT_MIN_TARGET = 20;
 // The integration's own Connection Quality (HA→charger poll success %), with its Poor/Critical
 // boundary: a poor connection also means the rest of the row may be stale. Kept out of the
 // card-wide safety tint below — a connectivity hiccup is not an electrical hazard.
@@ -193,7 +195,7 @@ const I18N = {
     faultHints: {cool: 'wait for it to cool', voltage: 'wait for the mains voltage to return to normal',
       leak: 'unplug the car and plug it in again; if it repeats, call an electrician', ground: 'check the earthing',
       overcurrent: 'lower the charging current', pilot: 'check the cable and the plug', service: 'restart the charger; if it repeats, contact service'},
-    noneOn: 'none on', lockedIdle: 'change while charging', lockedIdleNote: 'REVE keeps the Energy, Time and Cost limits only for the current charge: change them while the car is charging or a limit has stopped it. Target SOC works at any time', lockedManual: 'manual mode', of: (a, b) => `${a} of ${b} A`, slowAdaptive: 'adaptive mode', slowSchedule: (n) => `Schedule ${n} limit`,
+    noneOn: 'none on', socFloor: (n) => `The SOC limit works from a Target SOC of ${n} %`, lockedIdle: 'change while charging', lockedIdleNote: 'REVE keeps the Energy, Time and Cost limits only for the current charge: change them while the car is charging or a limit has stopped it. Target SOC works at any time', lockedManual: 'manual mode', of: (a, b) => `${a} of ${b} A`, slowAdaptive: 'adaptive mode', slowSchedule: (n) => `Schedule ${n} limit`,
     slowCar: 'the car takes less', until: 'until', since: 'since', at: 'at', yesterday: 'yesterday',
     planUpTo: (n) => `Schedule ${n}: up to`, planEnough: (n) => `Schedule ${n}: enough for`,
     planTitle: 'What the next schedule can add at the set current and today\'s voltage (adaptive mode may slow it down)',
@@ -265,7 +267,7 @@ const I18N = {
     faultHints: {cool: 'зачекайте, поки охолоне', voltage: 'зачекайте, поки напруга мережі повернеться в норму',
       leak: 'відключіть і знову підключіть авто; якщо повторюється — зверніться до електрика', ground: 'перевірте заземлення',
       overcurrent: 'зменште струм заряджання', pilot: 'перевірте кабель і конектор', service: 'перезапустіть станцію; якщо повторюється — зверніться до сервісу'},
-    noneOn: 'усі вимкнено', lockedIdle: 'змінюються під час заряджання', lockedIdleNote: 'REVE зберігає ліміти енергії, часу й вартості лише для поточного заряджання: змінюйте їх, поки авто заряджається або коли заряджання зупинив ліміт. Target SOC діє завжди', lockedManual: 'ручний режим', of: (a, b) => `${a} з ${b} A`, slowAdaptive: 'адаптивний режим', slowSchedule: (n) => `ліміт розкладу ${n}`,
+    noneOn: 'усі вимкнено', socFloor: (n) => `SOC-ліміт працює від Target SOC ${n} %`, lockedIdle: 'змінюються під час заряджання', lockedIdleNote: 'REVE зберігає ліміти енергії, часу й вартості лише для поточного заряджання: змінюйте їх, поки авто заряджається або коли заряджання зупинив ліміт. Target SOC діє завжди', lockedManual: 'ручний режим', of: (a, b) => `${a} з ${b} A`, slowAdaptive: 'адаптивний режим', slowSchedule: (n) => `ліміт розкладу ${n}`,
     slowCar: 'авто приймає менше', until: 'до', since: 'з', at: 'о', yesterday: 'вчора',
     planUpTo: (n) => `Розклад ${n}: до`, planEnough: (n) => `Розклад ${n}: достатньо для`,
     planTitle: 'Скільки може додати наступний розклад за заданого струму й поточної напруги (адаптивний режим може сповільнити)',
@@ -992,9 +994,13 @@ class EveusCard extends HTMLElement {
   _limitTile({key, toggle, label, fallbackUnit, readonly = false}, suspended, locked = false) {
     const enabled = this._limitOn(toggle);
     const cls = ['limit-tile', enabled ? '' : 'inactive', enabled && !suspended ? 'active' : '', enabled && suspended ? 'saved' : ''].filter(Boolean).join(' ');
+    // Home Assistant refuses the SOC limit below the minimum Target SOC: the toggle says from what target it works.
+    const target = toggle === 'limit_soc_enabled' && !enabled ? this._num(key) : null;
+    const belowMin = target !== null && target < SOC_LIMIT_MIN_TARGET;
+    const unit = belowMin ? `≥${SOC_LIMIT_MIN_TARGET} %` : this._unit(key, fallbackUnit);
     return `<div class="${cls}">
-      <button class="limit-toggle" data-limit-toggle="${toggle}" role="switch" aria-checked="${enabled}" aria-label="${label}: ${this._t.limit}" ${!this._online || locked ? 'disabled' : ''}>
-        <span data-fit="10.5">${label}<small class="tile-unit">${this._unit(key, fallbackUnit)}</small></span><i></i>
+      <button class="limit-toggle" data-limit-toggle="${toggle}" role="switch" aria-checked="${enabled}" aria-label="${label}: ${this._t.limit}" ${belowMin ? `title="${this._t.socFloor(SOC_LIMIT_MIN_TARGET)}" ` : ''}${!this._online || locked || belowMin ? 'disabled' : ''}>
+        <span data-fit="10.5">${label}<small class="tile-unit">${unit}</small></span><i></i>
       </button>
       ${this._numberValue({key, label, fallbackUnit, readonly, unit: false, scope: 'limits'}, locked)}
     </div>`;
