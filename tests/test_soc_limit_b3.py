@@ -339,3 +339,15 @@ def test_f018_forgetting_the_latch_writes_an_empty_record_rather_than_removing_t
     asyncio.run(asyncio.sleep(0))
     assert removed == []
     assert not any(record.get("target") for record in _SharedStore.files.values())
+
+
+
+def test_the_updater_reports_the_command_managers_lost_reply() -> None:
+    """The SOC stop reads this property; it must mirror the command manager."""
+    from custom_components.eveus.common_network import EveusUpdater
+
+    manager = SimpleNamespace(reply_lost=True)
+    fake = SimpleNamespace(_command_manager=manager)
+    assert EveusUpdater.command_reply_lost.fget(fake) is True
+    manager.reply_lost = False
+    assert EveusUpdater.command_reply_lost.fget(fake) is False

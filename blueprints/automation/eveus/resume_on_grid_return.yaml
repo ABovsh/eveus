@@ -77,11 +77,12 @@ variables:
   no_grid: !input no_grid_threshold
   stop_entity: !input stop_switch
   one_charge_entity: !input one_charge_switch
+  # Whether the grid sensor already had a number when the run began.
+  had_reading: "{{ is_number(states(voltage)) }}"
 
 trigger_variables:
   voltage: !input voltage_sensor
   limit: !input threshold
-  no_grid: !input no_grid_threshold
   no_grid: !input no_grid_threshold
 
 triggers:
@@ -117,26 +118,35 @@ conditions:
 
 actions:
   # After a restart: wait until the grid sensor has a number and the Stop
-  # switch a state, then go on only for a Stop that is on without a grid.
-  - if:
-      - condition: template
-        value_template: "{{ trigger.id == 'started' }}"
-    then:
-      - wait_template: >-
-          {% set scale = {'V': 1, 'mV': 0.001, 'μV': 0.000001, 'µV': 0.000001, 'kV': 1000, 'MV': 1000000} %}
-          {% set unit = state_attr(voltage, 'unit_of_measurement') or 'V' %}
-          {% set raw = states(voltage) %}
-          {{ is_number(raw) and unit in scale and states(stop_entity) in ['on', 'off'] }}
-        timeout: "00:30:00"
-        continue_on_timeout: false
-      - condition: state
-        entity_id: !input stop_switch
-        state: "on"
-      - condition: template
-        value_template: >-
-          {% set scale = {'V': 1, 'mV': 0.001, 'μV': 0.000001, 'µV': 0.000001, 'kV': 1000, 'MV': 1000000} %}
-          {% set unit = state_attr(voltage, 'unit_of_measurement') or 'V' %}
-          {{ ((states(voltage) | float) * scale[unit]) | round(3) < no_grid | float }}
+  # switch a state. Other runs pass these three steps at once.
+  - wait_template: >-
+      {% set scale = {'V': 1, 'mV': 0.001, 'μV': 0.000001, 'µV': 0.000001, 'kV': 1000, 'MV': 1000000} %}
+      {% set unit = state_attr(voltage, 'unit_of_measurement') or 'V' %}
+      {{ trigger.id != 'started'
+         or is_number(states(voltage)) and unit in scale and states(stop_entity) in ['on', 'off'] }}
+    timeout: "00:30:00"
+    continue_on_timeout: false
+  # A sensor that loaded after the start must show no grid for a minute: a
+  # passing 0 while it loads is no outage.
+  - wait_template: >-
+      {% set scale = {'V': 1, 'mV': 0.001, 'μV': 0.000001, 'µV': 0.000001, 'kV': 1000, 'MV': 1000000} %}
+      {% set unit = state_attr(voltage, 'unit_of_measurement') or 'V' %}
+      {% set raw = states(voltage) %}
+      {{ trigger.id != 'started' or had_reading
+         or is_number(raw) and unit in scale and (raw | float) * scale[unit] >= no_grid | float }}
+    timeout: "00:01:00"
+    continue_on_timeout: true
+  # After a restart, only a Stop that is on without a grid goes on.
+  - condition: template
+    value_template: >-
+      {% set scale = {'V': 1, 'mV': 0.001, 'μV': 0.000001, 'µV': 0.000001, 'kV': 1000, 'MV': 1000000} %}
+      {% set unit = state_attr(voltage, 'unit_of_measurement') or 'V' %}
+      {% set raw = states(voltage) %}
+      {{ trigger.id != 'started'
+         or (had_reading or not wait.completed)
+            and is_state(stop_entity, 'on')
+            and is_number(raw) and unit in scale
+            and ((raw | float) * scale[unit]) | round(3) < no_grid | float }}
   # The One Charge switch is only a safeguard if it is the same charger's.
   - if:
       - condition: template

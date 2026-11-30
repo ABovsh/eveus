@@ -702,10 +702,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: EveusConfigEntry) -> boo
         if not isinstance(host, str):
             _create_invalid_config_issue(hass, entry, "invalid_host")
             raise ConfigEntryError("Host is not a string")
-        # An entry already at the current version never reaches migration.
-        missing = _missing_unique_id(hass, entry, host)
-        if missing is not None:
-            hass.config_entries.async_update_entry(entry, unique_id=missing)
 
         from .config_flow import _split_host_and_scheme
 
@@ -714,6 +710,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: EveusConfigEntry) -> boo
         except vol.Invalid as err:
             _create_invalid_config_issue(hass, entry, "invalid_host")
             raise ConfigEntryError(f"Invalid host: {err}") from err
+        # An entry already at the current version never reaches migration.
+        missing = _missing_unique_id(hass, entry, host)
+        if missing is not None:
+            hass.config_entries.async_update_entry(entry, unique_id=missing)
 
         from .config_flow import validate_credentials
 

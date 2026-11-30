@@ -569,7 +569,42 @@ async def test_resume_after_a_restart_follows_a_sensor_that_loads_into_an_outage
     await _state(hass, volt="unavailable", stop="on")
     await _start_home_assistant(hass, _use(RESUME_BLUEPRINT))
     await _set(hass, VOLTAGE, 0)
-    await clock.advance(hass, timedelta(minutes=1))
+    await clock.advance(hass, timedelta(minutes=2))
+    await _set(hass, VOLTAGE, 230)
+    await clock.advance(hass, JUST_OVER)
+    assert _targets(off) == [STOP]
+
+
+async def test_resume_after_a_restart_ignores_a_sensor_that_loads_with_a_passing_zero(hass, clock):
+    """A sensor that loads with a 0 and then reads the grid within the minute
+    shows no outage: an older Stop stays on."""
+    _, off = _services(hass)
+    await _state(hass, volt="unavailable", stop="on")
+    await _start_home_assistant(hass, _use(RESUME_BLUEPRINT))
+    await _set(hass, VOLTAGE, 0)
+    await clock.advance(hass, timedelta(seconds=20))
+    await _set(hass, VOLTAGE, 230)
+    await clock.advance(hass, HOLD * 2)
+    assert off == []
+
+
+async def test_resume_after_a_restart_with_a_sagging_grid_leaves_the_stop(hass, clock):
+    _, off = _services(hass)
+    await _state(hass, volt=150, stop="on")
+    await _start_home_assistant(hass, _use(RESUME_BLUEPRINT))
+    await _set(hass, VOLTAGE, 230)
+    await clock.advance(hass, HOLD * 2)
+    assert off == []
+
+
+async def test_resume_a_stop_during_the_restart_wait_starts_its_own_run(hass, clock):
+    """A Stop that comes on in an outage while the restart run still waits for
+    the sensor is lifted when the grid returns."""
+    _, off = _services(hass)
+    await _state(hass, volt="unavailable", stop="unavailable")
+    await _start_home_assistant(hass, _use(RESUME_BLUEPRINT))
+    await _set(hass, STOP, "off")
+    await _set(hass, STOP, "on")
     await _set(hass, VOLTAGE, 230)
     await clock.advance(hass, JUST_OVER)
     assert _targets(off) == [STOP]
@@ -581,7 +616,7 @@ async def test_resume_after_a_restart_follows_a_stop_switch_that_loads_on(hass, 
     await _state(hass, volt=0, stop="unavailable")
     await _start_home_assistant(hass, _use(RESUME_BLUEPRINT))
     await _set(hass, STOP, "on")
-    await clock.advance(hass, timedelta(minutes=1))
+    await clock.advance(hass, timedelta(minutes=2))
     await _set(hass, VOLTAGE, 230)
     await clock.advance(hass, JUST_OVER)
     assert _targets(off) == [STOP]
