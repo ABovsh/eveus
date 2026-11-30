@@ -13,8 +13,9 @@ blueprint:
     read "No grid below" or more (by hand, by the low-battery blueprint or by a
     SOC limit, also while the car's load pulls a weak grid down), stays on. A
     Stop turned on during an outage by hand is lifted too. After a Home
-    Assistant restart it waits until the grid sensor and the Stop Charging
-    switch have loaded.
+    Assistant restart it waits up to 30 minutes until the grid sensor and the
+    Stop Charging switch have loaded; a sensor that loads then must show no
+    grid for a minute.
     While One Charge is on, nothing is changed. This does not stop charging; for
     that, add "Eveus — stop charging when the grid is gone" or your own
     automation.

@@ -597,6 +597,29 @@ async def test_resume_after_a_restart_with_a_sagging_grid_leaves_the_stop(hass, 
     assert off == []
 
 
+async def test_resume_after_a_restart_gives_up_on_a_sensor_that_never_loads(hass, clock):
+    _, off = _services(hass)
+    await _state(hass, volt="unavailable", stop="on")
+    await _start_home_assistant(hass, _use(RESUME_BLUEPRINT))
+    await clock.advance(hass, timedelta(minutes=31))
+    await _set(hass, VOLTAGE, 0)
+    await clock.advance(hass, timedelta(minutes=2))
+    await _set(hass, VOLTAGE, 230)
+    await clock.advance(hass, HOLD * 2)
+    assert off == []
+
+
+async def test_resume_after_a_restart_reads_a_sensor_in_kilovolts(hass, clock):
+    _, off = _services(hass)
+    await _state(hass, stop="on")
+    hass.states.async_set(VOLTAGE, "0.05", {"unit_of_measurement": "kV"})
+    await _start_home_assistant(hass, _use(RESUME_BLUEPRINT))
+    hass.states.async_set(VOLTAGE, "0.23", {"unit_of_measurement": "kV"})
+    await _settle(hass)
+    await clock.advance(hass, JUST_OVER)
+    assert _targets(off) == [STOP]
+
+
 async def test_resume_a_stop_during_the_restart_wait_starts_its_own_run(hass, clock):
     """A Stop that comes on in an outage while the restart run still waits for
     the sensor is lifted when the grid returns."""
