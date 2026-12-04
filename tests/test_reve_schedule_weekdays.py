@@ -530,6 +530,17 @@ def test_the_card_sends_one_day_and_hears_the_days_the_charger_now_has() -> None
     connection.send_result.assert_called_once_with(9, {"weekdays": [1, 2, 5]})
 
 
+@pytest.mark.parametrize("schedules", [(), ({"weekdays": [0]},)])
+def test_a_written_day_whose_schedule_cannot_be_read_back_names_no_days(schedules) -> None:
+    # The write went through, but the settings read is too old to stand (or
+    # has no such schedule): an empty list would wipe the card's days.
+    updater = _fake_updater()
+    updater.reve_schedules = lambda: schedules
+    connection = _weekdays(updater, weekday=5, on=True)
+    assert updater.sent == [("sh2Weekdays", reve.WeekdayChange(5, True))]
+    connection.send_result.assert_called_once_with(9, {})
+
+
 def test_the_days_command_schema_is_a_plain_mapping() -> None:
     # Home Assistant 2026.10 builds the message schema from a dict: a wrapped
     # validator (vol.All) breaks the integration's import there.

@@ -443,8 +443,12 @@ async def _async_reve_schedule_weekdays(
         # The days the charger holds now, after the write merged them with its own.
         schedules = updater.reve_schedules() or ()
         slot = int(msg["schedule"])
-        if len(schedules) >= slot:
-            days = list(schedules[slot - 1]["weekdays"])
+        if len(schedules) < slot:
+            # Written, but the settings read is too old to stand: name no days, so the
+            # card keeps the ones it asked for rather than an empty list.
+            connection.send_result(msg["id"], {})
+            return
+        days = list(schedules[slot - 1]["weekdays"])
     connection.send_result(msg["id"], {"weekdays": days})
 
 

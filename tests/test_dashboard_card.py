@@ -386,3 +386,29 @@ def test_disabled_entities_are_not_offered_to_the_card():
     ]}
     _, result = _run_ws(_ws_hass(["e1"]), registry).send_result.call_args[0]
     assert result["entities"] == {"state": "sensor.state", "current": "sensor.current"}
+
+
+def test_the_ukrainian_card_names_entities_by_their_ukrainian_names():
+    """A Ukrainian text in the card calls an entity what Home Assistant calls it in
+    Ukrainian: "Цільовий SOC", not "Target SOC" (rc 2026-12-04). English names
+    that only key a translation map (``'Schedule 1 Limit': ...``) are not texts."""
+    import json
+    import re
+
+    translations = CARD.parent.parent / "translations"
+    english = json.loads((translations / "en.json").read_text(encoding="utf-8"))["entity"]
+    ukrainian = json.loads((translations / "uk.json").read_text(encoding="utf-8"))["entity"]
+    names = {
+        entry["name"]
+        for platform, entities in english.items()
+        for key, entry in entities.items()
+        if entry.get("name")
+        and len(entry["name"].split()) > 1
+        and ukrainian.get(platform, {}).get(key, {}).get("name") not in (None, entry["name"])
+    }
+    source = CARD.read_text(encoding="utf-8")
+    start = source.index("\n  uk: {", source.index("const I18N"))
+    block = source[start:source.index("\n};", start)]
+    texts = re.sub(r"'[^']*'\s*:", "", block)
+    assert names, "no entity names to check"
+    assert sorted(name for name in names if name in texts) == []

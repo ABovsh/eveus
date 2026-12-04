@@ -1434,7 +1434,7 @@ test('SOC limit below Target SOC 20 %: the toggle is disabled and says from what
   const on=setupAll({sections:['limits'],over:{target_soc:['number.tsoc',5,{min:0,max:100,step:5,unit_of_measurement:'%'}]}}).html();
   assert.doesNotMatch(on,/data-limit-toggle="limit_soc_enabled"[^>]*disabled/);
   const uk=setupAll({sections:['limits'],locale:'uk',over:{limit_soc_enabled:['switch.socen','off'],target_soc:['number.tsoc',0,{min:0,max:100,step:5,unit_of_measurement:'%'}]}}).html();
-  assert.match(uk,/title="SOC-ліміт працює від Target SOC 20 %"/);
+  assert.match(uk,/title="Ліміт SOC працює від Цільового SOC 20 %"/);
 });
 test('limits that are off read as off: dim values, a "none on" note, and no Disable all to press',()=>{
   const off=setupAll({sections:['limits'],over:{limit_soc_enabled:['switch.socen','off']}});
@@ -2135,7 +2135,7 @@ test('REVE idle: the charger limits are locked, Target SOC is not, and a note sa
   assert.match(h, IDLE_NOTE);
   for (const key of ['limit_energy', 'limit_time', 'limit_cost']) assert.ok(LOCKED(h, key), key);
   assert.doesNotMatch(h, /data-limit-toggle="limit_soc_enabled"[^>]*disabled|data-limit-step="target_soc"[^>]*disabled/, 'Target SOC is stopped by Home Assistant');
-  assert.match(setupAll({sections:['limits'], charging:false, locale:'uk', over:{...MANUAL('off'), ...ENERGY_OFF, limit_soc_enabled:['switch.socen','off']}}).html(), /REVE зберігає ліміти енергії, часу й вартості лише для поточного заряджання: змінюйте їх, поки авто заряджається або коли заряджання зупинив ліміт. Target SOC діє завжди/);
+  assert.match(setupAll({sections:['limits'], charging:false, locale:'uk', over:{...MANUAL('off'), ...ENERGY_OFF, limit_soc_enabled:['switch.socen','off']}}).html(), /REVE зберігає ліміти енергії, часу й вартості лише для поточного заряджання: змінюйте їх, поки авто заряджається або коли заряджання зупинив ліміт. Цільовий SOC діє завжди/);
 });
 test('Target SOC in Limits and Advanced controls: a tap opens only the editor that was tapped', () => {
   for (const [scope, before] of [['limits', true], ['controls', false]]) {
