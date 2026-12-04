@@ -351,3 +351,102 @@ def test_the_updater_reports_the_command_managers_lost_reply() -> None:
     assert EveusUpdater.command_reply_lost.fget(fake) is True
     manager.reply_lost = False
     assert EveusUpdater.command_reply_lost.fget(fake) is False
+
+
+# C1: a latch must not outlive its plug-in when the unplug went unseen. REVE's
+# session clock runs on through a Stop (live 2026-12-04: 105 s of Stop, +105 s),
+# so after a gap in the samples it must have advanced by the time that passed.
+
+
+@pytest.fixture
+def _wall(monkeypatch: pytest.MonkeyPatch):
+    now = [1_000_000.0]
+    monkeypatch.setattr(soc_limit, "_wall_clock", lambda: now[0])
+    return now
+
+
+def _reve(updater):
+    updater.firmware_family = soc_limit.FAMILY_REVE
+    return updater
+
+
+def test_c1_a_new_plug_in_during_an_outage_is_stopped_on_reve(_wall):
+    updater = _reve(_with_entry(_updater(state=4, session_energy=30.0, ev=0)))
+    updater.data["sessionTime"] = 600
+    ctrl, scheduled, _ = _stopped_and_latched(updater)
+    # Two hours without a reading; meanwhile another plug-in charged further
+    # than the last one, so neither counter went down.
+    _wall[0] += 7200
+    updater.data = {**updater.data, "evseEnabled": 0, "sessionEnergy": 34.0, "sessionTime": 900}
+    ctrl.process()
+    assert ctrl._confirmed_target is None
+    assert updater.send_command.await_count == 2
+
+
+def test_c1_the_same_plug_in_after_an_outage_keeps_the_latch_on_reve(_wall):
+    updater = _reve(_with_entry(_updater(state=4, session_energy=30.0, ev=0)))
+    updater.data["sessionTime"] = 600
+    ctrl, scheduled, _ = _stopped_and_latched(updater)
+    _wall[0] += 7200
+    updater.data = {**updater.data, "evseEnabled": 0, "sessionEnergy": 34.0, "sessionTime": 600 + 7200}
+    ctrl.process()
+    assert ctrl._confirmed_target == 80
+    assert updater.send_command.await_count == 1
+
+
+def test_c1_short_gaps_are_left_to_the_counters(_wall):
+    updater = _reve(_with_entry(_updater(state=4, session_energy=30.0, ev=0)))
+    updater.data["sessionTime"] = 600
+    ctrl, scheduled, _ = _stopped_and_latched(updater)
+    _wall[0] += 240  # a few missed polls; the session clock is not checked
+    updater.data = {**updater.data, "evseEnabled": 0, "sessionEnergy": 31.0, "sessionTime": 620}
+    ctrl.process()
+    assert ctrl._confirmed_target == 80
+
+
+def test_c1_classic_chargers_keep_the_latch(_wall):
+    """Whether a classic charger's clock runs through a Stop is not known."""
+    updater = _with_entry(_updater(state=4, session_energy=30.0, ev=0))
+    updater.data["sessionTime"] = 600
+    ctrl, scheduled, _ = _stopped_and_latched(updater)
+    _wall[0] += 7200
+    updater.data = {**updater.data, "evseEnabled": 0, "sessionEnergy": 34.0, "sessionTime": 900}
+    ctrl.process()
+    assert ctrl._confirmed_target == 80
+    assert updater.send_command.await_count == 1
+
+
+def test_c1_a_new_plug_in_while_home_assistant_was_down_is_stopped_on_reve(_wall):
+    updater = _reve(_with_entry(_updater(state=4, session_energy=30.0, ev=0)))
+    updater.data["sessionTime"] = 600
+    ctrl, _, _ = _stopped_and_latched(updater)
+    asyncio.run(ctrl.async_shutdown())
+    _wall[0] += 7200
+    updater.data = {**updater.data, "evseEnabled": 0, "sessionEnergy": 34.0, "sessionTime": 900}
+    new, scheduled, _ = _reloaded(updater)
+    new.process()
+    assert new._confirmed_target is None
+    assert updater.send_command.await_count == 2  # the first plug-in's, then this one's
+
+
+def test_c1_the_same_plug_in_after_a_restart_keeps_the_latch_on_reve(_wall):
+    updater = _reve(_with_entry(_updater(state=4, session_energy=30.0, ev=0)))
+    updater.data["sessionTime"] = 600
+    ctrl, _, _ = _stopped_and_latched(updater)
+    asyncio.run(ctrl.async_shutdown())
+    _wall[0] += 7200
+    updater.data = {**updater.data, "evseEnabled": 0, "sessionEnergy": 34.0, "sessionTime": 600 + 7190}
+    new, scheduled, _ = _reloaded(updater)
+    new.process()
+    assert new._confirmed_target == 80
+    assert updater.send_command.await_count == 1
+
+
+def test_c1_a_latch_stored_before_the_clock_stamp_is_kept(_wall):
+    """A latch written by the previous version has no stamp: no check."""
+    updater = _reve(_with_entry(_updater(state=4, session_energy=30.0, ev=0)))
+    _SharedStore.files["eveus_soc_limit_e1"] = {"target": 80, "energy": 30.0, "session_time": 600}
+    updater.data = {**updater.data, "evseEnabled": 0, "sessionEnergy": 34.0, "sessionTime": 900}
+    new, scheduled, _ = _reloaded(updater)
+    new.process()
+    assert new._confirmed_target == 80

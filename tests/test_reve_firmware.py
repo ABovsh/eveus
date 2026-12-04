@@ -1512,7 +1512,7 @@ def test_reve_cloud_sensor_reports_whether_the_station_reaches_its_cloud(
     assert cloud.is_on is True
     assert cloud.entity_category == "diagnostic"
     assert cloud.device_class == "connectivity"
-    assert cloud.entity_registry_enabled_default is True
+    assert cloud.entity_registry_enabled_default is False
 
     charger.station["isServerConnected"] = False
     now[0] += 30

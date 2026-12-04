@@ -102,7 +102,8 @@ def test_unusable_stored_counters_are_dropped_but_the_latch_survives(bad):
     assert ctrl._pending_session_time is None
 
 
-def test_the_persisted_latch_carries_target_energy_and_session_clock():
+def test_the_persisted_latch_carries_target_energy_and_session_clock(monkeypatch):
+    monkeypatch.setattr(soc_limit, "_wall_clock", lambda: 1_000_000.0)
     updater = _entry(_updater(state=4, session_energy=30.0, ev=0))
     updater.data["sessionTime"] = 600
     ctrl, _, events = _make(_calc(target=80), updater)
@@ -117,6 +118,7 @@ def test_the_persisted_latch_carries_target_energy_and_session_clock():
         "target": 80,
         "energy": 30.0,
         "session_time": 600,
+        "session_time_at": 1_000_000.0,
     }
 
 

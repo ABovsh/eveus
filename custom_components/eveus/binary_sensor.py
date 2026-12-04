@@ -174,8 +174,8 @@ class EveusReveCloudBinarySensor(WriteOnChangeMixin, BaseEveusEntity, BinarySens
     """Whether a REVE station reaches its cloud server (``isServerConnected``).
 
     The Wi-Fi module's outages begin with this link dropping; the reconnect
-    then exhausts its memory (live 2026-12-04). It changes a few times a day,
-    so it is enabled and kept in history next to the REVE memory sensors.
+    then exhausts its memory (live 2026-12-04). Disabled by default, like the
+    REVE memory sensors it is read next to: nobody needs it to charge.
     Unavailable while a ``/main`` poll or older firmware leaves no reading.
     Created only for REVE.
     """
@@ -183,6 +183,7 @@ class EveusReveCloudBinarySensor(WriteOnChangeMixin, BaseEveusEntity, BinarySens
     ENTITY_NAME = "REVE Cloud"
     _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
     _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
     _attr_icon = "mdi:cloud-outline"
 
     def __init__(self, updater, device_number: int = 1) -> None:

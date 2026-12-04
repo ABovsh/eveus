@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
+import time
 from typing import Any, Final
 
 from homeassistant.core import HomeAssistant
@@ -34,6 +35,19 @@ EVENT_SOC_LIMIT_REACHED = "eveus_soc_limit_reached"
 # A drop in ``sessionEnergy`` larger than this (kWh) means the session counter
 # reset — i.e. a new charging session — rather than in-session jitter.
 _SESSION_RESET_EPS_KWH = 0.5
+# C1: REVE's session clock (GraphQL ``sessionTime``) runs on through a Stop
+# (live 2026-12-04: 105 s of Stop, +105 s), so after a gap in the samples it
+# must have advanced by the time that passed, or the plug-in changed unseen.
+# Checked only across a gap (Home Assistant down, the charger offline), not
+# between regular polls, and only on REVE: whether a classic charger's clock,
+# or REVE's in a pause the car makes, runs on is not known.
+_CLOCK_CHECK_GAP_S = 300.0
+_CLOCK_SLACK_S = 120.0
+_CLOCK_SLACK_RATIO = 0.05
+
+
+def _wall_clock() -> float:
+    return time.time()
 
 SOC_LIMIT_STORE_VERSION: Final = 1
 
@@ -106,6 +120,8 @@ class SocLimitController:
         # session that happens to drop ``sessionEnergy`` by less than the reset
         # epsilon (e.g. 0.4 -> 0.1 kWh) is still caught by its clock resetting.
         self._pending_session_time: float | None = None
+        # When ``_pending_session_time`` was read (epoch seconds), for C1.
+        self._session_time_at: float | None = None
         # A monotonically increasing "attempt epoch". Each re-arm bumps it so an
         # in-flight _stop() spawned in an older epoch (the switch was toggled or
         # the session changed while its Stop command was awaiting) can neither
@@ -155,6 +171,7 @@ class SocLimitController:
         self._confirmed_target = target
         self._pending_energy = _stored_number(data.get("energy"))
         self._pending_session_time = _stored_number(data.get("session_time"))
+        self._session_time_at = _stored_number(data.get("session_time_at"))
 
     def note_limits_suspended(self, suspended: bool) -> None:
         """Remember a "Disable limits" write the charger has just accepted."""
@@ -178,6 +195,7 @@ class SocLimitController:
                     "target": self._confirmed_target,
                     "energy": self._pending_energy,
                     "session_time": self._pending_session_time,
+                    "session_time_at": self._session_time_at,
                 }
             )
         )
@@ -228,6 +246,7 @@ class SocLimitController:
         if self._confirmed_target is None:
             self._pending_energy = None
             self._pending_session_time = None
+            self._session_time_at = None
 
     @property
     def enabled(self) -> bool:
@@ -305,7 +324,7 @@ class SocLimitController:
                 and session_time is not None
                 and session_time < self._pending_session_time
             )
-            if energy_reset or time_reset:
+            if energy_reset or time_reset or self._clock_fell_behind(session_time):
                 self._rearm()
         target = self._calc.target_soc
         # Attributable, causal confirmation: we issue Stop only while the charger
@@ -337,6 +356,7 @@ class SocLimitController:
                 self._pending_energy = energy
             if session_time is not None:
                 self._pending_session_time = session_time
+                self._session_time_at = _wall_clock()
         if plugged is False:
             if (
                 self._confirmed_target is not None
@@ -394,6 +414,22 @@ class SocLimitController:
         self._stop_task = self._hass.async_create_task(
             self._stop(generation, round(current), target, energy, session_time)
         )
+
+    def _clock_fell_behind(self, session_time: float | None) -> bool:
+        """Whether REVE's session clock advanced less, across a gap in the
+        samples, than the time that passed: the plug-in changed unseen (C1)."""
+        if (
+            not self._no_master
+            or session_time is None
+            or self._pending_session_time is None
+            or self._session_time_at is None
+        ):
+            return False
+        elapsed = _wall_clock() - self._session_time_at
+        if elapsed <= _CLOCK_CHECK_GAP_S:
+            return False
+        slack = _CLOCK_SLACK_S + _CLOCK_SLACK_RATIO * elapsed
+        return session_time - self._pending_session_time < elapsed - slack
 
     def _stop_still_due(self, generation: int) -> bool:
         """Whether this Stop may still be transmitted, checked at the wire.
@@ -494,6 +530,7 @@ class SocLimitController:
             self._pending_energy = energy
             if session_time is not None or self._confirmed_target is None:
                 self._pending_session_time = session_time
+                self._session_time_at = None if session_time is None else _wall_clock()
         # process() only checked suspendLimits when it scheduled this task; a
         # poll that toggled "Disable limits" on while this task was queued
         # would otherwise never be re-consulted, and the command below would

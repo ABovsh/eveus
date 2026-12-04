@@ -4,7 +4,7 @@
 
 ### ✨ New
 
-- **REVE Cloud** (diagnostic, REVE only) shows whether the charger reaches its cloud server. On REVE_PLUS 1.0.5 the charger's Wi-Fi outages began with this link dropping, so its history next to the REVE memory sensors shows what came first.
+- **REVE Cloud** (diagnostic, REVE only, disabled by default) shows whether the charger reaches its cloud server. On REVE_PLUS 1.0.5 the charger's Wi-Fi outages began with this link dropping, so its history next to the REVE memory sensors shows what came first.
 
 ### 🔧 Changed
 
@@ -27,6 +27,8 @@
 - **Initial SOC: a value typed before the car was plugged in kept the car sensor from being read.** The car sensor is now read at every plug-in; the typed value is used only if the car sensor gives no reading.
 
 #### REVE
+
+- **A charge plugged in while Home Assistant or the charger was offline could run past Target SOC** when the earlier plug-in had already stopped at that target and neither session counter went down. The charger's session clock, which runs on through a Stop, now tells such a plug-in apart.
 
 - **Stop Charging and One Charge could undo each other, because REVE keeps both in one setting.** Stop Charging now always outranks One Charge: One Charge turned on during a stop starts the charge when the stop is turned off. Turning either off keeps the other, does not undo a Pause made in the charger's app, and leaves manual mode only when the charger is in it.
 - **Stop Charging and One Charge became unavailable when schedules and tariffs could not be read**, and the SOC limit then could not stop. They now follow every reading of the charger.
