@@ -578,6 +578,15 @@ def test_diagnostics_show_the_station_memory_and_uptime(monkeypatch: pytest.Monk
         assert (field,) not in reve._EXPECTED_PATHS
 
 
+def test_diagnostics_show_whether_the_station_reaches_its_cloud(monkeypatch: pytest.MonkeyPatch) -> None:
+    charger, updater = _known(monkeypatch)
+    charger.station["isServerConnected"] = False
+    asyncio.run(updater._async_update_data())
+    assert updater.reve_diagnostics()["station"]["server_connected"] is False
+    assert "isServerConnected" in reve.MEASUREMENTS_QUERY
+    assert ("isServerConnected",) not in reve._EXPECTED_PATHS
+
+
 def test_diagnostics_station_is_empty_on_firmware_without_it(monkeypatch: pytest.MonkeyPatch) -> None:
     charger, updater = _known(monkeypatch)
     charger.station["heapFreeSize"] = "x"

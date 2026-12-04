@@ -170,6 +170,45 @@ class EveusReveApiBinarySensor(WriteOnChangeMixin, BaseEveusEntity, BinarySensor
         self._write_if_changed(self.is_on)
 
 
+class EveusReveCloudBinarySensor(WriteOnChangeMixin, BaseEveusEntity, BinarySensorEntity):
+    """Whether a REVE station reaches its cloud server (``isServerConnected``).
+
+    The Wi-Fi module's outages begin with this link dropping; the reconnect
+    then exhausts its memory (live 2026-12-04). It changes a few times a day,
+    so it is enabled and kept in history next to the REVE memory sensors.
+    Unavailable while a ``/main`` poll or older firmware leaves no reading.
+    Created only for REVE.
+    """
+
+    ENTITY_NAME = "REVE Cloud"
+    _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_icon = "mdi:cloud-outline"
+
+    def __init__(self, updater, device_number: int = 1) -> None:
+        super().__init__(updater, device_number)
+        self._init_write_on_change()
+
+    def _reading(self) -> bool | None:
+        return self._updater.reve_station_system.get("server_connected")
+
+    @property
+    def available(self) -> bool:
+        return super().available and self._reading() is not None
+
+    @property
+    def is_on(self) -> bool | None:
+        if not self.available:
+            return None
+        return self._reading()
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        self._maybe_finalize_device_info()
+        self._update_availability_state()
+        self._write_if_changed((self.available, self.is_on))
+
+
 class EveusManualModeBinarySensor(WriteOnChangeMixin, BaseEveusEntity, BinarySensorEntity):
     """Whether a REVE station is in manual mode.
 
@@ -259,6 +298,7 @@ async def async_setup_entry(
             [
                 EveusReveApiBinarySensor(updater, device_number),
                 EveusManualModeBinarySensor(updater, device_number),
+                EveusReveCloudBinarySensor(updater, device_number),
             ]
         )
 

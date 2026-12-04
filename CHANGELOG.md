@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### ✨ New
+
+- **REVE Cloud** (diagnostic, REVE only) shows whether the charger reaches its cloud server. On REVE_PLUS 1.0.5 the charger's Wi-Fi outages began with this link dropping, so its history next to the REVE memory sensors shows what came first.
+
 ### 🔧 Changed
 
 - **The SOC limit works from a Target SOC of 20 %.** Below 20 % it stopped a charge as soon as it began, and at 0 % it never stopped one. A Target SOC set below 20 % now turns **Limit: SOC enabled** off, with the reason in the logbook, also after a restart. Turning the limit on below 20 % is refused, and the card's toggle is unavailable until Target SOC is 20 % or more. Raising Target SOC again does not turn the limit back on. Target SOC still takes 0–100 %, and the forecasts read "Target reached" for a target already met.

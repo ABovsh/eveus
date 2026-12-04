@@ -230,8 +230,12 @@ _STATION_SYSTEM: Final[tuple[tuple[str, str], ...]] = (
     ("heapTotalSize", "heap_total"),
 )
 _UPTIME: Final = "stationUptimeMs"
+# Whether the station reaches its cloud server. Every Wi-Fi module outage seen
+# on REVE_PLUS 1.0.5 (2026-12-04) began with this turning false while Wi-Fi and
+# the local API were still fine; memory ran out during the reconnect.
+_SERVER_CONNECTED: Final = "isServerConnected"
 _STATION_SYSTEM_FIELDS: Final = (
-    _MANUAL_CONTROL, *(field for field, _key in _STATION_SYSTEM), _UPTIME
+    _MANUAL_CONTROL, *(field for field, _key in _STATION_SYSTEM), _UPTIME, _SERVER_CONNECTED
 )
 
 # Once a charger is known to be REVE, every poll reads its measurements with
@@ -798,6 +802,9 @@ def _station_system(station: Mapping[str, Any]) -> dict[str, Any]:
     flag = station.get(_MANUAL_CONTROL)
     if isinstance(flag, bool):
         system["manual_control"] = flag
+    server = station.get(_SERVER_CONNECTED)
+    if isinstance(server, bool):
+        system["server_connected"] = server
     return system
 
 

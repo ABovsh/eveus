@@ -329,6 +329,9 @@
       "reve_api": {
         "name": "API REVE"
       },
+      "reve_cloud": {
+        "name": "REVE: хмара"
+      },
       "manual_mode": {
         "name": "Ручний режим"
       }

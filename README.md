@@ -283,6 +283,10 @@ The SOC limit works from a Target SOC of 20 %. A Target SOC set below 20 %
 turns it off and the logbook says why; turning it on below 20 % is refused. It
 stays off when Target SOC is raised again.
 
+A SOC stop is a Stop Charging sent by Home Assistant, so **Not Charging
+Reason** shows `Stopped by User` and `eveus_charging_finished` carries
+`reason: stopped`. The `eveus_soc_limit_reached` event marks it as a SOC stop.
+
 ### Filling Initial SOC from your car (optional)
 
 In Advanced mode, **Initial SOC** can be filled from your car's battery sensor
@@ -622,6 +626,7 @@ The **Manual Mode** sensor shows the mode the charger reports, and the card show
 - **Primary Rate Cost** is REVE's base price; **Rate 2** and **Rate 3** are its first two rates. **Active Rate Cost** is the price in effect now, as the charger reports it. Its `rate_name` attribute is the rate's name in the app. The third and fourth rates have no entities of their own, but **Active Rate Cost** shows their price while they are in effect.
 - **Cost to Target SOC** follows the hours of the first two rates and of the schedules, not their days of the week. Before the charge starts, if a schedule runs on some days only, or a third or later schedule is enabled, it uses the price in effect now.
 - **REVE API** (diagnostic) shows whether REVE's interface answers; it turns off after two failed reads in a row, or after the first one if it has not answered since Home Assistant started. The interface sometimes stops answering for a few minutes. Meanwhile readings come from the older `/main` page, schedules and tariffs keep their last values, and changing a setting fails with "REVE interface is not answering".
+- **REVE Cloud** (diagnostic) shows whether the charger reaches its cloud server. On REVE_PLUS 1.0.5 the charger's Wi-Fi outages began with this link dropping, so its history next to the REVE memory sensors shows what came first. It is unavailable while readings come from `/main`.
 - During such an outage the session readings are the last ones read, for up to five minutes, and then left out; after an unplug and replug they are left out at once. Readings held this way never fill **Initial SOC** from the car or trigger the SOC limit.
 - REVE schedules have no energy limit, so **Schedule 1 Energy limit**, **Schedule 2 Energy limit** and their switches are not created.
 - **Leakage Current** on REVE_PLUS 1.0.5 with controller GRM070A-R3.05.7 shows the leakage in whole mA, as the charger's display shows it. It is for information only: no notice or colour comes from it, and the charger's own leakage protection stays the alarm. On other REVE versions it stays unavailable. **Leakage Current Peak** and **OCPP Connected** stay unavailable on REVE.
@@ -722,6 +727,7 @@ no long-term statistics.
 | `binary_sensor.eveus_ev_charger_session_active` | Charging session is active or paused |
 | `binary_sensor.eveus_ev_charger_ocpp_connected` | Reported OCPP connection state (diagnostic) |
 | `binary_sensor.eveus_ev_charger_reve_api` | Whether the charger's REVE interface answers (diagnostic; REVE firmware only) |
+| `binary_sensor.eveus_ev_charger_reve_cloud` | Whether the charger reaches its cloud server (diagnostic; REVE firmware only) |
 | `binary_sensor.eveus_ev_charger_manual_mode` | On while the charger is in [manual mode](#manual-mode) and ignores its schedules and limits (REVE firmware only) |
 | `number.eveus_ev_charger_charging_current` | Current limit (A); bounds depend on the charger model |
 | `number.eveus_ev_charger_limit_time` | **Limit: Time** session limit (min) |

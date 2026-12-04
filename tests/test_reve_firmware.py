@@ -1491,3 +1491,50 @@ def test_reve_is_known_while_its_first_graphql_read_is_in_flight(
     charger.post = _record
     asyncio.run(updater._async_update_data())
     assert seen and all(route is not None for route in seen)
+
+
+def test_reve_cloud_sensor_reports_whether_the_station_reaches_its_cloud(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every REVE outage on 04.12 began with ``isServerConnected`` false;
+    the sensor shows it next to the station's memory."""
+    now = _clock(monkeypatch)
+    charger = _Charger(_reve_main())
+    charger.station["isServerConnected"] = True
+    updater = _updater(monkeypatch, charger)
+    asyncio.run(updater._async_update_data())
+    added, _ = _binary_setup(updater)
+    cloud = next(e for e in added if e.unique_id == "eveus_reve_cloud")
+    disable_state_writes(cloud)
+    cloud._maybe_finalize_device_info = lambda: None
+
+    assert cloud.available is True
+    assert cloud.is_on is True
+    assert cloud.entity_category == "diagnostic"
+    assert cloud.device_class == "connectivity"
+    assert cloud.entity_registry_enabled_default is True
+
+    charger.station["isServerConnected"] = False
+    now[0] += 30
+    asyncio.run(updater._async_update_data())
+    assert cloud.is_on is False
+
+
+def test_reve_cloud_sensor_is_unavailable_without_the_field(monkeypatch: pytest.MonkeyPatch) -> None:
+    charger = _Charger(_reve_main())
+    charger.station.pop("isServerConnected", None)
+    updater = _updater(monkeypatch, charger)
+    asyncio.run(updater._async_update_data())
+    added, _ = _binary_setup(updater)
+    cloud = next(e for e in added if e.unique_id == "eveus_reve_cloud")
+    cloud._maybe_finalize_device_info = lambda: None
+    assert cloud.available is False
+    assert cloud.is_on is None
+
+
+def test_classic_chargers_get_no_reve_cloud_sensor(monkeypatch: pytest.MonkeyPatch) -> None:
+    charger = _Charger(_classic_main())
+    updater = _updater(monkeypatch, charger)
+    asyncio.run(updater._async_update_data())
+    added, _ = _binary_setup(updater)
+    assert "eveus_reve_cloud" not in {e.unique_id for e in added}
