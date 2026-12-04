@@ -463,3 +463,26 @@ async def test_cached_stop_cannot_latch_manual_mode_after_main_replug(monkeypatc
     await updater._async_update_data()
     assert not updater.reve_manual_mode, "the previous session's Stop latched Manual Mode again"
     assert updater.command_refusal("energyLimit") is None
+
+
+def test_stop_and_one_charge_without_a_car_leave_the_manual_mode_they_started(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """F087: on REVE_PLUS 1.0.5 a Stop with no car plugged in puts the station
+    in manual mode (live 28.11). Turning Stop and One Charge off again must tell
+    it to leave, although Home Assistant's latch says nothing while unplugged."""
+    charger, updater = _known(monkeypatch)
+    charger.station["stationState"] = 1  # Standby: no car
+    asyncio.run(updater._async_update_data())
+    charger.calls.clear()
+
+    assert _send(updater, "evseEnabled", 1) is True
+    charger.station["chargingManualControl"] = True  # what the station did
+    asyncio.run(updater._async_update_data())
+    assert _send(updater, "oneCharge", 1) is True
+    assert _send(updater, "oneCharge", 0) is True
+    charger.calls.clear()
+
+    assert _send(updater, "evseEnabled", 0) is True
+
+    assert _inputs(charger) == [{"chargingCommand": 1}, {"chargingManualControl": False}]
