@@ -4,7 +4,7 @@
 
 ### ✨ New
 
-- **REVE Cloud** (diagnostic, REVE only, disabled by default) shows whether the charger reaches its cloud server. On REVE_PLUS 1.0.5 the charger's Wi-Fi outages began with this link dropping, so its history next to the REVE memory sensors shows what came first.
+- **REVE Cloud** (diagnostic, REVE only, disabled by default) shows whether the charger is connected to its cloud server, to help diagnose connection problems.
 
 ### 🔧 Changed
 
