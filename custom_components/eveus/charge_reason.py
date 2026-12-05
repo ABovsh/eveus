@@ -66,6 +66,11 @@ SUBSTATE_REASONS: Final[Dict[int, str]] = {
 
 _SUBSTATE_ACTIVATION: Final[int] = 9
 
+# States in which REVE's subState 9 with a schedule on is the schedule holding
+# the car: 3 when plugged in outside the window (18.10), 5 when the window
+# closes mid-charge (live 05.12 07:01, 4/0 -> 5/9 at 64 %).
+REVE_SCHEDULE_WAIT_STATES: Final[frozenset[int]] = frozenset({3, 5})
+
 # The finish-event reason for a stop the charger made on its own settings. Any
 # other reason keeps the state-derived FINISHED_REASONS value it always had.
 SUBSTATE_FINISH_REASONS: Final[Dict[str, str]] = {

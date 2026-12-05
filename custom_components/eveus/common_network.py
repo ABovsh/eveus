@@ -59,7 +59,7 @@ from .const import (
     SESSION_ACTIVE_STATES,
 )
 from ._payload import PayloadError, validate_main_payload
-from .charge_reason import finish_reason, reached_limit
+from .charge_reason import REVE_SCHEDULE_WAIT_STATES, finish_reason, reached_limit
 from .client import UPDATE_TIMEOUT_OBJ, basic_auth, fetch_json
 from .reve import (
     FAMILY_CLASSIC,
@@ -1532,7 +1532,7 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
                                 if self._reve_seen or is_reve_payload(new_data)
                                 else None
                             ),
-                            schedule_waiting=state == 3 and self._reve_schedule_on(new_data),
+                            schedule_waiting=state in REVE_SCHEDULE_WAIT_STATES and self._reve_schedule_on(new_data),
                         ),
                         "session_energy_kwh": _final(
                             snapshot, new_data, "sessionEnergy", float, MAX_ENERGY_KWH

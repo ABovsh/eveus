@@ -28,7 +28,12 @@ from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.restore_state import ExtraStoredData
 from homeassistant.util import dt as dt_util
 
-from .charge_reason import NOT_CHARGING_REASON_OPTIONS, not_charging_reason, reached_limit
+from .charge_reason import (
+    NOT_CHARGING_REASON_OPTIONS,
+    REVE_SCHEDULE_WAIT_STATES as _REVE_SCHEDULE_WAIT_STATES,
+    not_charging_reason,
+    reached_limit,
+)
 from .reve import FAMILY_CLASSIC, FAMILY_REVE
 from .common_base import EveusSensorBase
 from .const import (
@@ -803,7 +808,7 @@ def get_not_charging_reason(updater, hass) -> Optional[str]:
         completed=getattr(updater, "charge_completed", False),  # pragma: no mutate - False and None are equally falsy; only read for truthiness
         stopped=_read_int(updater, "evseEnabled") == 1,
         limit_reached=reached_limit(updater.snapshot.get) if reve else None,
-        schedule_waiting=reve and state == 3 and _a_reve_schedule_is_on(updater),
+        schedule_waiting=reve and state in _REVE_SCHEDULE_WAIT_STATES and _a_reve_schedule_is_on(updater),
     )
 
 

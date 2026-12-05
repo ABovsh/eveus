@@ -331,14 +331,25 @@ def test_public_session_event_rejects_oversized_integer(sensor_class, value):
     assert sensor.native_value is None
 
 
-def _reve_finish(closing: dict) -> list[dict]:
+def _reve_finish(closing: dict, *, state: int = 3) -> list[dict]:
     hass = _Hass()
     updater = _updater(hass)
     updater._reve_seen = True
     updater._modern_firmware_seen = True
     updater._record_success(0.05, {"state": 4, "subState": 0})
-    updater._record_success(0.05, {"state": 3, "subState": 9, **closing})
+    updater._record_success(0.05, {"state": state, "subState": 9, **closing})
     return _finished_events(hass)
+
+
+@pytest.mark.parametrize(("closing", "reason"), [
+    ({"sh1Enabled": 1}, "schedule"),
+    ({"sh1Enabled": 1, "evseEnabled": 1}, "stopped"),
+    ({"sh1Enabled": 0, "sh2Enabled": 0}, "complete"),
+])
+def test_reve_schedule_window_closing_into_5_9_finishes_with_reason_schedule(closing, reason) -> None:
+    # Live 05.12 07:01: the window closed mid-charge and REVE went 4/0 -> 5/9.
+    events = _reve_finish(closing, state=5)
+    assert [event["reason"] for event in events] == [reason]
 
 
 def test_reve_schedule_window_closing_finishes_with_reason_schedule() -> None:

@@ -28,6 +28,7 @@
 
 #### REVE
 
+- **A schedule window that closed mid-charge read Charge Complete with Waiting for Activation**, and `eveus_charging_finished` and Last Session said `complete`. REVE reports that stop as Charge Complete rather than Connected; Not Charging Reason now reads Waiting for Schedule and the event says `schedule`.
 - **A charge plugged in while Home Assistant or the charger was offline could run past Target SOC** when the earlier plug-in had already stopped at that target and neither session counter went down. The charger's session clock, which runs on through a Stop, now tells such a plug-in apart.
 
 - **Stop Charging and One Charge could undo each other, because REVE keeps both in one setting.** Stop Charging now always outranks One Charge: One Charge turned on during a stop starts the charge when the stop is turned off. Turning either off keeps the other, does not undo a Pause made in the charger's app, and leaves manual mode only when the charger is in it.

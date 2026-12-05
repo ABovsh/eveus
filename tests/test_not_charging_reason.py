@@ -340,6 +340,22 @@ def test_reve_plugged_in_outside_a_schedule_waits_for_it(payload, expected):
     assert get_not_charging_reason(_reve(state=3, subState=9, **payload), None) == expected
 
 
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        # Live 05.12 07:01: the window closed mid-charge at 64 % and REVE went
+        # 4/0 -> 5/9, not 3/9; the schedule stopped it, the car did not finish.
+        ({"sh1Enabled": 1}, "Waiting for Schedule"),
+        ({"sh1Enabled": 1, "evseEnabled": 1}, "Stopped by User"),
+        ({"sh1Enabled": 1, "energyLimitS": 1, "energyLimit": 1.0, "sessionEnergy": 1.0},
+         "Energy Limit Reached"),
+        ({"sh1Enabled": 0, "sh2Enabled": 0}, "Waiting for Activation"),
+    ],
+)
+def test_reve_schedule_window_closing_mid_charge_waits_for_the_schedule(payload, expected):
+    assert get_not_charging_reason(_reve(state=5, subState=9, **payload), None) == expected
+
+
 @pytest.mark.parametrize(("third_enabled", "expected"), [
     (True, "Waiting for Schedule"), (False, "Waiting for Activation"),
 ])
