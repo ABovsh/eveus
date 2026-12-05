@@ -506,10 +506,12 @@ def test_ignored_ground_notice_survives_evenings_when_ground_reads_present() -> 
     for _night in range(3):
         _ground_polls(manager, updater, 1, 60)  # evening: car plugged in
         issue = _issue(hass, entry, "ground_missing")
-        assert issue is not None and issue.dismissed_version is not None
+        assert issue is not None
+        assert issue.dismissed_version is not None
         _ground_polls(manager, updater, 0, 60)  # morning: car unplugged
         issue = _issue(hass, entry, "ground_missing")
-        assert issue is not None and issue.dismissed_version is not None
+        assert issue is not None
+        assert issue.dismissed_version is not None
 
 
 def test_ignored_ground_notice_survives_a_restart_after_the_evening() -> None:
@@ -524,7 +526,8 @@ def test_ignored_ground_notice_survives_a_restart_after_the_evening() -> None:
     m2._apply_persisted({"ground_missing": {"recovered_since_raised": True}})
     _ground_polls(m2, updater, 0, GROUND_TRIGGER_POLLS + 5)
     issue = _issue(hass, entry, "ground_missing")
-    assert issue is not None and issue.dismissed_version is not None
+    assert issue is not None
+    assert issue.dismissed_version is not None
 
 
 def test_visible_ground_notice_still_clears_when_ground_returns() -> None:
@@ -534,7 +537,8 @@ def test_visible_ground_notice_still_clears_when_ground_returns() -> None:
     assert _issue(hass, entry, "ground_missing") is None
     _ground_polls(manager, updater, 0, GROUND_TRIGGER_POLLS)
     issue = _issue(hass, entry, "ground_missing")
-    assert issue is not None and issue.dismissed_version is None
+    assert issue is not None
+    assert issue.dismissed_version is None
 
 
 def test_ignored_ground_control_notice_still_closes_when_protection_returns() -> None:
@@ -677,7 +681,8 @@ def test_ignoring_a_visible_recurrent_fault_survives_the_next_poll(monkeypatch) 
     updater.data = fault
     manager.process()  # Recurs while the earlier notice is still visible.
     issue = _issue(hass, entry, "relay_fault")
-    assert issue is not None and issue.dismissed_version is None
+    assert issue is not None
+    assert issue.dismissed_version is None
     ir.async_ignore_issue(hass, DOMAIN, safety_issue_id(entry, "relay_fault"), True)
     manager.process()
 
