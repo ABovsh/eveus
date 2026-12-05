@@ -21,7 +21,7 @@ def _updater(
     return PayloadUpdater(
         data,
         available=available,
-        host="192.168.1.50",
+        host="10.0.0.50",
         model=model,
     )
 

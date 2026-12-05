@@ -32,7 +32,7 @@ from custom_components.eveus.const import (
     SOC_MODE_BASIC,
 )
 
-TEST_HOST = "192.168.1.50"  # NOSONAR(python:S1313) - RFC 1918 test fixture
+TEST_HOST = "10.0.0.50"  # NOSONAR(python:S1313) - RFC 1918 test fixture
 TEST_USERNAME = "test_user"  # NOSONAR(python:S2068) - test fixture
 TEST_PASSWORD = "test_password"  # NOSONAR(python:S2068) - test fixture
 

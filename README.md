@@ -559,7 +559,9 @@ known charger fault codes raise one at once.
 | Charger error with unknown cause | Check the charger's display or app; include the error in a support request if it persists |
 | Charger backup battery is low | Replace the internal CR2032 cell |
 
-Ground notices clear after recovery. Serious fault notices also need
+Ground notices clear after recovery. An ignored **Ground is missing** notice
+stays ignored even when ground reads present again, until you choose
+**Show ignored repairs** and **Unignore**. Serious fault notices also need
 **Ignore**; a new incident after recovery notifies you again.
 
 ### Configuration notices
@@ -655,7 +657,7 @@ Update the charger to the latest REVE_PLUS where you can. Before 1.0.3:
 
 ##### Wi-Fi drops about every 15 minutes
 
-The charger did not lower its packet size on a link with an MTU below 1500. When it reached the internet through a VPN or tunnel with a smaller MTU, its connection to the maker's cloud hung and it restarted its Wi-Fi. REVE_PLUS 1.0.3 fixes this. On earlier versions, set the maximum segment size (MSS) of that tunnel on the router, e.g. 1284 for an MTU of 1324 (Keenetic: `ip tcp adjust-mss 1284` on the tunnel interface), or let the charger reach the internet outside the tunnel.
+The charger did not lower its packet size on a link with an MTU below 1500. When it reached the internet through a VPN or tunnel with a smaller MTU, its connection to the maker's cloud hung and it restarted its Wi-Fi. REVE_PLUS 1.0.3 fixes this. On earlier versions, set the maximum segment size (MSS) of that tunnel on the router, e.g. 1284 for an MTU of 1324, or let the charger reach the internet outside the tunnel.
 
 ### Older charger firmware
 

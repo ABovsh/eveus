@@ -1274,7 +1274,7 @@ def _active(rates: list[dict[str, Any]], clock: int | None, base: float = 4.32) 
     return {"activeTarif": payload.get("activeTarif"), "unsupported": "activeTarif" in unsupported}
 
 
-_NIGHT = _rate(23 * 60, 7 * 60, 2.16)  # Anton's night rate, every day
+_NIGHT = _rate(23 * 60, 7 * 60, 2.16)  # a night rate, every day
 
 
 def test_outside_every_window_the_base_price_is_active() -> None:

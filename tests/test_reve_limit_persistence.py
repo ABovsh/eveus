@@ -53,7 +53,7 @@ def _store(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def _entry_updater(monkeypatch: pytest.MonkeyPatch, charger: Any, entry_id: str = "e1") -> Any:
     updater = common_network.EveusUpdater(
-        "192.168.1.50", "", "", charger_hass(), config_entry=SimpleNamespace(
+        "10.0.0.50", "", "", charger_hass(), config_entry=SimpleNamespace(
             entry_id=entry_id, async_on_unload=lambda callback: None
         ),
     )

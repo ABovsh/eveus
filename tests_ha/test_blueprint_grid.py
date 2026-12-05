@@ -637,7 +637,7 @@ async def test_the_voltage_sag_of_a_resumed_charge_does_not_start_a_stop_cycle(h
 
 @pytest.mark.usefixtures("enable_custom_integrations")
 async def test_the_blueprints_drive_the_real_stop_charging_switch(hass, clock, aioclient_mock):
-    host = "192.168.1.50"
+    host = "10.0.0.50"
     entry = _entry(hass, host)
     _mock_charger(aioclient_mock, host, json=dict(_REAL_MAIN, evseEnabled=0, oneCharge=0))
     assert await hass.config_entries.async_setup(entry.entry_id)

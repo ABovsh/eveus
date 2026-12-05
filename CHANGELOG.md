@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### 🐛 Fixed
+
+- **An ignored "Ground is missing" notice came back after the charger read ground as present for a while**, as some chargers without protective earth do while a car is plugged in. Once ignored, it now stays ignored until you unignore it in **Repairs**; a notice you have not ignored still clears when ground returns.
+
 ## 4.33.0 - 2026-12-05
 
 ### ✨ New
@@ -1005,7 +1011,7 @@ Version 4.0.0 is a major modernization release focused on reliability, setup val
 - Replaced the custom polling loop with Home Assistant's `DataUpdateCoordinator`.
 - Moved runtime objects to typed `ConfigEntry.runtime_data`, following current Home Assistant best practices.
 - Improved setup validation so unreachable IP addresses, invalid credentials, malformed responses, and non-Eveus JSON responses fail before an integration entry is created.
-- Normalized stored hosts from URL-style input such as `http://192.168.1.50/main` to `192.168.1.50`.
+- Normalized stored hosts from URL-style input such as `http://10.0.0.50/main` to `10.0.0.50`.
 - Reworked entity setup to use coordinator-backed entities and entity descriptions while preserving unique IDs.
 - Improved default device-page organization within Home Assistant's built-in buckets:
   - Controls remain under Configuration.

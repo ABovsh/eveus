@@ -701,7 +701,7 @@ def test_command_failure_log_uses_error_type_not_repr() -> None:
     manager = common_command.CommandManager(SimpleNamespace())
     manager._post_command = AsyncMock(
         side_effect=aiohttp.ClientResponseError(
-            request_info=MagicMock(real_url="http://192.168.1.50/pageEvent"),
+            request_info=MagicMock(real_url="http://10.0.0.50/pageEvent"),
             history=(),
             status=400,
             message="Bad Request",
@@ -727,7 +727,7 @@ def test_command_failure_log_uses_error_type_not_repr() -> None:
 
     messages = [record.getMessage() for record in records]
     assert any("ClientResponseError" in message for message in messages)
-    assert all("192.168.1.50" not in message for message in messages)
+    assert all("10.0.0.50" not in message for message in messages)
 
 
 def test_command_retry_skips_permanent_4xx_source_check() -> None:

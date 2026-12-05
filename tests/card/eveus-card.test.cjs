@@ -1796,7 +1796,7 @@ test('REVE has no Disable all: an unavailable switch shows no button', () => {
   assert.match(setupAll({sections:['limits'], over:{limit_energy_enabled:['switch.lee','on']}}).html(), /data-limit-toggle="limit_disable_all"/, 'classic keeps it');
 });
 test('the confirmation opens in the top layer, above the cards below this one', async()=>{
-  // Anton, 18.10: fixed at the screen bottom, it sat under the next dashboard card, which took the taps.
+  // 18.10: fixed at the screen bottom, it sat under the next dashboard card, which took the taps.
   const x=setupLimits();x.states['switch.guard']={state:'off',attributes:{}};x.card._ids.limit_disable_all='switch.guard';
   let shown=0;
   const ask={matches:()=>false,showPopover:()=>{shown++;},focus(){},select:undefined};
@@ -2096,7 +2096,7 @@ test('Manual mode notice: only when it is on, a schedule is on, and the charger 
   assert.doesNotMatch(setupAll({sections:['schedules'], over:{...SCHED}}).html(), /class="override"/, 'a charger without the sensor says nothing');
 });
 test('REVE One charge: the manual-mode notice, no Turn off (turning it off keeps manual mode)', () => {
-  // Anton, 18.10: on REVE One charge is manual mode; its Turn off brought neither schedules nor limits back.
+  // 18.10: on REVE One charge is manual mode; its Turn off brought neither schedules nor limits back.
   const h = setupAll({sections:['schedules', 'limits'], over:{...SCHED, ...ONE('on'), ...MANUAL('on'), limit_energy_enabled:['switch.lee','on']}}).html();
   assert.match(h, /REVE manual mode ignores the schedules until the connector is replugged/);
   assert.match(h, /REVE manual mode ignores the limits until the connector is replugged/);
@@ -2740,7 +2740,7 @@ test('the time reads in Ukrainian',()=>{
   assert.match(atNow(()=>setupSince({language:'uk',state:'Charge Complete',reason:'Charge Complete',since:'2026-10-21T00:15:00+00:00'}).html()),/status-since">о 03:15</);
 });
 
-// ---- REVE_PLUS 1.0.3: manual mode can be turned off without replugging (Anton, 23.10) ----
+// ---- REVE_PLUS 1.0.3: manual mode can be turned off without replugging (23.10) ----
 // The notes read as on Eveus firmware, each with Turn off: One charge and Stop turn their own
 // switch off; manual mode from the app turns Stop off, which also takes the station out of it.
 const LEAVABLE = (state) => ({manual_mode:['binary_sensor.manual', state, {can_turn_off:true}]});
@@ -2829,7 +2829,7 @@ test('two-line status: the note spans the row under the state, without the divid
 
 // ---- Battery SOC: "to go" leaves when the numbers need its room ----
 // "21.3kWh · 92₴ залишилось" was one unbreakable line: at the 11 px floor it still ran 16-23 px
-// past the tile at 320 px and 2.7 px at 360 (live, 2026-10-30). Anton: no second line, drop the word.
+// past the tile at 320 px and 2.7 px at 360 (live, 2026-10-30). No second line: drop the word.
 function fitNote({text,box,note=true}) {
   const x=setupStatus({sections:['status']});
   const word={hidden:false};

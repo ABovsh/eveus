@@ -382,7 +382,7 @@ def test_a_limit_that_is_on_is_locked_outside_a_charge_too(
     monkeypatch: pytest.MonkeyPatch, command: str, switch: str, field: str, value: Any, read: Any, manual: bool
 ) -> None:
     # Outside a charge that no limit stopped (here: the car finished), and in
-    # manual mode, no limit can be touched (Anton's rule, 2026-10-18).
+    # manual mode, no limit can be touched (2026-10-18).
     charger, updater = _known_charging(monkeypatch)
     _send(updater, command, value)
     _send(updater, switch, 1)
@@ -432,7 +432,7 @@ _SESSION_FIGURE = {"energyLimit": "sessionEnergy", "timeLimit": "sessionTime", "
 def test_a_limit_that_stopped_the_charge_can_be_raised_or_switched_off(
     monkeypatch: pytest.MonkeyPatch, command: str, switch: str, field: str, value: Any, read: Any
 ) -> None:
-    # Measured 17.10 12:55 and 18.10 (Anton): a limit stop is no manual mode;
+    # Measured 17.10 12:55 and 18.10: a limit stop is no manual mode;
     # raising the limit resumes charging until the new value (vendor: only a
     # user's pause starts manual mode).
     charger, updater = _known_charging(monkeypatch)

@@ -45,7 +45,7 @@ def entry(hass: HomeAssistant) -> MockConfigEntry:
     config_entry = MockConfigEntry(
         domain=DOMAIN,
         data={
-            CONF_HOST: "192.168.1.50",  # NOSONAR(python:S1313) - RFC 1918 test fixture
+            CONF_HOST: "10.0.0.50",  # NOSONAR(python:S1313) - RFC 1918 test fixture
             CONF_USERNAME: "test_user",  # NOSONAR(python:S2068) - test fixture
             CONF_PASSWORD: "test_password",  # NOSONAR(python:S2068) - test fixture
             CONF_MODEL: MODEL_16A,

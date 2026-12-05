@@ -1104,7 +1104,7 @@ def limit_refusal(
 
     REVE ignores a limit in manual mode and drops it when the connector is
     pulled out, so a limit is touched only outside manual mode while the car
-    is charging or a limit has stopped the charge (Anton's rule, 2026-10-18).
+    is charging or a limit has stopped the charge (2026-10-18).
     A limit stop is no manual mode: raising the limit resumes the charge.
     ``limit_reached`` also covers the 5/9 hold after such a raise, until the
     car takes current again.
@@ -1794,7 +1794,7 @@ class ReveApi:
 
     async def _leave_manual_mode(self) -> None:
         """With Stop and One Charge both off, back to the schedules and limits
-        without unplugging, as on Eveus firmware (Anton, 2026-10-23). Only
+        without unplugging, as on Eveus firmware (2026-10-23). Only
         REVE_PLUS 1.0.3 can be told to; older REVE stays in manual mode until
         the car is unplugged. Never done on a read alone: the app's Pause then
         Resume also leaves both off, and its user expects the charge to go on.

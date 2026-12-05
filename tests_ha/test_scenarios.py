@@ -62,8 +62,8 @@ from .conftest import _entry, _mock_charger, _setup
 
 pytestmark = pytest.mark.usefixtures("enable_custom_integrations")
 
-HOST_A = "192.168.1.60"  # NOSONAR(python:S1313) - RFC 1918 test fixture
-HOST_B = "192.168.1.61"  # NOSONAR(python:S1313) - RFC 1918 test fixture
+HOST_A = "10.0.0.60"  # NOSONAR(python:S1313) - RFC 1918 test fixture
+HOST_B = "10.0.0.61"  # NOSONAR(python:S1313) - RFC 1918 test fixture
 
 STATE_SENSOR = "sensor.eveus_ev_charger_state"
 VOLTAGE = "sensor.eveus_ev_charger_voltage"

@@ -204,6 +204,12 @@ def _unknown_error_recovered(snapshot: EveusSnapshot) -> bool | None:
     return not trigger
 
 
+# Ignore is final for these notices: a recovery never closes an ignored one, so
+# it stays ignored until the user unignores it in Repairs. Without protective
+# earth some chargers read ground as present while a car is plugged in, so each
+# evening would close the ignored notice and each morning would raise it again.
+IGNORE_IS_FINAL: frozenset[str] = frozenset({"ground_missing"})
+
 POLICIES: tuple[SafetyPolicy, ...] = (
     _policy(
         "unknown_error",
@@ -457,6 +463,7 @@ class EveusSafetyManager:
                     issue is not None
                     and issue.dismissed_version is not None
                     and state.recovered_since_raised
+                    and policy.key not in IGNORE_IS_FINAL
                 ):
                     ir.async_delete_issue(self._hass, DOMAIN, issue_id)
                     issue = None
@@ -489,6 +496,9 @@ class EveusSafetyManager:
         # recovered is None -> unknown: leave recovery streak untouched.
 
         if not state.recovered:
+            return
+
+        if policy.key in IGNORE_IS_FINAL and issue.dismissed_version is not None:
             return
 
         # Confirmed recovery of the live issue: remember it (sticky) so a later

@@ -481,8 +481,8 @@ async def test_repair_flow_blocks_unique_id_collision():
     from custom_components.eveus.repairs import InvalidConfigRepairFlow
 
     other = MagicMock(entry_id="other", unique_id=TEST_HOST)
-    target = MagicMock(entry_id="target", unique_id="192.168.1.10", data={
-        "host": "192.168.1.10",
+    target = MagicMock(entry_id="target", unique_id="10.0.0.10", data={
+        "host": "10.0.0.10",
     })
 
     hass = MagicMock()
