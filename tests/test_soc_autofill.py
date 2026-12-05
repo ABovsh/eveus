@@ -1134,7 +1134,10 @@ def test_a_charger_restart_carries_the_estimate_into_initial_soc() -> None:
 
     assert entity.native_value == pytest.approx(_carried(), abs=0.05)
     assert calc.initial_soc == entity.native_value
-    assert calc.last_seed["detail"].startswith("carried over a charger restart")
+    assert calc.last_seed == {
+        "seeded": False,
+        "detail": "carried over a charger restart: 30% + 28.74 kWh",
+    }
 
 
 def test_a_restart_behind_an_outage_carries_the_estimate() -> None:
@@ -1243,3 +1246,64 @@ def test_with_a_car_sensor_the_carried_value_yields_to_the_car_reading() -> None
     _poll(entity, updater, 4, session_energy=0.0, session_time=70)
 
     assert entity.native_value == 66
+
+
+def test_the_carried_value_is_rounded_to_a_tenth() -> None:
+    entity, updater, _ = _manual()
+    _poll(entity, updater, 4, session_energy=10.0, session_time=3600)
+    _poll(entity, updater, 3, session_energy=0.0, session_time=10)
+
+    assert entity.native_value == 41.9  # 30 + 11.933...
+
+
+def test_the_correction_is_a_percentage_of_the_energy() -> None:
+    entity, updater, _ = _build(external=None, capacity=50, correction=20, seed=10)
+    _poll(entity, updater, 4, session_energy=50.0, session_time=3600)
+    _poll(entity, updater, 3, session_energy=0.0, session_time=10)
+
+    assert entity.native_value == 90  # 10 + 50 kWh x 0.8 on 50 kWh
+
+
+def test_a_zero_correction_carries_all_the_energy() -> None:
+    entity, updater, _ = _build(external=None, capacity=50, correction=0, seed=30)
+    _poll(entity, updater, 4, session_energy=10.0, session_time=3600)
+    _poll(entity, updater, 3, session_energy=0.0, session_time=10)
+
+    assert entity.native_value == 50
+
+
+def test_an_equal_meter_after_the_restart_carries_nothing() -> None:
+    entity, updater, _ = _manual()
+    _poll(entity, updater, 4, session_energy=5.0, session_time=3600)
+    _poll(entity, updater, 3, session_energy=5.0, session_time=10)
+
+    assert entity.native_value == 30
+
+
+@pytest.mark.parametrize(
+    ("capacity", "correction", "initial"),
+    [(None, 10.5, 30), (0, 10.5, 30), (75, 100, 30), (75, 101, 30), (75, -1, 30), (75, 10.5, None)],
+)
+def test_unusable_soc_inputs_carry_nothing(capacity, correction, initial) -> None:
+    entity, updater, calc = _manual()
+    _overnight(entity, updater)
+    calc.battery_capacity = capacity
+    calc.soc_correction_raw = correction
+    entity._attr_native_value = initial
+    _poll(entity, updater, 3, session_energy=0.0, session_time=10)
+
+    assert entity.native_value == initial
+    assert calc.last_seed == {}
+
+
+@pytest.mark.parametrize(
+    ("stored", "restored"),
+    [(0, 0.0), (0.5, 0.5), (number_module.MAX_ENERGY_KWH, number_module.MAX_ENERGY_KWH),
+     (number_module.MAX_ENERGY_KWH + 0.5, None)],
+)
+def test_the_stored_session_energy_bounds(monkeypatch, stored, restored) -> None:
+    entity, updater, _ = _manual()
+    updater.data = {"state": 3}  # no meter reading yet: the restored one stays
+    _reload(entity, monkeypatch, restored_value=30, seeded=True, session_time=33000, session_energy=stored)
+
+    assert entity.extra_restore_state_data.as_dict()["session_energy"] == restored

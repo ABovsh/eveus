@@ -988,7 +988,7 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         before = self._cycle_session_energy
         if self._clock_restarted and before is not None and energy < before:
             self._carry_over_restart(before)
-        self._clock_restarted = False
+        self._clock_restarted = False  # pragma: no mutate - False and None are equally falsy here; the flag is only ever read for truthiness
         self._cycle_session_energy = energy
 
     def _carry_over_restart(self, energy: float) -> None:
