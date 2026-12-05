@@ -275,6 +275,12 @@ the charger's session energy. If the charger does not report it, for example on
 REVE while only `/main` answers, they read `unknown` instead of falling back to
 **Initial SOC**.
 
+If the charger restarts with the car still plugged in, it starts a new session
+at 0 kWh. **Initial SOC** then grows by the energy counted before the restart,
+so **SOC Percent** carries on instead of falling back. A value you set while
+the charger was not answering is kept. With a car sensor, its reading replaces
+the carried value once charging starts.
+
 Setting a target alone does not stop charging: turn on **Limit: SOC enabled**.
 Home Assistant sends that stop, so it must be running and able to reach the
 charger. The charger itself enforces the time, energy and cost limits.

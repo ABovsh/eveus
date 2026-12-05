@@ -50,6 +50,7 @@ from .const import (
     CONF_SOC_CORRECTION,
     CONF_EXTERNAL_SOC_ENTITY,
     CONNECTED_STATES,
+    MAX_ENERGY_KWH,
     MAX_SESSION_TIME_SECONDS,
     PLUG_UNKNOWN_STATES,
     SESSION_ACTIVE_STATES,
@@ -754,6 +755,9 @@ class _InitialSocStoredData(NumberExtraStoredData):
     seeded: bool
     # The charger's session clock last seen in this plug-in cycle (seconds).
     session_time: int | None
+    # The session energy last measured in this plug-in cycle (kWh), so a
+    # charger restart across an HA restart can still carry the estimate.
+    session_energy: float | None
 
 
 def _stored_session_clock(value: Any) -> int | None:
@@ -761,6 +765,13 @@ def _stored_session_clock(value: Any) -> int | None:
     if isinstance(value, bool) or not isinstance(value, int):
         return None
     return value if 0 <= value <= MAX_SESSION_TIME_SECONDS else None
+
+
+def _stored_session_energy(value: Any) -> float | None:
+    """A session energy read back from storage, or None when unusable."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if 0 <= value <= MAX_ENERGY_KWH else None
 
 
 class EveusInitialSocNumber(EveusSocConfigNumber):
@@ -790,6 +801,11 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         # only runs on within a cycle and starts over with the next, so a lower
         # reading proves a plug-in nobody saw (the charger was switched off).
         self._cycle_session_time: int | None = None
+        # The session energy last measured in this plug-in cycle, and whether
+        # the clock started over since: a charger restart with the car still
+        # plugged in zeroes the meter, and this is what it had counted.
+        self._cycle_session_energy: float | None = None
+        self._clock_restarted = False
 
     @property
     def extra_restore_state_data(self) -> _InitialSocStoredData:
@@ -799,6 +815,7 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
             **dataclasses.asdict(base),
             seeded=self._session_seeded,
             session_time=self._cycle_session_time,
+            session_energy=self._cycle_session_energy,
         )
 
     async def async_added_to_hass(self) -> None:
@@ -818,6 +835,7 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
             # damaged record must not switch the car reading off for the cycle.
             self._session_seeded = data.get("seeded") is True and self._value_restored
             self._cycle_session_time = _stored_session_clock(data.get("session_time"))
+            self._cycle_session_energy = _stored_session_energy(data.get("session_energy"))
         # Setup polls before entities restore. Reconcile that snapshot too:
         # an observed unplug ends the restored cycle, and an active unseeded
         # cycle must use the car's SOC before limit enforcement starts.
@@ -841,6 +859,11 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         # sensor is still read when the next plug-in starts a session.
         if not self._car_unplugged():
             self._session_seeded = True
+        # The value is the user's from here on: a charger restart seen next must
+        # not add energy counted before it. A poll of a session that is still
+        # running notes its energy again, so a mid-session correction is
+        # carried as usual.
+        self._cycle_session_energy = None
         self._apply_value(value)
 
     def _car_unplugged(self) -> bool:
@@ -877,9 +900,12 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
             self._session_seeded = False  # pragma: no mutate - False and None are equally falsy here; the flag is only ever read for truthiness
             self._seed_warned = False  # pragma: no mutate - False and None are equally falsy here; the flag is only ever read for truthiness
             self._soc_calculator.last_seed = {}
+            self._cycle_session_energy = None
+            self._clock_restarted = False
             return
         if state in CONNECTED_STATES:
             self._note_session_clock(self._updater.snapshot.session_time_s)
+            self._note_session_energy()
         if self._session_seeded or state not in SESSION_ACTIVE_STATES:
             return
         if not getattr(self._updater, "session_energy_measured", True):
@@ -934,10 +960,54 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
             return
         last = self._cycle_session_time
         if last is not None and clock < last:
+            self._clock_restarted = True
             self._session_seeded = False  # pragma: no mutate - False and None are equally falsy here; the flag is only ever read for truthiness
             self._seed_warned = False  # pragma: no mutate - False and None are equally falsy here; the flag is only ever read for truthiness
             self._soc_calculator.last_seed = {}  # pragma: no mutate - both readers take `last_seed or {}`, so None reads the same as {}
         self._cycle_session_time = clock
+
+    def _note_session_energy(self) -> None:
+        """Carry the SOC estimate over a charger restart, then note the meter.
+
+        A charger that restarts with the car still plugged in starts a new
+        session at 0 kWh while the battery keeps what it took. Left alone, SOC
+        falls back to Initial SOC and the SOC limit lets the car charge past its
+        target. A restart is a session clock that started over AND a meter that
+        fell: the old session's energy then moves into Initial SOC, exactly as
+        a user would have moved it. Only measured readings count (REVE's /main
+        fallback holds the old figure), and a value the user set since the last
+        reading is kept, because it may describe a car that came back after the
+        charger was switched off. A car sensor, when configured, still replaces
+        the carried value once the new session charges.
+        """
+        if not getattr(self._updater, "session_energy_measured", True):
+            return
+        energy = self._updater.snapshot.session_energy_kwh
+        if energy is None:
+            return
+        before = self._cycle_session_energy
+        if self._clock_restarted and before is not None and energy < before:
+            self._carry_over_restart(before)
+        self._clock_restarted = False
+        self._cycle_session_energy = energy
+
+    def _carry_over_restart(self, energy: float) -> None:
+        """Add ``energy`` (grid kWh) to Initial SOC through the SOC correction."""
+        calc = self._soc_calculator
+        capacity, correction, initial = calc.battery_capacity, calc.soc_correction, self.native_value
+        if not capacity or initial is None or not 0 <= correction < 100:
+            return
+        carried = round(initial + energy * (1 - correction / 100) / capacity * 100, 1)
+        self._apply_value(carried)
+        calc.last_seed = {
+            "seeded": False,
+            "detail": f"carried over a charger restart: {initial:g}% + {energy:g} kWh",
+        }
+        _LOGGER.info(
+            "Charger restarted with the car plugged in: Initial SOC %.1f%% -> %.1f%% "
+            "(%.2f kWh counted before the restart)",
+            initial, self.native_value, energy,
+        )
 
     def _external_soc_anchor(self, entity_id: str) -> float | str:
         """Car SOC rebased to the start of this session, or why it is unusable.

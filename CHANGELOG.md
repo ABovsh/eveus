@@ -24,6 +24,7 @@
 - **The SOC limit sometimes stopped a charge again after you resumed it, also after a Home Assistant restart or reload, or missed the next charge after an unplug.** It now stops once per plug-in at your target, remembers that stop until the connector is pulled out of the car, and applies any higher target you set.
 - **A restart with Disable all limits on turned the SOC limit off**, even though you had turned it on again. It now turns off only when Disable all limits is switched on, also while Home Assistant was off, or when Target SOC is below 20 %.
 - **A SOC stop could go without `eveus_soc_limit_reached`** when the charger's reply was lost or Target SOC was raised in the meantime. The event now arrives, with the exact `target_soc`.
+- **A charger restart with the car plugged in sent SOC back to Initial SOC**, so the SOC limit could let the car charge past its target. The charger starts a new session at 0 kWh; Initial SOC now grows by the energy counted before the restart. A value you set while the charger was not answering is kept.
 - **Initial SOC: a value typed before the car was plugged in kept the car sensor from being read.** The car sensor is now read at every plug-in; the typed value is used only if the car sensor gives no reading.
 
 #### REVE

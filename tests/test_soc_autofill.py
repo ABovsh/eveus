@@ -748,7 +748,7 @@ def test_only_advanced_mode_builds_the_initial_soc_entity(mode) -> None:
 # Surviving a config-entry reload mid-session
 # ---------------------------------------------------------------------------
 
-def _reload(entity, monkeypatch, *, restored_value, seeded, session_time=None):
+def _reload(entity, monkeypatch, *, restored_value, seeded, session_time=None, session_energy=None):
     """Bring the entity up the way HA does after a reload, with stored data."""
     monkeypatch.setattr(
         number_module.BaseEveusEntity,
@@ -763,6 +763,8 @@ def _reload(entity, monkeypatch, *, restored_value, seeded, session_time=None):
         stored = {"seeded": seeded}
         if session_time is not None:
             stored["session_time"] = session_time
+        if session_energy is not None:
+            stored["session_energy"] = session_energy
         return SimpleNamespace(as_dict=lambda: stored)
 
     monkeypatch.setattr(
@@ -1103,3 +1105,141 @@ def test_an_unusable_stored_session_clock_is_ignored(monkeypatch, stored) -> Non
     _poll(entity, updater, 4, session_energy=10.0, session_time=30)
 
     assert entity.native_value == 42
+
+
+# ---------------------------------------------------------------------------
+# A charger restart with the car still plugged in (live 04-05.12: REVE reboots
+# zeroed the session meter and SOC fell from 64 % back to Initial SOC 30 %)
+# ---------------------------------------------------------------------------
+
+def _overnight(entity, updater):
+    """Initial 30 %, 28.74 kWh charged, the schedule window closed."""
+    _poll(entity, updater, 4, session_energy=0.0, session_time=60)
+    _poll(entity, updater, 4, session_energy=28.74, session_time=30000)
+    _poll(entity, updater, 5, session_energy=28.74, session_time=33000)
+
+
+def _carried(initial=30.0, energy=28.74):
+    return initial + energy * (1 - 10.5 / 100) / 75 * 100
+
+
+def _manual(**kw):
+    return _build(external=None, capacity=75, correction=10.5, seed=30, **kw)
+
+
+def test_a_charger_restart_carries_the_estimate_into_initial_soc() -> None:
+    entity, updater, calc = _manual()
+    _overnight(entity, updater)
+    _poll(entity, updater, 3, session_energy=0.0, session_time=10)
+
+    assert entity.native_value == pytest.approx(_carried(), abs=0.05)
+    assert calc.initial_soc == entity.native_value
+    assert calc.last_seed["detail"].startswith("carried over a charger restart")
+
+
+def test_a_restart_behind_an_outage_carries_the_estimate() -> None:
+    entity, updater, _ = _manual()
+    _overnight(entity, updater)
+    _poll(entity, updater, 4, session_energy=28.74, session_time=33600, success=False)
+    _poll(entity, updater, 4, session_energy=1.1, session_time=1800)
+
+    assert entity.native_value == pytest.approx(_carried(), abs=0.05)
+
+
+def test_a_clock_restart_with_the_meter_running_on_carries_nothing() -> None:
+    entity, updater, _ = _manual()
+    _overnight(entity, updater)
+    _poll(entity, updater, 4, session_energy=28.9, session_time=10)
+
+    assert entity.native_value == 30
+
+
+def test_a_falling_meter_without_a_clock_restart_carries_nothing() -> None:
+    entity, updater, _ = _manual()
+    _overnight(entity, updater)
+    _poll(entity, updater, 4, session_energy=20.0, session_time=33100)
+
+    assert entity.native_value == 30
+
+
+def test_an_unplug_forgets_the_energy_of_the_last_session() -> None:
+    entity, updater, _ = _manual()
+    _overnight(entity, updater)
+    _poll(entity, updater, 2, session_energy=28.74, session_time=33100)
+    _poll(entity, updater, 3, session_energy=0.0, session_time=10)
+
+    assert entity.native_value == 30
+
+
+def test_a_value_set_while_the_charger_was_unreachable_is_kept() -> None:
+    """Away mode: the charger is switched off, the car comes back with another
+    SOC and the user sets it before the charger answers again."""
+    entity, updater, _ = _manual()
+    _overnight(entity, updater)
+    asyncio.run(entity.async_set_native_value(45))
+    _poll(entity, updater, 3, session_energy=0.0, session_time=10)
+
+    assert entity.native_value == 45
+
+
+def test_a_correction_made_mid_session_is_carried_too() -> None:
+    entity, updater, _ = _manual()
+    _overnight(entity, updater)
+    asyncio.run(entity.async_set_native_value(28))
+    _poll(entity, updater, 5, session_energy=28.74, session_time=33300)
+    _poll(entity, updater, 3, session_energy=0.0, session_time=10)
+
+    assert entity.native_value == pytest.approx(_carried(28), abs=0.05)
+
+
+def test_an_unmeasured_first_poll_after_the_restart_waits_for_a_measured_one() -> None:
+    """REVE's /main fallback holds the old session energy while the clock is new."""
+    entity, updater, _ = _manual()
+    _overnight(entity, updater)
+    updater.session_energy_measured = False
+    _poll(entity, updater, 3, session_energy=28.74, session_time=10)
+    assert entity.native_value == 30
+    updater.session_energy_measured = True
+    _poll(entity, updater, 3, session_energy=0.0, session_time=40)
+
+    assert entity.native_value == pytest.approx(_carried(), abs=0.05)
+
+
+def test_the_carried_estimate_never_exceeds_a_full_battery() -> None:
+    entity, updater, _ = _manual()
+    _poll(entity, updater, 4, session_energy=80.0, session_time=60000)
+    _poll(entity, updater, 3, session_energy=0.0, session_time=10)
+
+    assert entity.native_value == 100
+
+
+def test_the_session_energy_is_stored_and_survives_a_restart(monkeypatch) -> None:
+    entity, updater, _ = _manual()
+    _overnight(entity, updater)
+    assert entity.extra_restore_state_data.as_dict()["session_energy"] == 28.74
+
+    again, updater, _ = _manual()
+    updater.data = {"state": 3, "sessionEnergy": 0.0, "sessionTime": 10}
+    _reload(again, monkeypatch, restored_value=30, seeded=True, session_time=33000, session_energy=28.74)
+
+    assert again.native_value == pytest.approx(_carried(), abs=0.05)
+
+
+@pytest.mark.parametrize("stored", [True, -1, "28.74", float("nan"), float("inf"), None])
+def test_an_unusable_stored_session_energy_carries_nothing(monkeypatch, stored) -> None:
+    entity, updater, _ = _manual()
+    updater.data = {"state": 3, "sessionEnergy": 0.0, "sessionTime": 10}
+    _reload(entity, monkeypatch, restored_value=30, seeded=True, session_time=33000, session_energy=stored)
+
+    assert entity.native_value == 30
+
+
+def test_with_a_car_sensor_the_carried_value_yields_to_the_car_reading() -> None:
+    entity, updater, _ = _build(car_soc=30, capacity=75, correction=10.5, seed=30)
+    _overnight(entity, updater)
+    entity.hass = HelperHass({CAR_SOC: 66})
+    _poll(entity, updater, 3, session_energy=0.0, session_time=10)
+    assert entity.native_value == pytest.approx(_carried(), abs=0.05)
+    _poll(entity, updater, 4, session_energy=0.0, session_time=70)
+
+    assert entity.native_value == 66
