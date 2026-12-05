@@ -28,7 +28,12 @@ from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.restore_state import ExtraStoredData
 from homeassistant.util import dt as dt_util
 
-from .charge_reason import NOT_CHARGING_REASON_OPTIONS, not_charging_reason, reached_limit
+from .charge_reason import (
+    NOT_CHARGING_REASON_OPTIONS,
+    not_charging_reason,
+    reached_limit,
+    reve_schedule_wait_state,
+)
 from .reve import FAMILY_CLASSIC, FAMILY_REVE
 from .common_base import EveusSensorBase
 from .const import (
@@ -151,6 +156,8 @@ class OptimizedEveusSensor(EveusSensorBase):
         self._publication_override = False
         self._publication_value = None
         self._band_anchor = None
+        # Session Cost opens a new window at its next value after a clock reset.
+        self._clock_restarted = False
 
     def _publish_meter_value(self, value) -> None:
         """Use the normal availability, cost-reset and write-on-change path."""
@@ -172,16 +179,20 @@ class OptimizedEveusSensor(EveusSensorBase):
                    snapshot.get_int("evseEnabled"))
         clock = snapshot.session_time_s
         bucket = int(dt_util.utcnow().timestamp() // 60)
-        reset = (
+        clock_restarted = (
+            clock is not None and self._meter_clock is not None and clock < self._meter_clock
+        )
+        reset = clock_restarted or (
             value is not None and self._meter_latest is not None
             and value < self._meter_latest
-        ) or (clock is not None and self._meter_clock is not None
-              and clock < self._meter_clock)
+        )
         terminal = reset or context != self._meter_context or value is None
         if (reset or value is None) and self._meter_latest is not None:
             # Publish the last observed tail BEFORE a reset/new window. Both
             # rows go through MonetaryCostSensor's last_reset bookkeeping.
             self._publish_meter_value(self._meter_latest)
+        if clock_restarted and self._spec.key == "session_cost":
+            self._clock_restarted = True
         banded = snapshot.get(self._spec.publish_band_key) if self._spec.publish_band_key else None
         publish = (
             terminal
@@ -217,6 +228,10 @@ class OptimizedEveusSensor(EveusSensorBase):
         """Connectivity-describing sensors stay available while polls fail."""
         if self._spec.available_when_offline:
             return True
+        if self._spec.minute_publication and self._publication_override and self._updater.available:
+            # The held tail of a meter whose source has just gone missing still
+            # counts for the statistics; the firmware gate only hides the sensor.
+            return self._publication_value is not None
         if self._spec.minute_publication and self._updater.available:
             # A reachable charger can omit one meter. Flush its held tail through
             # the publication override, then expose the missing source as unavailable.
@@ -398,9 +413,9 @@ class MonetaryCostSensor(OptimizedEveusSensor):
     TOTAL_INCREASING for the monetary device class), but the charger resets
     ``sessionMoney`` every session and clears the IEM*_money counters on demand.
     Without a ``last_reset`` marker HA computes a negative delta on each reset
-    and the long-term cost ``sum`` under-counts. We advance ``last_reset`` only
-    when the value actually drops, which tells the recorder to start a fresh
-    accumulation window instead of subtracting the pre-reset total.
+    and the long-term cost ``sum`` under-counts. A value drop opens a new
+    accumulation window. For Session Cost a restarted session clock also opens
+    a window, even if the new session's cost has already overtaken the old one.
     """
 
     def __init__(self, updater, spec: "EveusSensorEntityDescription", device_number: int = 1) -> None:  # pragma: no mutate - default unreachable: create_sensor always passes device_number explicitly
@@ -419,9 +434,14 @@ class MonetaryCostSensor(OptimizedEveusSensor):
             # First reading opens the accumulation window; a drop in cumulative
             # cost can only mean a charger-side reset (new session or manual
             # counter clear), since cost can only rise within a window.
-            window_restart = self._attr_last_reset is None or (
-                self._prev_cost_value is not None and value < self._prev_cost_value
+            # The session clock starting over is a new session too, even when
+            # its cost is already above the old one's (a missed unplug).
+            window_restart = (
+                self._attr_last_reset is None
+                or self._clock_restarted
+                or (self._prev_cost_value is not None and value < self._prev_cost_value)
             )
+            self._clock_restarted = False
             if window_restart:
                 self._attr_last_reset = dt_util.utcnow()
             self._prev_cost_value = value
@@ -789,7 +809,11 @@ def get_not_charging_reason(updater, hass) -> Optional[str]:
         completed=getattr(updater, "charge_completed", False),  # pragma: no mutate - False and None are equally falsy; only read for truthiness
         stopped=_read_int(updater, "evseEnabled") == 1,
         limit_reached=reached_limit(updater.snapshot.get) if reve else None,
-        schedule_waiting=reve and state == 3 and _a_reve_schedule_is_on(updater),
+        schedule_waiting=(
+            reve and reve_schedule_wait_state(
+                state, session_measured=getattr(updater, "session_energy_measured", True),
+            ) and _a_reve_schedule_is_on(updater)
+        ),
     )
 
 

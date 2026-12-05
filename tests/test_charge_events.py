@@ -329,3 +329,55 @@ def test_public_session_event_rejects_oversized_integer(sensor_class, value):
         "reason": "complete",
     }))
     assert sensor.native_value is None
+
+
+def _reve_finish(closing: dict, *, state: int = 3) -> list[dict]:
+    hass = _Hass()
+    updater = _updater(hass)
+    updater._reve_seen = True
+    updater._modern_firmware_seen = True
+    updater._record_success(0.05, {"state": 4, "subState": 0})
+    updater._record_success(0.05, {"state": state, "subState": 9, **closing})
+    return _finished_events(hass)
+
+
+@pytest.mark.parametrize(("closing", "reason"), [
+    ({"sh1Enabled": 1}, "schedule"),
+    ({"sh1Enabled": 1, "evseEnabled": 1}, "stopped"),
+    ({"sh1Enabled": 0, "sh2Enabled": 0}, "complete"),
+])
+def test_reve_schedule_window_closing_into_5_9_finishes_with_reason_schedule(closing, reason) -> None:
+    # Live 05.12 07:01: the window closed mid-charge and REVE went 4/0 -> 5/9.
+    events = _reve_finish(closing, state=5)
+    assert [event["reason"] for event in events] == [reason]
+
+
+@pytest.mark.parametrize(('state', 'reason'), [(3, 'schedule'), (5, 'complete')])
+def test_reve_main_fallback_finish_in_state_5_keeps_the_state_reason(state, reason) -> None:
+    hass = _Hass()
+    updater = _updater(hass)
+    updater._reve_seen = True
+    updater._modern_firmware_seen = True
+    updater._record_success(0.05, {'state': 4, 'subState': 0})
+    fallback = updater._reve.from_main(
+        {'state': state, 'subState': 9, 'evseEnabled': 0}, fallback=True,
+    )
+    updater._record_success(0.05, {**fallback, 'sh1Enabled': 1})
+
+    assert [event['reason'] for event in _finished_events(hass)] == [reason]
+
+
+def test_reve_schedule_window_closing_finishes_with_reason_schedule() -> None:
+    # F017: the sensor says "Waiting for Schedule" here, so the event must too.
+    events = _reve_finish({"sh1Enabled": 1})
+    assert [event["reason"] for event in events] == ["schedule"]
+
+
+def test_reve_waiting_for_activation_without_a_schedule_stays_stopped() -> None:
+    events = _reve_finish({"sh1Enabled": 0, "sh2Enabled": 0})
+    assert [event["reason"] for event in events] == ["stopped"]
+
+
+def test_reve_stop_outranks_the_schedule_in_the_finish_reason() -> None:
+    events = _reve_finish({"sh1Enabled": 1, "evseEnabled": 1})
+    assert [event["reason"] for event in events] == ["stopped"]

@@ -219,9 +219,28 @@ def test_a_store_that_cannot_load_is_dropped_and_never_written(monkeypatch) -> N
     charger.station["session"]["energyLimit"] = None
     updater = _started(monkeypatch, charger)
     assert updater._limit_store is None
-    assert _send(updater, "energyLimit", 20000)
+    # F004: a value that cannot be kept is refused, not reported as set.
+    assert not _send(updater, "energyLimit", 20000)
     asyncio.run(updater.async_shutdown())
     assert _SharedStore.writes == []
+
+
+def test_a_failing_write_refuses_a_value_set_while_its_limit_is_off(monkeypatch) -> None:
+    class _Failing(_SharedStore):
+        def async_delay_save(self, data_func: Any, delay: float = 0) -> None:
+            pass  # still waiting to be written
+
+        async def async_save(self, data: Any) -> None:
+            raise OSError("disk full")
+
+    monkeypatch.setattr(common_network, "Store", _Failing)
+    charger, _ = _known_charging(monkeypatch)
+    charger.station["session"]["energyLimit"] = None
+    updater = _started(monkeypatch, charger)
+    before = updater._reve.limit_values().get("energyLimit")
+    assert not _send(updater, "energyLimit", 20000)
+    # Review B2: the refused value is not kept, shown or written later.
+    assert updater._reve.limit_values().get("energyLimit") == before
 
 
 def test_loaded_values_the_charger_agrees_with_are_not_written_back(monkeypatch) -> None:
@@ -283,3 +302,88 @@ async def test_newer_poll_save_stays_pending_during_local_limit_flush(monkeypatc
     await updater.async_shutdown()
     assert _SharedStore.files["eveus_reve_limits_e1"] == {"energyLimit": 20, "timeLimit": 3600}
     assert _DeferredStore.pending == {}
+
+
+@pytest.mark.parametrize("session_time", [2400, 120], ids=["same-session", "replugged"])
+def test_manual_mode_restores_without_adding_the_sensor(monkeypatch, session_time):
+    from test_reve_manual_mode import _plugged
+
+    now = 1000.0
+    monkeypatch.setattr("custom_components.eveus.reve.time.time", lambda: now)
+    charger, _ = _known_charging(monkeypatch)
+    charger.station.pop("chargingManualControl", None)
+    _plugged(charger, session_time=1800)
+    updater = _started(monkeypatch, charger)
+    monkeypatch.setattr(updater, "_schedule_post_command_refresh", lambda: None)
+    assert asyncio.run(updater.send_command("evseEnabled", 1))
+    charger.charging_command = 1  # The older app resumes while keeping manual mode.
+    asyncio.run(updater._async_update_data())
+    assert updater.reve_manual_mode
+    asyncio.run(updater.async_shutdown())
+
+    now = 1600.0
+    _plugged(charger, session_time=session_time)
+    # Config entry setup loads the store and polls. No binary sensor is added.
+    restarted = _started(monkeypatch, charger)
+    if session_time == 2400:
+        assert restarted.reve_manual_mode, "the latch depended on restoring the binary sensor"
+        assert restarted.command_refusal("energyLimit") is not None
+    else:
+        assert restarted.reve_manual_mode is False
+        assert restarted.command_refusal("energyLimit") is None
+
+    _SharedStore.writes.clear()
+    asyncio.run(restarted._async_update_data())
+    assert _SharedStore.writes == [], "an unchanged latch was written again"
+
+
+async def test_r3018_write_scale_survives_entry_reload(monkeypatch):
+    from test_legacy_review_fixes import _number
+    from test_reve_firmware import _Charger, _classic_main
+
+    charger = _Charger({
+        **_classic_main(),
+        "verFWWifi": "GRW001A-R3.01.8",
+        "verFWMain": "GRM070A-R3.01.8",
+    })
+    updater = _entry_updater(monkeypatch, charger)
+    await updater.async_load_reve_limits()
+    await updater._async_update_data()
+    await updater.async_shutdown()
+
+    charger.main.pop("verFWWifi")
+    restarted = _entry_updater(monkeypatch, charger)
+    monkeypatch.setattr(restarted, "_schedule_post_command_refresh", lambda: None)
+    await restarted.async_load_reve_limits()
+    await restarted._async_update_data()
+    number = _number(restarted, "energyLimit")
+    await number.async_set_native_value(10)
+    assert charger.calls[-1] == ("/pageEvent", "pageevent=energyLimit&energyLimit=100")
+
+    charger.main["verFWWifi"] = "GRW001A-R3.05.8"
+    await restarted._async_update_data()
+    await number.async_set_native_value(12)
+    assert charger.calls[-1] == ("/pageEvent", "pageevent=energyLimit&energyLimit=12000")
+
+
+def test_restoring_the_manual_mode_timestamp_does_not_write_it_again(monkeypatch):
+    from test_reve_manual_mode import _plugged
+
+    charger, _ = _known_charging(monkeypatch)
+    charger.station.pop("chargingManualControl", None)
+    _plugged(charger, session_time=2400)
+    now = 1600.0
+
+    def advancing_wall_clock():
+        nonlocal now
+        now += 0.25
+        return now
+
+    monkeypatch.setattr("custom_components.eveus.reve.time.time", advancing_wall_clock)
+    store_key = "eveus_reve_limits_e1"
+    _SharedStore.files[store_key] = {"manual_mode_started_at": 1000.0}
+    restarted = _started(monkeypatch, charger)
+
+    assert restarted.reve_manual_mode
+    assert restarted._reve.manual_mode.started_at == 1000.0
+    assert _SharedStore.writes == []

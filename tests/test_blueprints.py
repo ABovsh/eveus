@@ -81,7 +81,7 @@ def test_session_notification_action_input_is_a_valid_sequence(
 
 
 def test_low_house_battery_blueprint_actions_validate_after_substitution() -> None:
-    """The other shipped blueprint also yields a valid action sequence."""
+    """The other shipped blueprint also resolves every input (templates are checked in tests_ha)."""
     blueprint = yaml_util.load_yaml(BLUEPRINT_DIR / "stop_on_low_house_battery.yaml")
     expanded = yaml_util.substitute(
         blueprint,
@@ -95,26 +95,30 @@ def test_low_house_battery_blueprint_actions_validate_after_substitution() -> No
         },
     )
 
-    assert len(cv.SCRIPT_SCHEMA(expanded["actions"])) == 1
+    assert "switch.charger_stop_charging" in repr(expanded["actions"])
+    assert "Input(" not in repr(expanded)
 
 
 @pytest.mark.parametrize(
     "name", ["stop_on_no_grid.yaml", "resume_on_grid_return.yaml"]
 )
 def test_grid_blueprints_actions_validate_after_substitution(name: str) -> None:
-    """Both grid blueprints expand to one valid action on the Stop switch."""
+    """Both grid blueprints expand with every input resolved; the action schema is
+    checked where templates can be (tests_ha loads them into a real Home Assistant)."""
     blueprint = yaml_util.load_yaml(BLUEPRINT_DIR / name)
     expanded = yaml_util.substitute(
         blueprint,
         {
             "voltage_sensor": "sensor.grid_voltage",
             "threshold": 150,
+            "no_grid_threshold": 100,
             "stop_switch": "switch.charger_stop_charging",
             "one_charge_switch": "switch.charger_one_charge",
         },
     )
 
-    assert len(cv.SCRIPT_SCHEMA(expanded["actions"])) == 1
+    assert "switch.charger_stop_charging" in repr(expanded["actions"])
+    assert "Input(" not in repr(expanded)
 
 
 @pytest.mark.parametrize(
@@ -147,3 +151,22 @@ def test_every_blueprint_has_an_import_button_in_both_readmes(path: Path, readme
         "my.home-assistant.io/redirect/blueprint_import/?blueprint_url="
         f"https%3A%2F%2Fgithub.com%2FABovsh%2Feveus%2Fblob%2Fmain%2Fblueprints%2Fautomation%2Feveus%2F{path.name}"
     ) in text
+
+
+def test_grid_thresholds_cannot_overlap() -> None:
+    """Audit F014: no voltage may be both "grid gone" and "grid back"."""
+    stop = yaml_util.load_yaml(BLUEPRINT_DIR / "stop_on_no_grid.yaml")["blueprint"]["input"]
+    resume = yaml_util.load_yaml(BLUEPRINT_DIR / "resume_on_grid_return.yaml")["blueprint"]["input"]
+    gone_up_to = stop["threshold"]["selector"]["number"]["max"]
+    back_from = resume["threshold"]["selector"]["number"]["min"]
+    assert gone_up_to < back_from
+    assert stop["threshold"]["default"] < resume["threshold"]["default"]
+
+
+def test_grid_resume_triggers_only_when_stop_turns_on() -> None:
+    resume, _ = _load(BLUEPRINT_DIR / "resume_on_grid_return.yaml")
+    assert [
+        (trigger["trigger"], trigger.get("from"), trigger.get("to"))
+        for trigger in resume["triggers"]
+    ] == [("state", "off", "on")]
+    assert resume["blueprint"]["input"]["no_grid_threshold"]["default"] == 100

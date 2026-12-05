@@ -83,6 +83,7 @@ class _Entry:
         self.data = data
         self.title = "Eveus Charger"
         self.entry_id = "entry-id"
+        self.unique_id: str | None = TEST_HOST
         self.runtime_data = None
         self.unloads: list[object] = []
 
@@ -2178,3 +2179,42 @@ def test_setup_survives_an_updater_double_that_cannot_arm_the_probe(
 
     assert asyncio.run(eveus.async_setup_entry(hass, entry)) is True
     assert entry.runtime_data.updater.init_firmware_calls == 0
+
+
+def test_async_setup_entry_gives_an_entry_without_unique_id_its_address(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ultrareview 2026-11-30 (F094 follow-up): an entry made before the flow
+    set a unique_id may already be at the current version, so migration never
+    runs for it. Setup gives it the address, so reauth works."""
+    hass = _hass()
+    entry = _Entry(_data())
+    entry.unique_id = None
+    monkeypatch.setattr(eveus, "EveusUpdater", _Updater)
+
+    assert asyncio.run(eveus.async_setup_entry(hass, entry)) is True
+
+    assert {"unique_id": TEST_HOST} in hass.config_entries.updated
+
+
+def test_async_setup_entry_leaves_unique_id_unset_when_another_entry_has_the_address(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    hass = _hass()
+    other = SimpleNamespace(entry_id="other", unique_id=TEST_HOST, data={})
+    monkeypatch.setattr(hass.config_entries, "async_entries", lambda _domain=None: [other])
+    entry = _Entry(_data())
+    entry.unique_id = None
+    monkeypatch.setattr(eveus, "EveusUpdater", _Updater)
+
+    assert asyncio.run(eveus.async_setup_entry(hass, entry)) is True
+
+    assert not any("unique_id" in update for update in hass.config_entries.updated)
+
+
+def test_an_empty_address_gives_no_unique_id() -> None:
+    entry = _Entry(_data())
+    entry.unique_id = None
+    assert eveus._missing_unique_id(_hass(), entry, "") is None
+    assert eveus._missing_unique_id(_hass(), entry, None) is None
+    assert eveus._missing_unique_id(_hass(), entry, TEST_HOST) == TEST_HOST

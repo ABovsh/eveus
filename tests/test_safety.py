@@ -18,6 +18,7 @@ from custom_components.eveus import safety
 from custom_components.eveus.const import (
     DOMAIN,
     ERROR_STATES,
+    FAULT_RECOVERY_POLLS,
     GROUND_CLEAR_POLLS,
     GROUND_CONTROL_CLEAR_POLLS,
     GROUND_CONTROL_TRIGGER_POLLS,
@@ -598,6 +599,29 @@ def test_recreated_issue_stops_being_sticky_after_immediate_retrigger() -> None:
     assert issue.dismissed_version is not None
 
 
+def test_ignoring_a_visible_recurrent_fault_survives_the_next_poll(monkeypatch) -> None:
+    fault = {"state": 7, "subState": 3}
+    hass, entry, updater, manager = _manager(fault)
+    saved = []
+    monkeypatch.setattr(manager, "_persist", lambda: saved.append(manager._persisted_snapshot()))
+    manager.process()
+    updater.data = {"state": 2, "subState": 0}
+    for _ in range(FAULT_RECOVERY_POLLS):
+        manager.process()
+
+    updater.data = fault
+    manager.process()  # Recurs while the earlier notice is still visible.
+    issue = _issue(hass, entry, "relay_fault")
+    assert issue is not None and issue.dismissed_version is None
+    ir.async_ignore_issue(hass, DOMAIN, safety_issue_id(entry, "relay_fault"), True)
+    manager.process()
+
+    issue = _issue(hass, entry, "relay_fault")
+    assert issue is not None
+    assert issue.dismissed_version is not None, "a repeated fault poll must preserve Ignore"
+    assert [snapshot["relay_fault"]["recovered_since_raised"] for snapshot in saved] == [True, False]
+
+
 def test_recovered_then_acknowledged_issue_realerts_through_hysteresis_band() -> None:
     # After confirmed recovery + acknowledgement, a reading in the hysteresis
     # band (which resets the transient recovery streak) followed by a fresh
@@ -983,3 +1007,38 @@ def test_counters_stay_well_formed_through_every_transition() -> None:
     poll(_COOL)
     assert _issue(hass, entry, "box_overheat") is None
     poll(_COOL, 2)
+
+
+async def test_legacy_init_publication_does_not_repeat_a_temperature_sample(monkeypatch):
+    from custom_components.eveus import common_network
+    from test_common_network import _gap_harness
+
+    updater, replies, _ = _gap_harness(monkeypatch)
+    now = 1000.0
+    monkeypatch.setattr(common_network, "time", SimpleNamespace(
+        monotonic=lambda: now, time=lambda: now,
+    ))
+    entry = SimpleNamespace(entry_id="legacy", title="Legacy", data={})
+    manager = EveusSafetyManager(updater.hass, entry, updater)
+    monkeypatch.setattr(updater, "async_update_listeners", manager.process)
+    replies["/init"]["minVoltage"] = 180
+    replies["/main"]["temperature1"] = 20
+    updater.data = await updater._async_update_data()
+    await updater.async_maybe_fetch_init_firmware()
+
+    now = 1901.0
+    replies["/init"]["minVoltage"] = 170
+    replies["/main"]["temperature1"] = 85
+    issue_id = safety_issue_id(entry, "box_overheat")
+    updater.data = await updater._async_update_data()
+    manager.process()
+    registry = ir.async_get(updater.hass)
+    assert registry.async_get_issue(DOMAIN, issue_id) is None
+
+    await updater._init_fw_task
+    assert updater.snapshot.get_int("minVoltage") == 170
+    assert registry.async_get_issue(DOMAIN, issue_id) is None, "one measurement raised an issue"
+
+    updater.data = await updater._async_update_data()
+    manager.process()
+    assert registry.async_get_issue(DOMAIN, issue_id) is not None

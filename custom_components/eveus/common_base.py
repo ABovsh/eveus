@@ -215,6 +215,15 @@ class BaseEveusEntity(CoordinatorEntity["EveusUpdater"], RestoreEntity):
             scheme=inputs[2],
             init_fw_fallback=inputs[3],
         )
+        if not data and not inputs[3]:
+            # The charger has not answered yet (HA restarted while it is off):
+            # these would be placeholders, and Home Assistant writes what it is
+            # given over what the device registry already holds.
+            for key in ("sw_version", "model", "manufacturer"):
+                info.pop(key, None)
+        if info.get("sw_version") == "Unknown":
+            # An answer without a version yet (1.x reports it only in /init).
+            info.pop("sw_version")
         if data is not None:
             self._updater._device_info_snapshot = (data, inputs, info)
         return dict(info)

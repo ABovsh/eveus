@@ -551,7 +551,12 @@ def test_reve_api_stays_off_when_the_first_settings_read_fails(monkeypatch: pyte
     asyncio.run(updater._async_update_data())
     assert updater.reve_api_answering is False
 
+    # The measurements read on their own (F005); the settings retry is not due.
     now[0] += 30
+    asyncio.run(updater._async_update_data())
+    assert updater.reve_api_answering is True
+
+    now[0] += reve.EXTRAS_RETRY_SECONDS
     asyncio.run(updater._async_update_data())
     assert updater.reve_api_answering is False
 
@@ -573,8 +578,48 @@ def test_diagnostics_show_the_station_memory_and_uptime(monkeypatch: pytest.Monk
         assert (field,) not in reve._EXPECTED_PATHS
 
 
+def test_diagnostics_show_whether_the_station_reaches_its_cloud(monkeypatch: pytest.MonkeyPatch) -> None:
+    charger, updater = _known(monkeypatch)
+    charger.station["isServerConnected"] = False
+    asyncio.run(updater._async_update_data())
+    assert updater.reve_diagnostics()["station"]["server_connected"] is False
+    assert "isServerConnected" in reve.MEASUREMENTS_QUERY
+    assert ("isServerConnected",) not in reve._EXPECTED_PATHS
+
+
 def test_diagnostics_station_is_empty_on_firmware_without_it(monkeypatch: pytest.MonkeyPatch) -> None:
     charger, updater = _known(monkeypatch)
     charger.station["heapFreeSize"] = "x"
     asyncio.run(updater._async_update_data())
     assert updater.reve_diagnostics()["station"] == {}
+
+
+def test_diagnostics_keep_the_settings_error_while_measurements_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    # F085: measurements answering must not blank the error of settings that still fail.
+    now = _clock(monkeypatch)
+    charger = _Charger(_reve_main())
+    updater = _updater(monkeypatch, charger)
+    asyncio.run(updater._async_update_data())
+    charger.schedules = "not a list"
+    now[0] += reve.EXTRAS_REFRESH_SECONDS
+    asyncio.run(updater._async_update_data())
+    assert updater.reve_diagnostics()["last_error"] == "ValueError"
+    now[0] += 30  # measurements alone; the settings retry is not due
+    asyncio.run(updater._async_update_data())
+    diagnostics = updater.reve_diagnostics()
+    assert diagnostics["last_error"] == "ValueError"
+    # A good settings read clears it.
+    charger.schedules = copy.deepcopy(_Charger(_reve_main()).schedules)
+    now[0] += reve.EXTRAS_RETRY_SECONDS
+    asyncio.run(updater._async_update_data())
+    assert updater.reve_diagnostics()["last_error"] is None
+
+
+def test_reve_cloud_sensor_belongs_to_its_device_number() -> None:
+    from conftest import EveusTestUpdater
+    from custom_components.eveus.binary_sensor import EveusReveCloudBinarySensor
+
+    updater = EveusTestUpdater({})
+    first = EveusReveCloudBinarySensor(updater)
+    assert first.unique_id == EveusReveCloudBinarySensor(updater, 1).unique_id
+    assert first.unique_id != EveusReveCloudBinarySensor(updater, 2).unique_id

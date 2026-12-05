@@ -86,8 +86,8 @@ def safety_store_key(entry) -> str:
 _safety_store_key = safety_store_key
 
 
-# `_policy` and the signal factories below (`_equals`, `_at_least`, `_at_most`,
-# `_below`) run once, at import, to build POLICIES. mutmut activates a mutant only
+# `_policy` and the signal factories below (`_equals`, `_at_least`, `_at_most`)
+# run once, at import, to build POLICIES. mutmut activates a mutant only
 # after the import, so it cannot take effect there and every mutant of these
 # functions is reported as surviving. Applied to the source by hand, the suite
 # kills them: the policy table is pinned through POLICIES, not through the
@@ -157,7 +157,7 @@ _ABSENT_RECOVERED = True
 
 def _at_least(key: str, threshold: float) -> Signal:
     def evaluate(snapshot: EveusSnapshot) -> bool | None:
-        if not snapshot.supports(key) or key in snapshot.informational:  # pragma: no mutate - built at import with POLICIES (see above); pinned by the leakage policy tests
+        if not snapshot.supports(key):
             return _ABSENT_TRIGGER
         value = snapshot.get(key)
         return None if value is None else value >= threshold
@@ -174,15 +174,6 @@ def _at_most(key: str, threshold: float) -> Signal:
 
     return evaluate
 
-
-def _below(key: str, threshold: float) -> Signal:
-    def evaluate(snapshot: EveusSnapshot) -> bool | None:
-        if not snapshot.supports(key) or key in snapshot.informational:  # pragma: no mutate - built at import with POLICIES (see above); pinned by the leakage policy tests
-            return _ABSENT_RECOVERED
-        value = snapshot.get(key)
-        return None if value is None else value < threshold
-
-    return evaluate
 
 
 _GROUND_DOMAIN = frozenset({0, 1})
@@ -351,11 +342,9 @@ class SafetyPolicyState:
     trigger_streak: int = 0
     recovery_streak: int = 0
     recovered: bool = False
-    # Sticky memory: the current issue was confirmed recovered at some point
-    # since it was raised. Unlike ``recovered`` (which a hysteresis-band reading
-    # resets), this survives until the issue is deleted, so a fresh trigger after
-    # a genuine recovery can re-alert even when the user has already dismissed
-    # the now-stale notice.
+    # Confirmed recovery since the last active occurrence. This survives a
+    # hysteresis-band reading and is consumed when the next occurrence is
+    # confirmed, so a dismissal of the recovered notice can re-alert once.
     recovered_since_raised: bool = False
 
 
@@ -372,6 +361,7 @@ class EveusSafetyManager:
         self._entry = entry
         self._updater = updater
         self._states = {policy.key: SafetyPolicyState() for policy in POLICIES}
+        self._last_poll_sequence: int | None = None
         self._store: Store | None = None
 
     async def async_load(self) -> None:
@@ -426,7 +416,13 @@ class EveusSafetyManager:
         if not self._updater.available or not self._updater.last_update_success:
             return
         snapshot = self._updater.snapshot
+        sequence = getattr(self._updater, "poll_sequence", None)
+        repeated = sequence is not None and sequence == self._last_poll_sequence
+        self._last_poll_sequence = sequence
         for policy in POLICIES:
+            # Firmware discovery can resolve a fault on an already seen sample.
+            if repeated and not matching_firmware_fault(policy, snapshot):
+                continue
             self._process_policy(policy, self._states[policy.key], snapshot)
 
     def _process_policy(
@@ -466,9 +462,11 @@ class EveusSafetyManager:
                     issue = None
                 if issue is None:
                     _create_issue(self._hass, self._entry, policy)
-                    if state.recovered_since_raised:
-                        state.recovered_since_raised = False
-                        self._persist()
+                # A recurrence starts a new incident even if its notice is
+                # already visible. A later Ignore then applies to this incident.
+                if state.recovered_since_raised:
+                    state.recovered_since_raised = False
+                    self._persist()
             return
 
         # trigger is False -> condition absent; None -> unknown, leave streak.

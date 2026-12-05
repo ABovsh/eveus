@@ -18,11 +18,16 @@ poll itself.
 """
 from __future__ import annotations
 
-from collections.abc import Mapping
-import math
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+import time
 from typing import Any, Final
 
+from .const import MAX_COST_VALUE, MAX_ENERGY_KWH, OFFLINE_UPDATE_INTERVAL
+
 METER_DROP_CONFIRM_POLLS: Final = 3
+# Allow a missed offline refresh and its next retry, with a hard expiry.
+_RESET_CONFIRM_SECONDS: Final = 2 * OFFLINE_UPDATE_INTERVAL
 METER_STORE_VERSION: Final = 1
 # The readings are saved when they changed and this long has passed since the
 # last save: a baseline a little behind is as good against a dip to zero.
@@ -34,7 +39,13 @@ def meter_store_key(entry_id: str) -> str:
     return f"eveus_meters_{entry_id}"
 
 
-_METER_KEYS: Final = ("totalEnergy", "IEM1", "IEM2", "IEM1_money", "IEM2_money")
+_METER_MAXIMUMS: Final = {
+    "totalEnergy": MAX_ENERGY_KWH,
+    "IEM1": MAX_ENERGY_KWH,
+    "IEM2": MAX_ENERGY_KWH,
+    "IEM1_money": MAX_COST_VALUE,
+    "IEM2_money": MAX_COST_VALUE,
+}
 # The counter reset commands and the meters each one zeroes.
 _RESETS: Final[dict[str, tuple[str, ...]]] = {
     "rstEM1": ("IEM1", "IEM1_money"),
@@ -42,8 +53,8 @@ _RESETS: Final[dict[str, tuple[str, ...]]] = {
 }
 
 
-def _number(value: Any) -> float | None:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+def _number(value: Any, maximum: int) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= maximum:
         return None
     return value
 
@@ -54,11 +65,29 @@ class MeterGuard:
     def __init__(self) -> None:
         self._accepted: dict[str, float] = {}
         self._drops: dict[str, int] = {}
-        self._resets: set[str] = set()
+        self._resets: dict[str, float] = {}
 
     def baseline(self) -> dict[str, float]:
         """The last accepted reading of each meter seen so far."""
         return dict(self._accepted)
+
+    @contextmanager
+    def stage(self) -> Iterator[MeterGuard]:
+        """Keep the published readings until the poll can commit."""
+        staged = MeterGuard()
+        staged._accepted = self._accepted.copy()
+        staged._drops = self._drops.copy()
+        previous_resets = self._resets.copy()
+        staged._resets = previous_resets.copy()
+        yield staged
+
+        self._accepted = staged._accepted
+        self._drops = staged._drops
+        # Keep commands acknowledged while the poll waited for storage.
+        self._resets = staged._resets | {
+            key: deadline for key, deadline in self._resets.items()
+            if previous_resets.get(key) is not deadline
+        }
 
     def seed(self, saved: Any) -> None:
         """Take the readings a previous run saved, for the meters not yet seen.
@@ -68,24 +97,37 @@ class MeterGuard:
         """
         if not isinstance(saved, Mapping):
             return
-        for key in _METER_KEYS:
-            value = _number(saved.get(key))
-            if value is not None and value >= 0:
+        for key, maximum in _METER_MAXIMUMS.items():
+            value = _number(saved.get(key), maximum)
+            if value is not None:
                 self._accepted.setdefault(key, value)
+
+    def forget_pending_drops(self) -> None:
+        """A missed poll breaks the streak but keeps accepted readings and resets."""
+        self._drops.clear()
 
     def expect_reset(self, command: str) -> None:
         """Home Assistant just reset a counter: take its next drop at once."""
-        self._resets.update(_RESETS.get(command, ()))
+        if meters := _RESETS.get(command):
+            deadline = time.monotonic() + _RESET_CONFIRM_SECONDS
+            self._resets.update(dict.fromkeys(meters, deadline))
 
     def apply(self, payload: Mapping[str, Any]) -> dict[str, Any]:
         """The payload with every unconfirmed meter drop held back."""
         out = dict(payload)
-        for key in _METER_KEYS:
-            value = _number(out.get(key))
+        now = time.monotonic() if self._resets else 0.0
+        for key, maximum in _METER_MAXIMUMS.items():
+            deadline = self._resets.get(key)
+            if deadline is not None and now >= deadline:
+                self._resets.pop(key)
+                deadline = None
+            value = _number(out.get(key), maximum)
             if value is None:
+                self._drops.pop(key, None)
                 continue
             last = self._accepted.get(key)
-            if last is not None and value < last and key not in self._resets:
+            dropped = last is not None and value < last
+            if dropped and deadline is None:
                 drops = self._drops.get(key, 0) + 1
                 if drops < METER_DROP_CONFIRM_POLLS:
                     self._drops[key] = drops
@@ -93,5 +135,6 @@ class MeterGuard:
                     continue
             self._accepted[key] = value
             self._drops.pop(key, None)
-            self._resets.discard(key)
+            if dropped or value == 0:
+                self._resets.pop(key, None)
         return out

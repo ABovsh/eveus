@@ -66,6 +66,22 @@ SUBSTATE_REASONS: Final[Dict[int, str]] = {
 
 _SUBSTATE_ACTIVATION: Final[int] = 9
 
+# States in which REVE's subState 9 with a schedule on is the schedule holding
+# the car: 3 when plugged in outside the window (18.10), 5 when the window
+# closes mid-charge (live 05.12 07:01, 4/0 -> 5/9 at 64 %).
+REVE_SCHEDULE_WAIT_STATES: Final[frozenset[int]] = frozenset({3, 5})
+
+
+def reve_schedule_wait_state(state: int, *, session_measured: bool) -> bool:
+    """Whether a REVE state can be the schedule holding the car in this poll.
+
+    State 5 counts only on a measured GraphQL sample: a ``/main`` fallback
+    shows a Stop made in the charger's app as 5/9 too, without its flag.
+    """
+    return state in REVE_SCHEDULE_WAIT_STATES and (
+        state != DEVICE_STATE_COMPLETE or session_measured
+    )
+
 # The finish-event reason for a stop the charger made on its own settings. Any
 # other reason keeps the state-derived FINISHED_REASONS value it always had.
 SUBSTATE_FINISH_REASONS: Final[Dict[str, str]] = {
@@ -189,6 +205,7 @@ def finish_reason(
     ocpp: bool,
     stopped: bool = False,
     limit_reached: Optional[str] = None,
+    schedule_waiting: bool = False,
 ) -> str:
     """The ``reason`` of an ``eveus_charging_finished`` event.
 
@@ -198,5 +215,6 @@ def finish_reason(
     reason = not_charging_reason(
         state, substate, modern=modern, ocpp=ocpp, completed=False,  # pragma: no mutate - False and None are equally falsy; only read for truthiness
         stopped=stopped, limit_reached=limit_reached,
+        schedule_waiting=schedule_waiting,
     )
     return SUBSTATE_FINISH_REASONS.get(reason) or FINISHED_REASONS.get(state, "stopped")

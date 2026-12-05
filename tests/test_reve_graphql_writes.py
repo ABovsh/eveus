@@ -137,7 +137,10 @@ def test_one_charge_is_the_apps_start_command_that_ignores_the_schedule(
     assert _send(updater, "oneCharge", 1) is True
     assert _send(updater, "oneCharge", 0) is True
 
-    assert charger.paths() == ["/graphql", "/graphql"]
+    # Each switch reads the command first: Stop outranks One Charge, and the
+    # app may have changed the command since the last poll.
+    assert charger.paths() == ["/graphql"] * 4
+    assert [body["query"] for _, body in charger.calls][::2] == [reve.CHARGING_COMMAND_QUERY] * 2
     assert _inputs(charger) == [{"chargingCommand": 0}, {"chargingCommand": 1}]
 
 
@@ -150,7 +153,7 @@ def test_one_charge_off_does_not_release_a_stop(monkeypatch: pytest.MonkeyPatch)
 
     assert _send(updater, "oneCharge", 0) is True
 
-    assert charger.calls == []
+    assert [body["query"] for _, body in charger.calls] == [reve.CHARGING_COMMAND_QUERY]
 
 
 def test_one_charge_off_writes_nothing_when_the_command_is_unknown_to_be_0(
@@ -160,7 +163,7 @@ def test_one_charge_off_writes_nothing_when_the_command_is_unknown_to_be_0(
 
     assert _send(updater, "oneCharge", 0) is True
 
-    assert charger.calls == []
+    assert [body["query"] for _, body in charger.calls] == [reve.CHARGING_COMMAND_QUERY]
 
 
 def test_one_charge_shows_at_once_after_it_is_written(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -226,7 +229,7 @@ def test_a_limit_switched_on_writes_its_value(
 ) -> None:
     charger, updater = _known_charging(monkeypatch)
     assert _send(updater, command, value) is True  # off: kept, not written
-    assert charger.calls == []
+    assert _inputs(charger) == []
 
     assert _send(updater, switch, 1) is True
 
@@ -403,8 +406,22 @@ def test_the_refusal_names_the_reason() -> None:
     assert "only while the car is charging" in reve.limit_refusal("timeLimitS", 5, manual)
     assert reve.limit_refusal("timeLimitS", 5, manual, limit_reached=True) is None
     manual.restore()
-    assert "connector is replugged" in reve.limit_refusal("moneyLimit", charging.state, manual)
-    assert "connector is replugged" in reve.limit_refusal("moneyLimit", 5, manual, limit_reached=True)
+    assert "unplug the connector from the car" in reve.limit_refusal("moneyLimit", charging.state, manual)
+    assert "unplug the connector from the car" in reve.limit_refusal("moneyLimit", 5, manual, limit_reached=True)
+
+
+def test_the_manual_mode_refusal_names_the_way_out_the_firmware_has() -> None:
+    # F106: REVE_PLUS 1.0.3 reports the mode and leaves it when Stop and One
+    # Charge go off; older firmware only when the car is unplugged.
+    older = reve.ManualMode()
+    older.restore()
+    assert "turn off" not in reve.limit_refusal("moneyLimit", 4, older)
+    newer = reve.ManualMode()
+    newer.report(True)
+    newer.command(2)
+    reason = reve.limit_refusal("moneyLimit", 4, newer)
+    assert "turn off Stop and One Charge" in reason
+    assert "unplug the connector from the car" in reason
 
 
 # The session figure REVE reports for each limit field, in the same units.

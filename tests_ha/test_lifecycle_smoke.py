@@ -697,3 +697,66 @@ async def test_a_schedule_write_waiting_on_its_read_sends_nothing_after_unload(
     (outcome,) = await asyncio.wait_for(asyncio.gather(command, return_exceptions=True), 2)
     assert aioclient_mock.mock_calls[calls_at_unload:] == []
     assert isinstance(outcome, Exception), "a write that was never sent must not report success"
+
+
+async def test_setting_up_a_charger_registers_the_dashboard_card_again(hass, aioclient_mock) -> None:
+    """F093: removing the last charger drops the card resource; adding one again later,
+    without a restart, must bring it back (async_setup of the component runs only once)."""
+    from unittest.mock import patch
+
+    first = _entry(hass, HOST_A)
+    _mock_charger(aioclient_mock, HOST_A)
+    with patch.object(eveus, "_async_register_card", AsyncMock()) as register:
+        await _setup(hass, first)
+        before = register.await_count
+        assert before >= 1  # the component's own setup
+        assert await hass.config_entries.async_remove(first.entry_id)
+        await hass.async_block_till_done()
+        again = _entry(hass, HOST_B)
+        _mock_charger(aioclient_mock, HOST_B)
+        await _setup(hass, again)
+    assert register.await_count > before
+
+
+async def test_soc_limit_below_the_minimum_target_turns_off_and_refuses(
+    hass, aioclient_mock, monkeypatch,
+) -> None:
+    """Target SOC below 20 % turns the SOC limit off, with a logbook reason,
+    and turning it on below 20 % is refused; raising the target keeps it off."""
+    from homeassistant.exceptions import HomeAssistantError
+
+    entry = _entry(hass, HOST_A)
+    hass.config_entries.async_update_entry(entry, data={
+        **entry.data, CONF_SOC_MODE: SOC_MODE_ADVANCED,
+        CONF_INITIAL_SOC: 20, CONF_TARGET_SOC: 80, CONF_BATTERY_CAPACITY: 60,
+        CONF_SOC_CORRECTION: 0,
+    })
+    _mock_charger(aioclient_mock, HOST_A, json={**REAL_MAIN, "suspendLimits": 0})
+    await _setup(hass, entry)
+    switch_id = "switch.eveus_ev_charger_limit_soc_enabled"
+    target_id = "number.eveus_ev_charger_target_soc"
+    logbook = []
+    hass.bus.async_listen("logbook_entry", lambda event: logbook.append(event.data))
+    await hass.services.async_call("switch", "turn_on", {"entity_id": switch_id}, blocking=True)
+    assert hass.states.get(switch_id).state == "on"
+
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": target_id, "value": 5}, blocking=True,
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(target_id).state == "5.0"
+    assert hass.states.get(switch_id).state == "off"
+    assert [e["message"] for e in logbook] == ["turned off: Target SOC 5 % is below 20 %"]
+    assert logbook[0]["entity_id"] == switch_id
+
+    with pytest.raises(HomeAssistantError, match="20 % or more"):
+        await hass.services.async_call("switch", "turn_on", {"entity_id": switch_id}, blocking=True)
+    assert hass.states.get(switch_id).state == "off"
+
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": target_id, "value": 80}, blocking=True,
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(switch_id).state == "off"
+    await hass.services.async_call("switch", "turn_on", {"entity_id": switch_id}, blocking=True)
+    assert hass.states.get(switch_id).state == "on"

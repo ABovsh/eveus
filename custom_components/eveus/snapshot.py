@@ -156,13 +156,13 @@ _FIELDS: Final[dict[str, _Field]] = {
     "aiMode": _i(),
     "aiVoltage": _f(),
     "aiModecurrent": _f(0, MODEL_MAX),
-    # --- schedule slots -----------------------------------------------------
+    # --- schedule slots (charger-local minutes of day, like the Time entity) --
     "sh1Enabled": _i(),
     "sh2Enabled": _i(),
-    "sh1Start": _i(),
-    "sh1Stop": _i(),
-    "sh2Start": _i(),
-    "sh2Stop": _i(),
+    "sh1Start": _i(0, 1439),
+    "sh1Stop": _i(0, 1439),
+    "sh2Start": _i(0, 1439),
+    "sh2Stop": _i(0, 1439),
     "sh1CurrentEnable": _i(),
     "sh2CurrentEnable": _i(),
     "sh1EnergyEnable": _i(),
@@ -225,9 +225,6 @@ class EveusSnapshot:
     # availability from it, so nothing published for those firmwares changes.
     unsupported: frozenset[str] = frozenset()
     legacy_firmware: bool = False
-    # Readings shown for information only (REVE leakage): safety policies treat
-    # them as absent and fall back to the charger's own fault codes.
-    informational: frozenset[str] = frozenset()
 
     @classmethod
     def parse(
@@ -237,20 +234,23 @@ class EveusSnapshot:
         *,
         unsupported: frozenset[str] = frozenset(),
         legacy_firmware: bool = False,
-        informational: frozenset[str] = frozenset(),
+        state_ambiguous: bool = False,
     ) -> "EveusSnapshot":
         """Build a snapshot from a validated ``/main`` payload."""
         if not isinstance(payload, Mapping):
             # Never raised in production (the payload validator runs first),
             # but a snapshot must not be the thing that breaks a poll.
             return EMPTY_SNAPSHOT
+        values = _parse_fields(payload, model_max_current(model))
+        if state_ambiguous:
+            values.pop("state", None)
+            values.pop("subState", None)
         return cls(
             raw=payload,
-            values=_parse_fields(payload, model_max_current(model)),
+            values=values,
             model=model,
             unsupported=frozenset(unsupported),
             legacy_firmware=legacy_firmware,
-            informational=frozenset(informational),
         )
 
     @classmethod

@@ -7,11 +7,16 @@ blueprint:
     cloud involved.
 
 
-    Use a voltage sensor on the grid side of the inverter. It lifts any Stop
-    Charging that is on when the grid returns, including one you turned on by
-    hand; to keep such a stop, turn this automation off. While One Charge is on,
-    nothing is changed. This does not stop charging; for that, add "Eveus — stop
-    charging when the grid is gone" or your own automation.
+    Use a voltage sensor on the grid side of the inverter. It lifts only a Stop
+    Charging that came on while the grid was gone, that is below "No grid
+    below" or with no reading: one turned on earlier, or while the grid still
+    read "No grid below" or more (by hand, by the low-battery blueprint or by a
+    SOC limit, also while the car's load pulls a weak grid down), stays on. A
+    Stop turned on during an outage by hand is lifted too. If Home Assistant
+    restarts during an outage, Stop Charging stays on until you turn it off.
+    While One Charge is on, nothing is changed. This does not stop charging; for
+    that, add "Eveus — stop charging when the grid is gone" or your own
+    automation.
   domain: automation
   source_url: https://github.com/ABovsh/eveus/blob/main/blueprints/automation/eveus/resume_on_grid_return.yaml
   input:
@@ -25,11 +30,27 @@ blueprint:
             device_class: voltage
     threshold:
       name: Grid is back above (V)
+      description: >-
+        Keep it above the "No grid below" value of the stop blueprint, so a
+        reading cannot count as both grid gone and grid back.
       default: 190
       selector:
         number:
-          min: 100
+          min: 181
           max: 250
+          unit_of_measurement: "V"
+          mode: box
+    no_grid_threshold:
+      name: No grid below (V)
+      description: >-
+        Use the "No grid below" value of the stop blueprint. A Stop that comes
+        on while the grid reads below it, or has no reading, counts as an
+        outage stop.
+      default: 100
+      selector:
+        number:
+          min: 1
+          max: 180
           unit_of_measurement: "V"
           mode: box
     stop_switch:
@@ -47,35 +68,80 @@ blueprint:
             domain: switch
             integration: eveus
 
-mode: single
+mode: restart
 
-trigger_variables:
+variables:
   voltage: !input voltage_sensor
   limit: !input threshold
+  no_grid: !input no_grid_threshold
+  stop_entity: !input stop_switch
+  one_charge_entity: !input one_charge_switch
 
 triggers:
-  # Held for five minutes so a grid that comes and goes cannot restart the
-  # charge. A sensor with no number is not a grid, so it never lifts the stop.
+  # An observed off-to-on transition starts the wait during an outage.
+  - trigger: state
+    entity_id: !input stop_switch
+    from: "off"
+    to: "on"
+
+conditions:
+  - condition: state
+    entity_id: !input stop_switch
+    state: "on"
   # The reading is converted to volts from the sensor's unit (none means V); a
-  # unit that is not a voltage has no number.
-  - trigger: template
+  # unit that is not a voltage has no number. A Stop turned on while the sensor
+  # has no number counts as turned on without a grid.
+  - condition: template
     value_template: >-
       {% set scale = {'V': 1, 'mV': 0.001, 'μV': 0.000001, 'µV': 0.000001, 'kV': 1000, 'MV': 1000000} %}
       {% set unit = state_attr(voltage, 'unit_of_measurement') or 'V' %}
       {% set raw = states(voltage) %}
-      {% set volts = (raw | float) * scale[unit] if is_number(raw) and unit in scale else none %}
-      {{ volts is not none and volts > limit | float }}
-    for: "00:05:00"
+      {% set volts = ((raw | float) * scale[unit]) | round(3) if is_number(raw) and unit in scale else none %}
+      {{ volts is none or volts < no_grid | float }}
 
-conditions:
+actions:
+  # The One Charge switch is only a safeguard if it is the same charger's.
+  - if:
+      - condition: template
+        value_template: "{{ device_id(stop_entity) != device_id(one_charge_entity) }}"
+    then:
+      - action: persistent_notification.create
+        data:
+          title: "{{ this.attributes.friendly_name }}"
+          notification_id: "eveus_chargers_{{ this.entity_id }}"
+          message: >-
+            The Stop Charging switch and the One Charge switch belong to
+            different devices. Open the automation, pick both switches of the
+            same charger, and save it.
+    else:
+      - action: persistent_notification.dismiss
+        data:
+          notification_id: "eveus_chargers_{{ this.entity_id }}"
+  # Held for five minutes so a grid that comes and goes cannot restart the
+  # charge. A sensor with no number is not a grid, so it never lifts the stop.
+  - wait_for_trigger:
+      - trigger: template
+        value_template: >-
+          {% set scale = {'V': 1, 'mV': 0.001, 'μV': 0.000001, 'µV': 0.000001, 'kV': 1000, 'MV': 1000000} %}
+          {% set unit = state_attr(voltage, 'unit_of_measurement') or 'V' %}
+          {% set raw = states(voltage) %}
+          {% set volts = ((raw | float) * scale[unit]) | round(3) if is_number(raw) and unit in scale else none %}
+          {{ volts is not none and volts > limit | float }}
+        for: "00:05:00"
+        id: grid_back
+      # Someone lifted the Stop already: nothing is left to do.
+      - trigger: state
+        entity_id: !input stop_switch
+        to: "off"
+        id: lifted
+  - condition: template
+    value_template: "{{ wait.trigger is not none and wait.trigger.id == 'grid_back' }}"
   - condition: state
     entity_id: !input stop_switch
     state: "on"
   - condition: state
     entity_id: !input one_charge_switch
     state: "off"
-
-actions:
   - action: switch.turn_off
     target:
       entity_id: !input stop_switch

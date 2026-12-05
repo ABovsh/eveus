@@ -11,6 +11,7 @@ from homeassistant.helpers import issue_registry as ir
 
 from .config_flow import (
     migrate_device_identifiers,
+    title_after_edit,
     _flow_error,
     _merge_entry_data,
     build_user_data_schema,
@@ -96,7 +97,7 @@ class InvalidConfigRepairFlow(RepairsFlow):
                 self.hass.config_entries.async_update_entry(
                     entry,
                     data=entry_data,
-                    title=info["title"],
+                    title=title_after_edit(entry, info["title"]),
                     unique_id=new_unique_id,
                 )
                 # Reload BEFORE clearing the issue: if the reload fails the repair

@@ -121,3 +121,19 @@ def test_a_long_outage_keeps_the_ordinary_cadence(monkeypatch: pytest.MonkeyPatc
         _miss(updater)
         updater._next_poll_attempt = 0.0
     assert updater.update_interval == _IDLE
+
+
+def test_a_charger_off_since_setup_is_polled_every_sixty_seconds_at_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # F069: setup says "polled every 60 s"; no reading has ever stood, so
+    # there is nothing for a quick retry to keep inside a grace period.
+    from custom_components.eveus.const import OFFLINE_UPDATE_INTERVAL
+
+    charger = _Charger()
+    charger.missing = True
+    updater = _updater(monkeypatch, charger)
+    expected = timedelta(seconds=OFFLINE_UPDATE_INTERVAL)
+    for _ in range(3):
+        _miss(updater)
+        assert updater.update_interval == expected

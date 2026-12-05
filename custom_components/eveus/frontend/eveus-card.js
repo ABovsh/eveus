@@ -7,16 +7,18 @@ const currentNumber = (entity) => {
   return Number.isFinite(value) ? value : null;
 };
 const amps = (value) => value === null ? '—' : String(Number(value.toFixed(1)));
-// Mirrors custom_components/eveus/safety.py TEMPERATURE_HIGH_C — the
+// Mirrors custom_components/eveus/const.py TEMPERATURE_HIGH_C — the
 // charger's own firmware fault trip points. No live attribute exposes these, so this UI
 // threshold is duplicated here and must be kept in sync if the firmware limits change.
 const SAFETY_TEMP_HIGH_C = 80;
+// Home Assistant's SOC limit stops only at a Target SOC of this much or more (const.SOC_LIMIT_MIN_TARGET).
+const SOC_LIMIT_MIN_TARGET = 20;
 // The integration's own Connection Quality (HA→charger poll success %), with its Poor/Critical
 // boundary: a poor connection also means the rest of the row may be stale. Kept out of the
 // card-wide safety tint below — a connectivity hiccup is not an electrical hazard.
 const SAFETY_CONN_QUALITY_BAD_PCT = 60;
-// Mirrors const.py CLOCK_DRIFT_THRESHOLD_SECONDS: past it, schedules run at the wrong wall-clock
-// time and the integration raises its Repairs notice, so the card calls the drift bad from there.
+// Mirrors const.py CLOCK_DRIFT_THRESHOLD_SECONDS: more than this and schedules run at the wrong wall-clock
+// time and the integration raises its Repairs notice (`drift > threshold`), so the card calls the drift bad by the same rule.
 const CLOCK_DRIFT_THRESHOLD_S = 600;
 // The first option of the Time zone list: the Follow HA Time Zone switch, not a zone.
 const AUTO_ZONE = '__auto__';
@@ -57,11 +59,12 @@ const haptic = (type) => {
     if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') window.dispatchEvent(new CustomEvent('haptic', {detail: type}));
   } catch { /* no haptics here */ }
 };
-// "5h 31m" from seconds, the integration's own duration text.
+// "5h 31m" / "1d 02h 05m" from seconds: the integration's own duration text, so a live and a finished session read alike.
 const minutesOf = (hm) => Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3, 5));
 const hms = (seconds) => {
-  const h = Math.floor(seconds / 3600), m = Math.floor((seconds % 3600) / 60);
-  return h ? `${h}h ${m}m` : `${m}m`;
+  const d = Math.floor(seconds / 86400), h = Math.floor((seconds % 86400) / 3600), m = Math.floor((seconds % 3600) / 60);
+  const two = (n) => String(n).padStart(2, '0');
+  return d ? `${d}d ${two(h)}h ${two(m)}m` : h ? `${h}h ${two(m)}m` : `${m}m`;
 };
 // A duration sensor's value in whole seconds, in whatever unit the user set it to show.
 const DURATION_SECONDS = {ms: 0.001, s: 1, min: 60, h: 3600, d: 86400};
@@ -152,7 +155,7 @@ const I18N = {
       current: 'Charging current', adaptive: 'Adaptive charging', session: 'Session', limits: 'Charging limits', history: 'History', safety: 'Safety',
       schedules: 'Schedules', time: 'Charger clock'},
     offline: 'Offline', stopped: 'Stopped', error: 'Error', stateTitle: 'Charger state',
-    ago: (m) => m < 60 ? `${m}m ago` : `${Math.floor(m / 60)}h ago`,
+    ago: (m) => m < 60 ? `${m}m ago` : m < 1440 ? `${Math.floor(m / 60)}h ago` : `${Math.floor(m / 1440)}d ago`,
     ocpp: 'OCPP', ocppTitle: 'Connect to OCPP', one: 'One charge', oneTitle: 'One charge: ignore limits for this session',
     stop: 'Stop', stopTitle: 'Stop charging', sure: 'Sure?', tapAgain: 'Tap again', tapResume: 'Tap to resume', tapStop: 'Tap to stop', on: 'On', off: 'Off',
     battery: 'Battery', est: 'est.', inBattery: 'in battery', toTarget: 'To target', target: 'Target', finish: 'Finish',
@@ -192,7 +195,7 @@ const I18N = {
     faultHints: {cool: 'wait for it to cool', voltage: 'wait for the mains voltage to return to normal',
       leak: 'unplug the car and plug it in again; if it repeats, call an electrician', ground: 'check the earthing',
       overcurrent: 'lower the charging current', pilot: 'check the cable and the plug', service: 'restart the charger; if it repeats, contact service'},
-    noneOn: 'none on', lockedIdle: 'change while charging', lockedIdleNote: 'REVE keeps limits only for the current charge: change them while the car is charging or a limit has stopped it', lockedManual: 'manual mode', of: (a, b) => `${a} of ${b} A`, slowAdaptive: 'adaptive mode', slowSchedule: (n) => `Schedule ${n} limit`,
+    noneOn: 'none on', socFloor: (n) => `The SOC limit works from a Target SOC of ${n} %`, lockedIdle: 'change while charging', lockedIdleNote: 'REVE keeps the Energy, Time and Cost limits only for the current charge: change them while the car is charging or a limit has stopped it. Target SOC works at any time', lockedManual: 'manual mode', of: (a, b) => `${a} of ${b} A`, slowAdaptive: 'adaptive mode', slowSchedule: (n) => `Schedule ${n} limit`,
     slowCar: 'the car takes less', until: 'until', since: 'since', at: 'at', yesterday: 'yesterday',
     planUpTo: (n) => `Schedule ${n}: up to`, planEnough: (n) => `Schedule ${n}: enough for`,
     planTitle: 'What the next schedule can add at the set current and today\'s voltage (adaptive mode may slow it down)',
@@ -219,7 +222,7 @@ const I18N = {
       current: 'Струм заряджання', adaptive: 'Адаптивне заряджання', session: 'Сесія', limits: 'Ліміти заряджання', history: 'Лічильники', safety: 'Безпека',
       schedules: 'Розклади', time: 'Годинник станції'},
     offline: "Немає зв'язку", stopped: 'Зупинено', error: 'Помилка', stateTitle: 'Стан станції',
-    ago: (m) => m < 60 ? `${m} хв тому` : `${Math.floor(m / 60)} год тому`,
+    ago: (m) => m < 60 ? `${m} хв тому` : m < 1440 ? `${Math.floor(m / 60)} год тому` : `${Math.floor(m / 1440)} дн тому`,
     ocpp: 'OCPP', ocppTitle: 'Підключення до OCPP', one: 'Один заряд', oneTitle: 'Один заряд: без лімітів для цієї сесії',
     stop: 'Стоп', stopTitle: 'Зупинити заряджання', sure: 'Точно?', tapAgain: 'Ще раз', tapResume: 'Відновити', tapStop: 'Зупинити', on: 'Увімк', off: 'Вимк',
     battery: 'Батарея', est: 'оцін.', inBattery: 'у батареї', toTarget: 'До цілі', target: 'Ціль', finish: 'Завершення',
@@ -264,7 +267,7 @@ const I18N = {
     faultHints: {cool: 'зачекайте, поки охолоне', voltage: 'зачекайте, поки напруга мережі повернеться в норму',
       leak: 'відключіть і знову підключіть авто; якщо повторюється — зверніться до електрика', ground: 'перевірте заземлення',
       overcurrent: 'зменште струм заряджання', pilot: 'перевірте кабель і конектор', service: 'перезапустіть станцію; якщо повторюється — зверніться до сервісу'},
-    noneOn: 'усі вимкнено', lockedIdle: 'змінюються під час заряджання', lockedIdleNote: 'REVE зберігає ліміти лише для поточного заряджання: змінюйте їх, поки авто заряджається або коли заряджання зупинив ліміт', lockedManual: 'ручний режим', of: (a, b) => `${a} з ${b} A`, slowAdaptive: 'адаптивний режим', slowSchedule: (n) => `ліміт розкладу ${n}`,
+    noneOn: 'усі вимкнено', socFloor: (n) => `Ліміт SOC працює від Цільового SOC ${n} %`, lockedIdle: 'змінюються під час заряджання', lockedIdleNote: 'REVE зберігає ліміти енергії, часу й вартості лише для поточного заряджання: змінюйте їх, поки авто заряджається або коли заряджання зупинив ліміт. Цільовий SOC діє завжди', lockedManual: 'ручний режим', of: (a, b) => `${a} з ${b} A`, slowAdaptive: 'адаптивний режим', slowSchedule: (n) => `ліміт розкладу ${n}`,
     slowCar: 'авто приймає менше', until: 'до', since: 'з', at: 'о', yesterday: 'вчора',
     planUpTo: (n) => `Розклад ${n}: до`, planEnough: (n) => `Розклад ${n}: достатньо для`,
     planTitle: 'Скільки може додати наступний розклад за заданого струму й поточної напруги (адаптивний режим може сповільнити)',
@@ -545,11 +548,11 @@ class EveusCard extends HTMLElement {
       if (reset.dataset.reset) void this._resetCounter(reset.dataset.reset);
       else if (reset.dataset.resetConfirm) void this._resetCounter(reset.dataset.resetConfirm, true);
       else this._cancelReset();
-    } else if (statusToggle) void this._statusToggle(statusToggle.dataset.statusToggle);
+    } else if (statusToggle) void this._statusToggle(statusToggle.dataset.statusToggle, statusToggle.dataset.statusWant);
     else if (e.target.closest('[data-manual-off]')) void this._leaveManualMode();
     else if (step) void this._stepLimit(step.dataset.limitStep, Number(step.dataset.dir));
     else if (toggle) void this._toggleLimit(toggle.dataset.limitToggle);
-    else if (editTrigger) this._startLimitEdit(editTrigger.dataset.limitEditTrigger);
+    else if (editTrigger) this._startLimitEdit(editTrigger.dataset.limitEditTrigger, editTrigger.dataset.limitScope);
     else if (timeTrigger) this._startTimeEdit(timeTrigger.dataset.timeEditTrigger);
     else if (e.target.closest('[data-sync]')) void this._syncTime();
     else if (moreInfo) this._moreInfo(moreInfo.dataset.moreInfo);
@@ -583,7 +586,9 @@ class EveusCard extends HTMLElement {
     const retry = this._resolved && this._ids === null && Date.now() >= (this._retryAt || 0);
     this._watchRegistry();
     if ((!this._resolved || retry) && !this._resolving) void this._resolve();
-    if (this._resolved && this._wantsMonth && !this._monthBusy && Date.now() - (this._monthAt || 0) > MONTH_REFRESH_MS) void this._fetchMonth();
+    // Also at once when the calendar month has turned since these numbers were taken.
+    if (this._resolved && this._wantsMonth && !this._monthBusy
+      && (Date.now() - (this._monthAt || 0) > MONTH_REFRESH_MS || (this._month?.key && this._month.key !== this._monthKey()))) void this._fetchMonth();
     if (this._resolved && typeof this._hass?.callWS === 'function' && this._runKey !== (this._runKeyAsked ?? null)) {
       if (this._runKey === null) { this._runKeyAsked = null; this._runAt = null; } else void this._fetchRunSince();
     }
@@ -591,8 +596,9 @@ class EveusCard extends HTMLElement {
       && (Date.now() - (this._reveAt || 0) > REVE_SCHEDULES_REFRESH_MS || this._reveKey !== this._reveScheduleKey())) void this._fetchReveSchedules();
     for (const [key, pending] of Object.entries(this._limitPending || {})) {
       const entity = this._state(key);
-      const actual = typeof pending === 'boolean' ? entity?.state === 'on' : typeof pending === 'string' ? entity?.state : currentNumber(entity);
-      if (actual === pending) {
+      const expected = typeof pending === 'boolean' ? (pending ? 'on' : 'off') : pending;
+      const actual = typeof pending === 'number' ? currentNumber(entity) : entity?.state;
+      if (actual === expected) {
         clearTimeout(this._limitTimers[key]);
         delete this._limitPending[key];
       }
@@ -600,7 +606,7 @@ class EveusCard extends HTMLElement {
     // Bounds may change without a new state value. They participate in validation
     // and render scheduling, including a change received during a drag.
     if (this._draft !== null && (!this._canControl || !this._valid(this._draft))) this._reset();
-    if (this._sent && this._num('charging_current') === this._draft) this._reset();
+    if (this._sent && this._num('charging_current') === this._draft) this._settle();
     if (this._editingLimit || this._editingTime || this._editingSelect) return;
     if (this._sliding) { this._updateActual(); return; }
     // Home Assistant hands over a new hass on every state change anywhere — several a second.
@@ -649,6 +655,7 @@ class EveusCard extends HTMLElement {
     this._editingTime = null;
     this._timeValue = null;
     clearTimeout(this._syncTimer);
+    this._syncPending = null;
     this._syncDone = false;
     this._showError(false);
     clearTimeout(this._selectTimer);
@@ -690,13 +697,19 @@ class EveusCard extends HTMLElement {
     if (this._resolveAgain) { this._resolveAgain = false; void this._resolve(); return; }
     this.hass = this._hass;
   }
-  // Look up deferred entities on creation and re-find known entities after a rename.
+  // Look up deferred entities on creation, re-find known entities after a rename, and drop removed or disabled ones.
   _watchRegistry() {
     if (this._registryUnsub || this.isConnected === false || typeof this._hass?.connection?.subscribeEvents !== 'function') return;
     const subscription = this._registryUnsub = this._hass.connection.subscribeEvents((event) => {
       const data = event?.data;
       const old = data?.old_entity_id;
-      if (data?.action !== 'create' && (!old || !Object.values(this._ids || {}).includes(old))) return;
+      const ours = Object.values(this._ids || {});
+      // A new entity, a rename of one of ours, one of ours removed, or an entity enabled or disabled.
+      const relevant = data?.action === 'create'
+        || (old && ours.includes(old))
+        || (data?.action === 'remove' && ours.includes(data.entity_id))
+        || (data?.action === 'update' && data.changes && 'disabled_by' in data.changes);
+      if (!relevant) return;
       if (this._resolving) this._resolveAgain = true;
       else void this._resolve();
     }, 'entity_registry_updated');
@@ -734,6 +747,15 @@ class EveusCard extends HTMLElement {
     this._sliding = false;
     this._sent = false;
     this._request = (this._request || 0) + 1;
+  }
+  // The entity already shows the requested value: free the slider, but keep the request number so
+  // the service call that is still in flight can report a refusal.
+  _settle() {
+    clearTimeout(this._timer);
+    this._draft = null;
+    this._asking = false;
+    this._sliding = false;
+    this._sent = false;
   }
   _expire() {
     clearTimeout(this._timer);
@@ -786,7 +808,7 @@ class EveusCard extends HTMLElement {
       await this._hass.callService('number', 'set_value', {entity_id: this._ids.charging_current, value});
     } catch {
       if (request !== this._request) return;
-      this._reset();
+      if (this._sent) this._reset();
       this._showError('current');
       this._render();
     }
@@ -868,10 +890,14 @@ class EveusCard extends HTMLElement {
     const entity = this._state(key);
     return entity?.attributes?.assumed_state === true && entity.state === 'unknown';
   }
-  async _toggleLimit(key, confirmed = false) {
+  // `want` (true/false) is the action the user saw and tapped; with it the call is an explicit turn_on/turn_off
+  // for `id` and does nothing if the switch is already there or the card now points at another entity.
+  async _toggleLimit(key, confirmed = false, want, id = this._ids?.[key]) {
     const entity = this._state(key);
     if (!this._online || !entity || (!['on', 'off'].includes(entity.state) && !this._assumedUnknown(key))) return;
-    const value = !this._limitOn(key);
+    if (id !== this._ids?.[key]) return;
+    const value = typeof want === 'boolean' ? want : !this._limitOn(key);
+    if (value === this._limitOn(key)) return;
     const weakening = (key === 'ground_protection' && !value)
       || (key === 'household_socket_16_a' && !value)
       || (key === 'limit_disable_all' && value)
@@ -884,15 +910,17 @@ class EveusCard extends HTMLElement {
     const timer = this._setLimitPending(key, value);
     this._render();
     try {
-      await this._hass.callService('switch', value ? 'turn_on' : 'turn_off', {entity_id: this._ids[key]});
+      await this._hass.callService('switch', value ? 'turn_on' : 'turn_off', {entity_id: id});
     } catch {
       this._rejectLimitPending(key, timer);
     }
   }
+  // Target SOC is the integration's own number, available whether or not the charger answers.
+  _editable(key) { return this._online || key === 'target_soc'; }
   async _stepLimit(key, direction) {
     const entity = this._state(key), attrs = entity?.attributes;
     const value = this._limitValue(key);
-    if (!this._online || value === null || !attrs || ![attrs.min, attrs.max, attrs.step].every(Number.isFinite)) return;
+    if (!this._editable(key) || value === null || !attrs || ![attrs.min, attrs.max, attrs.step].every(Number.isFinite)) return;
     const next = Math.max(attrs.min, Math.min(attrs.max, value + direction * attrs.step));
     if (next === value) return;
     const rounded = Number(next.toFixed(6));
@@ -908,7 +936,7 @@ class EveusCard extends HTMLElement {
   async _commitLimitEdit(key, raw) {
     this._editingLimit = null;
     const entity = this._state(key), attrs = entity?.attributes;
-    if (!this._online || !attrs || ![attrs.min, attrs.max, attrs.step].every(Number.isFinite)) { this._render(); return; }
+    if (!this._editable(key) || !attrs || ![attrs.min, attrs.max, attrs.step].every(Number.isFinite)) { this._render(); return; }
     if (raw == null || (typeof raw === 'string' && !raw.trim())) { this._render(); return; }
     const parsed = Number(raw);
     if (!Number.isFinite(parsed)) { this._render(); return; }
@@ -925,9 +953,11 @@ class EveusCard extends HTMLElement {
       this._rejectLimitPending(key, timer);
     }
   }
-  _startLimitEdit(key) {
-    if (!this._online) return;
+  // Target SOC can show in Limits and Advanced controls at once: `scope` opens only the tapped one.
+  _startLimitEdit(key, scope = null) {
+    if (!this._editable(key)) return;
     this._editingLimit = key;
+    this._editingScope = scope || null;
     this._render();
   }
   // The stepper + tap-to-edit value shared by Limits, Advanced controls and Adaptive.
@@ -938,17 +968,18 @@ class EveusCard extends HTMLElement {
     // Time units have words in the card's language; kWh, V, A and currencies stay symbols.
     return CURRENCY[rawUnit] || this._t.units[rawUnit] || rawUnit;
   }
-  _numberValue({key, label, fallbackUnit, readonly = false, unit: showUnit = true}, locked = false) {
+  _numberValue({key, label, fallbackUnit, readonly = false, unit: showUnit = true, scope = null}, locked = false) {
     const entity = this._state(key), attrs = entity?.attributes || {};
     const value = this._limitValue(key);
     const unit = showUnit ? `<small>${this._unit(key, fallbackUnit)}</small>` : '';
-    const disabled = !this._online || locked || value === null || ![attrs.min, attrs.max, attrs.step].every(Number.isFinite);
+    const disabled = !this._editable(key) || locked || value === null || ![attrs.min, attrs.max, attrs.step].every(Number.isFinite);
     const shown = value === null ? '—' : Number(value.toFixed(attrs.step < 1 ? 1 : 0));
     if (readonly) return `<div class="limit-value readonly"><b data-fit>${shown}${unit}</b></div>`;
-    const editing = this._editingLimit === key;
+    const editing = this._editingLimit === key && (!this._editingScope || this._editingScope === scope);
+    const scopeAttr = scope ? ` data-limit-scope="${scope}"` : '';
     const display = editing
-      ? this._numberInput(key, label, value, attrs, disabled)
-      : `<button class="limit-value-btn" data-limit-edit-trigger="${key}" aria-label="${this._t.set}: ${label}" ${disabled ? 'disabled' : ''}>
+      ? this._numberInput(key, label, value, attrs, disabled, scope)
+      : `<button class="limit-value-btn" data-limit-edit-trigger="${key}"${scopeAttr} aria-label="${this._t.set}: ${label}" ${disabled ? 'disabled' : ''}>
         <b data-fit>${shown}${unit}</b>
       </button>`;
     return `<div class="limit-value">
@@ -957,17 +988,21 @@ class EveusCard extends HTMLElement {
         <button data-limit-step="${key}" data-dir="1" aria-label="${this._t.increase}: ${label}" ${disabled ? 'disabled' : ''}>+</button>
       </div>`;
   }
-  _numberInput(key, label, value, attrs, disabled) {
-    return `<input type="number" class="limit-edit-input" data-limit-edit="${key}" value="${value ?? ''}" min="${attrs.min ?? ''}" max="${attrs.max ?? ''}" step="${attrs.step ?? 1}" inputmode="decimal" aria-label="${this._t.set}: ${label}" ${disabled ? 'disabled' : ''}>`;
+  _numberInput(key, label, value, attrs, disabled, scope = null) {
+    return `<input type="number" class="limit-edit-input" data-limit-edit="${key}"${scope ? ` data-limit-scope="${scope}"` : ''} value="${value ?? ''}" min="${attrs.min ?? ''}" max="${attrs.max ?? ''}" step="${attrs.step ?? 1}" inputmode="decimal" aria-label="${this._t.set}: ${label}" ${disabled ? 'disabled' : ''}>`;
   }
   _limitTile({key, toggle, label, fallbackUnit, readonly = false}, suspended, locked = false) {
     const enabled = this._limitOn(toggle);
     const cls = ['limit-tile', enabled ? '' : 'inactive', enabled && !suspended ? 'active' : '', enabled && suspended ? 'saved' : ''].filter(Boolean).join(' ');
+    // Home Assistant refuses the SOC limit below the minimum Target SOC: the toggle says from what target it works.
+    const target = toggle === 'limit_soc_enabled' && !enabled ? this._num(key) : null;
+    const belowMin = target !== null && target < SOC_LIMIT_MIN_TARGET;
+    const unit = belowMin ? `≥${SOC_LIMIT_MIN_TARGET} %` : this._unit(key, fallbackUnit);
     return `<div class="${cls}">
-      <button class="limit-toggle" data-limit-toggle="${toggle}" role="switch" aria-checked="${enabled}" aria-label="${label}: ${this._t.limit}" ${!this._online || locked ? 'disabled' : ''}>
-        <span data-fit="10.5">${label}<small class="tile-unit">${this._unit(key, fallbackUnit)}</small></span><i></i>
+      <button class="limit-toggle" data-limit-toggle="${toggle}" role="switch" aria-checked="${enabled}" aria-label="${label}: ${this._t.limit}" ${belowMin ? `title="${this._t.socFloor(SOC_LIMIT_MIN_TARGET)}" ` : ''}${!this._online || locked || belowMin ? 'disabled' : ''}>
+        <span data-fit="10.5">${label}<small class="tile-unit">${unit}</small></span><i></i>
       </button>
-      ${this._numberValue({key, label, fallbackUnit, readonly, unit: false}, locked)}
+      ${this._numberValue({key, label, fallbackUnit, readonly, unit: false, scope: 'limits'}, locked)}
     </div>`;
   }
   _limitsSection(fold = null) {
@@ -976,12 +1011,10 @@ class EveusCard extends HTMLElement {
     if (!['limit_disable_all', 'limit_energy_enabled', 'limit_time_enabled', 'limit_cost_enabled', 'limit_soc_enabled'].some((key) => this._ids?.[key])) return `<div class="message">${t.none.limits}</div>`;
     const suspended = this._limitOn('limit_disable_all');
     const items = [];
-    // One Target SOC editor per card: when Advanced controls shows it, this tile keeps only the stop switch.
-    const targetOwned = this._advanced && this._config.sections.includes('advanced_controls');
-    // SOC is an Advanced-mode feature: Basic keeps Energy, Time and Cost only.
-    if (this._advanced && this._ids.limit_soc_enabled && this._ids.target_soc && this._shows('limits', 'soc')) items.push(targetOwned
-      ? {key:'target_soc',toggle:'limit_soc_enabled',label:t.soc,fallbackUnit:'%',readonly:true}
-      : {key:'target_soc',toggle:'limit_soc_enabled',label:t.soc,fallbackUnit:'%'});
+    // SOC is an Advanced-mode feature: Basic keeps Energy, Time and Cost only. Target SOC is the
+    // integration's own limit, so it stays editable here even when Advanced controls shows it too.
+    if (this._advanced && this._ids.limit_soc_enabled && this._ids.target_soc && this._shows('limits', 'soc')) items.push(
+      {key:'target_soc',toggle:'limit_soc_enabled',label:t.soc,fallbackUnit:'%'});
     items.push(
       ...[
         {key:'limit_energy',toggle:'limit_energy_enabled',label:t.energy,fallbackUnit:'kWh',item:'energy'},
@@ -999,7 +1032,8 @@ class EveusCard extends HTMLElement {
     // REVE takes a limit only while charging outside manual mode, so its limits are locked otherwise and a
     // note under the title says why and until when; a folded row keeps a short form with the full text as a tooltip.
     const manualLock = !suspended && this._manualMode;
-    const idleLock = !suspended && !this._ignoring && this._limitsLocked;
+    // Target SOC is never locked, so the idle lock (and its note) concerns only the charger's own limits.
+    const idleLock = !suspended && !this._ignoring && this._limitsLocked && items.some((item) => item.key !== 'target_soc');
     const shortNote = (text, title) => `<small class="limits-note" title="${title}">${text}</small>`;
     const note = suspended ? ''
       : closed && manualLock ? shortNote(t.lockedManual, t.manualOverrides.limits) + this._overrideFlag('limits')
@@ -1034,11 +1068,12 @@ class EveusCard extends HTMLElement {
     const groundOk = groundState === 'Connected';
     const protectionKnown = ['on', 'off'].includes(this._state('ground_protection')?.state);
     const protectionOn = this._limitOn('ground_protection');
-    const tempCls = (value) => value === null ? '' : value >= SAFETY_TEMP_HIGH_C ? 'bad' : 'good';
+    // Judged as shown: the tiles print whole numbers, and 79.6 reads "80".
+    const tempCls = (value) => value === null ? '' : Math.round(value) >= SAFETY_TEMP_HIGH_C ? 'bad' : 'good';
     // Leakage is shown for information on every firmware: no colour, no part in
     // the tint. The charger's own trip (a fault state) is the alarm (issue #25).
     const leakCls = '';
-    const connCls = conn === null ? '' : conn <= SAFETY_CONN_QUALITY_BAD_PCT ? 'bad' : 'good';
+    const connCls = conn === null ? '' : Math.round(conn) <= SAFETY_CONN_QUALITY_BAD_PCT ? 'bad' : 'good';
     const groundCls = groundKnown ? (groundOk ? 'good' : 'bad') : '';
     const protectionCls = protectionKnown ? (protectionOn ? 'good' : 'bad') : '';
     const anyKnown = box !== null || plug !== null || groundKnown || protectionKnown;
@@ -1309,7 +1344,7 @@ class EveusCard extends HTMLElement {
       {key: 'battery_capacity', item: 'capacity', label: t.capacity, fallbackUnit: 'kWh', title: t.capacityTitle},
       {key: 'soc_correction', item: 'loss', label: t.loss, fallbackUnit: '%', title: t.lossTitle},
     ].filter((item) => this._ids[item.key] && this._shows('advanced_controls', item.item));
-    const tiles = items.map((item) => `<div class="limit-tile" title="${item.title}"><div class="limit-toggle"><span data-fit="10.5">${item.label}<small class="tile-unit">${this._unit(item.key, item.fallbackUnit)}</small></span></div>${this._numberValue({...item, unit: false})}</div>`).join('');
+    const tiles = items.map((item) => `<div class="limit-tile" title="${item.title}"><div class="limit-toggle"><span data-fit="10.5">${item.label}<small class="tile-unit">${this._unit(item.key, item.fallbackUnit)}</small></span></div>${this._numberValue({...item, unit: false, scope: 'controls'})}</div>`).join('');
     // Battery settings wear the battery section's colour, so the pair reads as one group.
     return `<section class="${['limits controls', `soc-${this._socColor}`, this._online ? '' : 'off'].filter(Boolean).join(' ')}" aria-label="${t.aria.controls}">
       <div class="limits-grid ${GRID[items.length] || 'four'}">${tiles}</div>
@@ -1479,7 +1514,7 @@ class EveusCard extends HTMLElement {
     return WEEK.filter((d) => days.includes(d)).map((d) => t.days[d]).join(' ');
   }
   // ---- REVE: every schedule and its days, read over the integration's WebSocket. ----
-  get _wantsReveSchedules() { return !!this._ids?.reve_api && this._config.sections.includes('schedules') && typeof this._hass?.callWS === 'function'; }
+  get _wantsReveSchedules() { return !!this._ids?.reve_api && (this._config.sections.includes('schedules') || this._config.sections.includes('status')) && typeof this._hass?.callWS === 'function'; }
   _reveScheduleKey() {
     return JSON.stringify([1, 2].flatMap((n) => ['enabled', 'start', 'stop'].map((f) => this._state(`schedule_${n}_${f}`)?.state ?? null))
       .concat(this._state('reve_api')?.state ?? null));
@@ -1551,7 +1586,7 @@ class EveusCard extends HTMLElement {
     this._render();
     const device = this._config.device_id || this._deviceId;
     try {
-      const result = await this._hass.callWS({type: 'eveus/reve_schedule_weekdays', ...(device ? {device_id: device} : {}), schedule: n, weekdays: next});
+      const result = await this._hass.callWS({type: 'eveus/reve_schedule_weekdays', ...(device ? {device_id: device} : {}), schedule: n, weekday: day, on: !days.includes(day)});
       if (generation !== this._generation) return;
       const written = Array.isArray(result?.weekdays) ? result.weekdays : next;
       // A read that failed meanwhile left no schedules to update; the write still went through.
@@ -1571,7 +1606,7 @@ class EveusCard extends HTMLElement {
   _nowHM(offsetSeconds = 0) { return this._hm(new Date(Date.now() + offsetSeconds * 1000)); }
   _scheduleHM() {
     const drift = this._online ? this._num('time_drift') : null;
-    return drift !== null && Math.abs(drift) < CLOCK_DRIFT_THRESHOLD_S ? this._nowHM(drift) : null;
+    return drift !== null && Math.abs(drift) <= CLOCK_DRIFT_THRESHOLD_S ? this._nowHM(drift) : null;
   }
   // 24-hour HH:MM in Home Assistant's zone.
   _hm(date) {
@@ -1585,7 +1620,7 @@ class EveusCard extends HTMLElement {
   // The charger's weekday (0 = Sunday, as REVE counts) on the same clock as _scheduleHM.
   _scheduleDay() {
     const drift = this._online ? this._num('time_drift') : null;
-    if (drift === null || Math.abs(drift) >= CLOCK_DRIFT_THRESHOLD_S) return null;
+    if (drift === null || Math.abs(drift) > CLOCK_DRIFT_THRESHOLD_S) return null;
     const date = new Date(Date.now() + drift * 1000), tz = this._hass?.config?.time_zone;
     try {
       return ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(new Intl.DateTimeFormat('en-US', {weekday: 'short', ...(tz ? {timeZone: tz} : {})}).format(date));
@@ -1613,18 +1648,38 @@ class EveusCard extends HTMLElement {
   _nextScheduleStart() {
     if (this._ignoring) return null;
     const n = this._nextSchedule();
-    return n ? this._timeShown(`schedule_${n}_start`) : null;
+    return n ? this._scheduleSpan(n).start : null;
   }
-  // The enabled schedule whose start comes next on the charger's clock.
+  // The start and stop (HH:MM) of an enabled schedule: 1 and 2 from their entities, REVE's others from its schedule list.
+  _scheduleSpan(n) {
+    if (n <= 2) {
+      if (!this._ids?.[`schedule_${n}_enabled`] || !this._limitOn(`schedule_${n}_enabled`)) return null;
+      const start = this._timeShown(`schedule_${n}_start`);
+      return start ? {start, stop: this._timeShown(`schedule_${n}_stop`)} : null;
+    }
+    const item = this._reveSchedules?.[n - 1];
+    const hm = (minutes) => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+    return item && item.enabled && item.start !== item.end && Number.isFinite(item.start) && Number.isFinite(item.end) ? {start: hm(item.start), stop: hm(item.end)} : null;
+  }
+  // The enabled schedule whose start comes next on the charger's clock, looking up to a week ahead:
+  // a REVE schedule that runs on some days only starts on the next of them. The minute of a start still counts.
   _nextSchedule() {
     const clock = this._scheduleHM();
     if (clock === null) return null;
     const now = minutesOf(clock), day = this._scheduleDay();
-    // Its next start is today or, once passed, tomorrow: on a REVE schedule that has to be one of its days.
-    const startsOnItsDay = (n) => day === null || this._runsOn(n, minutesOf(this._timeShown(`schedule_${n}_start`)) > now ? day : (day + 1) % 7);
-    const next = [1, 2].filter((n) => this._ids?.[`schedule_${n}_enabled`] && this._limitOn(`schedule_${n}_enabled`) && this._timeShown(`schedule_${n}_start`) && startsOnItsDay(n))
-      .sort((a, b) => (minutesOf(this._timeShown(`schedule_${a}_start`)) - now + 1440) % 1440 - (minutesOf(this._timeShown(`schedule_${b}_start`)) - now + 1440) % 1440);
-    return next[0] ?? null;
+    let best = null, bestWait = Infinity;
+    for (let n = 1; n <= Math.max(2, this._reveSchedules?.length ?? 0); n++) {
+      const span = this._scheduleSpan(n);
+      if (!span) continue;
+      const start = minutesOf(span.start);
+      for (let ahead = 0; ahead <= 7; ahead++) {
+        const wait = ahead * 1440 + start - now;
+        if (wait < 0 || !this._runsOn(n, day === null ? null : (day + ahead) % 7)) continue;
+        if (wait < bestWait) { best = n; bestWait = wait; }
+        break;
+      }
+    }
+    return best;
   }
   _schedulesShown() { return [1, 2].filter((n) => this._ids?.[`schedule_${n}_enabled`] && this._shows('schedules', `schedule_${n}`)); }
   // One charge charges at once whatever the schedules say; only worth saying while one is on.
@@ -1671,8 +1726,8 @@ class EveusCard extends HTMLElement {
   _overrideIcon() { return this._oneChargeNote ? 'mdi:lightning-bolt-circle' : this._stopNote ? 'mdi:stop-circle-outline' : 'mdi:hand-back-right'; }
   _override(kind) {
     const t = this._t;
-    const off = this._oneChargeNote ? `<button class="override-off" data-status-toggle="one_charge" title="${t.oneTitle}">${t.turnOff}</button>`
-      : this._stopNote ? `<button class="override-off" data-status-toggle="stop_charging" title="${t.stopTitle}">${t.turnOff}</button>`
+    const off = this._oneChargeNote ? `<button class="override-off" data-status-toggle="one_charge" data-status-want="off" title="${t.oneTitle}">${t.turnOff}</button>`
+      : this._stopNote ? `<button class="override-off" data-status-toggle="stop_charging" data-status-want="off" title="${t.stopTitle}">${t.turnOff}</button>`
       : this._manualLeavable ? `<button class="override-off" data-manual-off>${t.turnOff}</button>` : '';
     return `<div class="override" role="note"><ha-icon icon="${this._overrideIcon()}"></ha-icon><span>${this._overrideText(kind)}</span>${off}</div>`;
   }
@@ -1690,20 +1745,30 @@ class EveusCard extends HTMLElement {
   }
   async _syncTime() {
     const entity = this._state('sync_time');
-    if (!this._online || !entity || entity.state === 'unavailable') return;
-    this._syncDone = true;
-    haptic('success');
+    if (this._syncPending || !this._online || !entity || entity.state === 'unavailable') return;
+    const request = {};
+    this._syncPending = request;
+    this._syncDone = false;
+    this._showError(false);
     clearTimeout(this._syncTimer);
-    this._syncTimer = setTimeout(() => { this._syncDone = false; this._render(); }, 3000);
     this._render();
+    let sent;
     try {
       await this._hass.callService('button', 'press', {entity_id: this._ids.sync_time});
+      sent = true;
     } catch {
-      clearTimeout(this._syncTimer);
-      this._syncDone = false;
-      this._showError(true);
-      this._render();
+      sent = false;
     }
+    if (this._syncPending !== request) return;
+    this._syncPending = null;
+    if (sent) {
+      this._syncDone = true;
+      haptic('success');
+      this._syncTimer = setTimeout(() => { this._syncDone = false; this._render(); }, 3000);
+    } else {
+      this._showError(true);
+    }
+    this._render();
   }
   _timeSection() {
     const t = this._t, on = this._online;
@@ -1717,7 +1782,8 @@ class EveusCard extends HTMLElement {
     const following = canFollow && this._following();
     const zoneLabel = (o) => o === '0' ? 'UTC' : `UTC${o}`;
     let autoEl = '';
-    if (canFollow) {
+    // The integration never sends a fractional offset, so Auto is not offered for such a zone (unless it is already on).
+    if (canFollow && (following || !this._haZoneFractional())) {
       const followZone = known ? zoneLabel(zoneEntity.state) : '—';
       const autoText = following ? t.autoZoneOn(followZone) : t.autoZone;
       autoEl = `<option value="${AUTO_ZONE}"${following ? ' selected' : ''}>${autoText}</option>`;
@@ -1735,15 +1801,16 @@ class EveusCard extends HTMLElement {
       ${placeholder}${autoEl}${options.map(zoneOption).join('')}</select></label>`;
     }
     const drift = on ? this._num('time_drift') : null;
-    const driftCls = drift === null ? '' : Math.abs(drift) >= CLOCK_DRIFT_THRESHOLD_S ? 'bad' : 'good';
+    const driftCls = drift === null ? '' : Math.abs(drift) > CLOCK_DRIFT_THRESHOLD_S ? 'bad' : 'good';
     // A right clock shows the charger's own time; a wrong one how far it is off, next to Sync.
     const clock = this._scheduleHM();
     const driftEl = this._ids.time_drift && this._shows('time', 'drift') ? `<button class="time-item" data-more-info="time_drift" title="${clock ? t.clock : t.drift} — ${t.details}"><ha-icon icon="${clock ? 'mdi:alarm' : 'mdi:clock-alert-outline'}"></ha-icon><span class="${['time-drift', driftCls].filter(Boolean).join(' ')}">${clock ?? this._driftText(drift)}</span></button>` : '';
-    const syncOk = on && this._state('sync_time') && this._state('sync_time').state !== 'unavailable';
+    const syncOk = on && !this._syncPending && this._state('sync_time') && this._state('sync_time').state !== 'unavailable';
     const fix = known && !following ? this._zoneFix(zone, drift, options) : null;
-    const syncEl = fix && this._shows('time', 'zone')
-      ? `<button class="time-sync time-fix" data-zone-fix="${fix}" title="${t.zoneFixTitle}"><ha-icon icon="mdi:map-clock-outline"></ha-icon><span>${t.setZone(fix === '0' ? 'UTC' : `UTC${fix}`)}</span></button>`
-      : this._ids.sync_time && this._shows('time', 'sync') ? `<button class="${['time-sync', this._syncDone ? 'done' : ''].filter(Boolean).join(' ')}" data-sync title="${t.syncTitle}"${syncOk ? '' : ' disabled'}><ha-icon icon="${this._syncDone ? 'mdi:check' : 'mdi:clock-check-outline'}"></ha-icon><span>${this._syncDone ? t.synced : t.sync}</span></button>` : '';
+    // The zone hint sits beside Sync, never in its place: a clock can be off in both.
+    const fixEl = fix && this._shows('time', 'zone')
+      ? `<button class="time-sync time-fix" data-zone-fix="${fix}" title="${t.zoneFixTitle}"><ha-icon icon="mdi:map-clock-outline"></ha-icon><span>${t.setZone(fix === '0' ? 'UTC' : `UTC${fix}`)}</span></button>` : '';
+    const syncEl = fixEl + (this._ids.sync_time && this._shows('time', 'sync') ? `<button class="${['time-sync', this._syncDone ? 'done' : ''].filter(Boolean).join(' ')}" data-sync title="${t.syncTitle}"${syncOk ? '' : ' disabled'}><ha-icon icon="${this._syncDone ? 'mdi:check' : 'mdi:clock-check-outline'}"></ha-icon><span>${this._syncDone ? t.synced : t.sync}</span></button>` : '');
     return `<section class="${['sl time', driftCls === 'bad' ? 'time-bad' : '', on ? '' : 'off'].filter(Boolean).join(' ')}" aria-label="${t.aria.time}">
       <ha-icon icon="mdi:clock-outline"></ha-icon><span class="label time-label">${t.time}</span>
       <div class="time-row">${zoneEl}${driftEl}${syncEl}</div>
@@ -1779,7 +1846,8 @@ class EveusCard extends HTMLElement {
       const hm = this._hm(date), fmt = (o) => new Intl.DateTimeFormat(uk ? 'uk' : 'en-GB', {...o, ...zone}).format(date);
       if (days <= 0) return {text: hm, today: true};
       if (days === 1) return {text: `${this._t.yesterday} ${hm}`, today: false};
-      return {text: `${days < 7 ? fmt({weekday: 'short'}) : fmt({day: 'numeric', month: 'short'})} ${hm}`, today: false};
+      const older = days >= 7, otherYear = older && fmt({year: 'numeric'}) !== new Intl.DateTimeFormat(uk ? 'uk' : 'en-GB', {year: 'numeric', ...zone}).format(new Date(Date.now()));
+      return {text: `${older ? fmt({day: 'numeric', month: 'short', ...(otherYear ? {year: 'numeric'} : {})}) : fmt({weekday: 'short'})} ${hm}`, today: false};
     } catch {
       return {text: this._hm(date), today: true};
     }
@@ -1849,12 +1917,18 @@ class EveusCard extends HTMLElement {
     }
   }
   // Stopping a running charge asks once, in the button itself; everything else is one tap.
-  async _statusToggle(key) {
+  // `shown` is what the tapped button said ('on' or 'off'); a button that outlived the state it described
+  // therefore never flips the switch the other way.
+  async _statusToggle(key, shown) {
     const entity = this._state(key);
     if (!this._online || !entity || !['on', 'off'].includes(entity.state)) return;
-    if (key === 'stop_charging' && !this._limitOn(key) && this._charging && this._statusAsk !== key) {
+    const asked = this._statusAsk === key && !this._limitOn(key) ? this._statusAskFor : null;
+    if (this._statusAsk === key && !asked) this._statusAsk = null;
+    const want = asked ? true : shown === 'on' ? true : shown === 'off' ? false : undefined;
+    if (key === 'stop_charging' && !asked && !this._limitOn(key) && want !== false && this._charging) {
       haptic('warning');
       this._statusAsk = key;
+      this._statusAskFor = {id: this._ids[key], generation: this._generation};
       clearTimeout(this._statusTimer);
       this._statusTimer = setTimeout(() => { this._statusAsk = null; this._render(); }, 4000);
       this._render();
@@ -1862,7 +1936,8 @@ class EveusCard extends HTMLElement {
     }
     clearTimeout(this._statusTimer);
     this._statusAsk = null;
-    await this._toggleLimit(key);
+    if (asked && asked.generation !== this._generation) return;
+    await this._toggleLimit(key, false, want, asked?.id);
   }
   // Full width for the state and its reason: nothing else competes for this row.
   _statusSection() {
@@ -1883,7 +1958,7 @@ class EveusCard extends HTMLElement {
     const t = this._t;
     if (!buttons.length) return `<div class="message">${t.none.actions}</div>`;
     return `<section class="${['panel actions', this._online ? '' : 'off'].filter(Boolean).join(' ')}"${columns(buttons.length, 3)} aria-label="${t.aria.actions}">${buttons.map((b) => {
-      const on = this._limitOn(b.key), ask = this._statusAsk === b.key;
+      const on = this._limitOn(b.key), ask = this._statusAsk === b.key && !on;
       const known = ['on', 'off'].includes(this._state(b.key)?.state);
       const stop = b.key === 'stop_charging';
       const idle = stop && !on && !ask && !this._charging;
@@ -1891,7 +1966,7 @@ class EveusCard extends HTMLElement {
       const state = ask ? t.tapAgain : stop ? (on ? t.tapResume : idle ? t.tapBlock : t.tapStop) : on ? t.on : t.off;
       const icon = stop && on && !ask ? '<ha-icon icon="mdi:play-circle"></ha-icon>' : b.icon;
       const cls = ['act-btn', `status-${b.key}`, on ? 'on' : '', ask ? 'asking' : '', idle ? 'idle' : ''].filter(Boolean).join(' ');
-      return `<button class="${cls}" data-status-toggle="${b.key}" role="switch" aria-checked="${on}" title="${idle ? t.blockTitle : t[b.title]}" ${!this._online || !known ? 'disabled' : ''}><span class="act-icon">${icon}</span><span class="act-text"><span class="act-label" data-fit="14">${label}</span><span class="act-state" data-fit="11.5">${state}</span></span></button>`;
+      return `<button class="${cls}" data-status-toggle="${b.key}" data-status-want="${on ? 'off' : 'on'}" role="switch" aria-checked="${on}" title="${idle ? t.blockTitle : t[b.title]}" ${!this._online || !known ? 'disabled' : ''}><span class="act-icon">${icon}</span><span class="act-text"><span class="act-label" data-fit="14">${label}</span><span class="act-state" data-fit="11.5">${state}</span></span></button>`;
     }).join('')}</section>`;
   }
   _currentSection() {
@@ -2036,7 +2111,8 @@ class EveusCard extends HTMLElement {
       return {label: t.schedules, icon: 'mdi:calendar-clock', cls: '', sum: rows.join(sep)};
     }
     const total = this._online ? this._num('total_energy') : null;
-    const month = this._shows('history', 'month') && this._month?.cur != null ? `${this._monthNames('short')[0]} ${this._kwh(this._month.cur)}` : '';
+    const names = this._monthNames('short'), shown = this._month?.cur != null ? [names[0], this._month.cur] : [names[1], this._month?.prev];
+    const month = this._shows('history', 'month') && shown[1] != null ? `${shown[0]} ${this._kwh(shown[1])}` : '';
     return {label: t.counters, icon: 'mdi:counter', cls: '', sum: [month, total === null ? '' : `${t.total} ${this._kwh(total)}`].filter(Boolean).join(sep)};
   }
   _kwh(v) { return `${this._int(v)}<small>kWh</small>`; }
@@ -2053,7 +2129,7 @@ class EveusCard extends HTMLElement {
     if (e === null) return null;
     const c = this._num('last_session_cost'), s = secondsOf(this._num('last_session_duration'), this._state('last_session_duration'));
     const at = this._state('last_session_energy')?.attributes?.finished_at;
-    const when = at && !Number.isNaN(Date.parse(at)) ? this._when(new Date(at)) : '';
+    const when = at && !Number.isNaN(Date.parse(at)) ? this._stamp(new Date(at)).text : '';
     const shows = (item) => this._shows('session', item);
     // REVE records the lowest and highest mains voltage of each session: one tile, "221–231 V".
     const lows = ['last_session_min_voltage', 'last_session_max_voltage'].map((key) => (this._ids[key] ? this._num(key) : null));
@@ -2068,16 +2144,6 @@ class EveusCard extends HTMLElement {
     return `<section class="sl session last" aria-label="${t.lastSession}">
       <ha-icon icon="mdi:history"></ha-icon><span class="label session-label">${t.lastSession}${when ? `<small>${when}</small>` : ''}</span><div class="info-row session-row">${items}</div>
     </section>`;
-  }
-  // "Sun 15:21" within the week, "20 Sep" before it, in Home Assistant's zone and the card's language.
-  _when(date) {
-    const tz = this._hass?.config?.time_zone, days = (Date.now() - date.getTime()) / 86400000, recent = days >= 0 && days < 6;
-    try {
-      const d = new Intl.DateTimeFormat(langOf(this._config, this._hass) === 'uk' ? 'uk' : 'en-GB', {...(recent ? {weekday: 'short'} : {day: 'numeric', month: 'short'}), ...(tz ? {timeZone: tz} : {})}).format(date);
-      return recent ? `${d} ${this._hm(date)}` : d;
-    } catch {
-      return this._hm(date);
-    }
   }
   // ---- Status while charging: why it is slower than set, or the power and current (and finish when nothing else shows it). ----
   _chargingNote() {
@@ -2123,16 +2189,16 @@ class EveusCard extends HTMLElement {
     const loss = this._num('soc_correction') ?? 0;
     if ([need, soc, target, capacity].includes(null) || need <= 0 || soc >= target || capacity <= 0) return null;
     const n = this._nextSchedule();
-    const start = n && this._timeShown(`schedule_${n}_start`), stop = n && this._timeShown(`schedule_${n}_stop`);
+    const span = n && this._scheduleSpan(n), start = span?.start, stop = span?.stop;
     let current = this._num('charging_current');
     if (!start || !stop || current === null) return null;
     const mins = (minutesOf(stop) - minutesOf(start) + 1440) % 1440;
     if (!mins) return null;
-    const capA = this._num(`schedule_${n}_current_limit`);
-    if (capA !== null && this._limitOn(`schedule_${n}_current_limit_enabled`)) current = Math.min(current, capA);
+    const capA = n <= 2 ? this._num(`schedule_${n}_current_limit`) : this._reveSchedules[n - 1].current_limit;
+    if (Number.isFinite(capA) && (n > 2 || this._limitOn(`schedule_${n}_current_limit_enabled`))) current = Math.min(current, capA);
     const volts = this._num('voltage') ?? 230, phases = this._ids.current_phase_3 ? 3 : 1;
     let kwh = current * volts * phases / 1000 * mins / 60;
-    const capE = this._num(`schedule_${n}_energy_limit`);
+    const capE = n <= 2 ? this._num(`schedule_${n}_energy_limit`) : null;
     if (capE !== null && capE > 0 && this._limitOn(`schedule_${n}_energy_limit_enabled`)) kwh = Math.min(kwh, capE);
     return kwh >= need ? {n, target} : {n, kwh, soc: Math.min(100, soc + kwh * (1 - loss / 100) / capacity * 100)};
   }
@@ -2154,11 +2220,22 @@ class EveusCard extends HTMLElement {
     // hide hours its UTC clock is off, which Sync Time fixes.
     const ha = this._haOffsetHours();
     if (ha !== null && n !== ha) return null;
+    // A fractional zone of Home Assistant (+05:30) has no whole-hour option to offer.
+    if (this._haZoneFractional()) return null;
     const option = n === 0 ? '0' : n > 0 ? `+${n}` : String(n);
     return Number.isFinite(n) && options.includes(option) ? option : null;
   }
   // Home Assistant's UTC offset now in whole hours; null when unknown or not whole.
   _haOffsetHours() {
+    const minutes = this._haOffsetMinutes();
+    return minutes !== null && minutes % 60 === 0 ? minutes / 60 : null;
+  }
+  // Whether Home Assistant's zone is a fractional one (+05:30): the integration cannot follow or be set to it.
+  _haZoneFractional() {
+    const minutes = this._haOffsetMinutes();
+    return minutes !== null && minutes % 60 !== 0;
+  }
+  _haOffsetMinutes() {
     const tz = this._hass?.config?.time_zone;
     if (!tz) return null;
     try {
@@ -2166,7 +2243,7 @@ class EveusCard extends HTMLElement {
       const p = {};
       for (const {type, value} of new Intl.DateTimeFormat('en-US', {timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric'}).formatToParts(now)) p[type] = Number(value);
       const minutes = (Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - now.getTime()) / 60000;
-      return Number.isInteger(minutes) && minutes % 60 === 0 ? minutes / 60 : null;
+      return Number.isInteger(minutes) ? minutes : null;
     } catch { return null; }
   }
   // ---- Counters: this month's and last month's energy from Home Assistant's long-term statistics. ----
@@ -2176,6 +2253,7 @@ class EveusCard extends HTMLElement {
     if (!id || typeof this._hass?.callWS !== 'function') return;
     this._monthAt = Date.now();
     this._monthBusy = true;
+    const key = this._monthKey();
     // An answer for a charger or entity the card no longer shows is dropped. A renamed total
     // (same card configuration) is asked for again on the next update.
     const current = () => {
@@ -2189,7 +2267,7 @@ class EveusCard extends HTMLElement {
     try {
       const [cur, prev] = await Promise.all([ask(0), ask(-1)]);
       if (!current()) return;
-      this._month = {cur: change(cur), prev: change(prev)};
+      this._month = {cur: change(cur), prev: change(prev), key};
     } catch {
       if (!current()) return;
       this._month = null;
@@ -2200,11 +2278,20 @@ class EveusCard extends HTMLElement {
   }
   // This month's and last month's names, in Home Assistant's zone and the card's language;
   // 'short' for a folded one-line summary, where the full name clips on a phone.
-  _monthNames(style = 'long') {
+  // The calendar month now, in Home Assistant's zone, as "YYYY-M".
+  _monthKey() {
     const tz = this._hass?.config?.time_zone;
     try {
       const parts = new Intl.DateTimeFormat('en-CA', {year: 'numeric', month: 'numeric', ...(tz ? {timeZone: tz} : {})}).formatToParts(new Date());
-      const y = Number(parts.find((p) => p.type === 'year').value), m = Number(parts.find((p) => p.type === 'month').value);
+      return `${parts.find((p) => p.type === 'year').value}-${Number(parts.find((p) => p.type === 'month').value)}`;
+    } catch {
+      return '';
+    }
+  }
+  // Named for the month the numbers were taken for, not the clock of the moment they are drawn.
+  _monthNames(style = 'long') {
+    try {
+      const [y, m] = (this._month?.key || this._monthKey()).split('-').map(Number);
       const locale = langOf(this._config, this._hass) === 'uk' ? 'uk' : 'en-GB';
       const name = (yy, mm) => new Intl.DateTimeFormat(locale, {month: style, timeZone: 'UTC'}).format(new Date(Date.UTC(yy, mm - 1, 15)));
       const cap = (x) => x.charAt(0).toUpperCase() + x.slice(1);
@@ -2215,14 +2302,15 @@ class EveusCard extends HTMLElement {
   }
   _monthLine() {
     const m = this._month;
-    if (!this._ids?.total_energy || !this._shows('history', 'month') || m?.cur == null) return '';
+    // A new month has no statistics for its first hours: last month is still worth showing then.
+    if (!this._ids?.total_energy || !this._shows('history', 'month') || (m?.cur == null && m?.prev == null)) return '';
     const t = this._t, [cur, prev] = this._monthNames();
-    return `<button class="hist-month" data-more-info="total_energy" title="${t.monthTitle}"><ha-icon icon="mdi:calendar-month"></ha-icon><span class="hist-month-cur">${cur} <b>${this._kwh(m.cur)}</b></span>${m.prev == null ? '' : `<span class="hist-month-prev">${prev} ${this._kwh(m.prev)}</span>`}</button>`;
+    return `<button class="hist-month" data-more-info="total_energy" title="${t.monthTitle}"><ha-icon icon="mdi:calendar-month"></ha-icon>${m.cur == null ? '' : `<span class="hist-month-cur">${cur} <b>${this._kwh(m.cur)}</b></span>`}${m.prev == null ? '' : `<span class="hist-month-prev">${prev} ${this._kwh(m.prev)}</span>`}</button>`;
   }
   _render() {
     if (!this.shadowRoot || !this._hass) return;
     const focus = this.shadowRoot.activeElement;
-    const selector = this._guardAsk ? '[data-guard-confirm]' : this._editingLimit ? `[data-limit-edit="${this._editingLimit}"]`
+    const selector = this._guardAsk ? '[data-guard-confirm]' : this._editingLimit ? `[data-limit-edit="${this._editingLimit}"]${this._editingScope ? `[data-limit-scope="${this._editingScope}"]` : ''}`
       : this._editingTime ? `[data-time-edit="${this._editingTime}"]`
       : focus?.dataset?.slide ? 'input'
       : focus?.hasAttribute('data-confirm') ? '[data-confirm]'

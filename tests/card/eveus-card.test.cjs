@@ -161,6 +161,37 @@ test('limit toggles and thresholds use their existing switch and number entities
   assert.equal(JSON.stringify(calls[1]),JSON.stringify(['number','set_value',{entity_id:'number.time',value:125}]));
 });
 
+test('a switch OFF command needs explicit off feedback', async () => {
+  for (const feedback of ['unavailable', 'unknown', null]) {
+    const {card, hass, states, calls, timers} = setupAll({
+      sections: ['limits'], over: {limit_energy_enabled: ['switch.lee', 'on']},
+    });
+    await card._toggleLimit('limit_energy_enabled');
+    await card._confirmGuard();
+    assert.equal(calls[0]?.[1], 'turn_off');
+    const timer = card._limitTimers.limit_energy_enabled;
+
+    if (feedback === null) delete states['switch.lee'];
+    else states['switch.lee'] = {state: feedback, attributes: {}};
+    card.hass = hass;
+    assert.equal(card._limitPending.limit_energy_enabled, false, `${feedback} cannot confirm off`);
+    assert.ok(timers.has(timer));
+
+    states['switch.lee'] = {state: 'on', attributes: {}};
+    card.hass = hass;
+    assert.ok(timers.has(timer));
+    if (feedback === 'unavailable') {
+      timers.get(timer)();
+      assert.equal(card._commandError, 'timeout');
+    } else {
+      states['switch.lee'] = {state: 'off', attributes: {}};
+      card.hass = hass;
+      assert.equal(card._limitPending.limit_energy_enabled, undefined);
+      assert.ok(!timers.has(timer));
+    }
+  }
+});
+
 test('reconfiguring clears pending limit feedback timers',()=>{
   const {card,timers}=setupAll({sections:['limits']});
   card._setLimitPending('limit_time',61);
@@ -716,11 +747,11 @@ test('SOC settings: four number tiles with steppers and tap-to-edit, using entit
   await card._stepLimit('target_soc',1);
   assert.equal(calls.at(-1)[2].value,80);
 });
-test('Limits SOC tile turns read-only "To target" when SOC settings own the Target SOC editor',()=>{
+test('Limits SOC tile stays editable next to SOC settings: Target SOC is the integration\'s own limit',()=>{
   const both=setupAll({sections:['limits','advanced_controls']}).html();
   const limits=both.slice(0,both.indexOf('aria-label="Advanced controls"'));
-  assert.match(limits,/limit-value readonly/);
-  assert.doesNotMatch(limits,/data-limit-step="target_soc"/);
+  assert.doesNotMatch(limits,/limit-value readonly/);
+  assert.match(limits,/data-limit-step="target_soc"/);
   assert.match(limits,/data-limit-toggle="limit_soc_enabled"/);
   const alone=setupAll({sections:['limits']}).html();
   assert.match(alone,/data-limit-step="target_soc"/);
@@ -1064,6 +1095,46 @@ test('time: zone picker, clock drift coloured by the Repairs threshold, and a sy
   assert.equal(JSON.stringify(calls), JSON.stringify([['select','select_option',{entity_id:'select.tz',option:'+2'}], ['button','press',{entity_id:'button.sync'}]]));
   assert.match(html(), /class="time-sync done"/, 'the tap is acknowledged');
 });
+test('Sync Time waits for the service and suppresses duplicate presses', async () => {
+  const {card, hass, html, calls, timers} = setupAll({sections: ['time'], over: TIME});
+  let resolve;
+  const reply = new Promise((done) => { resolve = done; });
+  hass.callService = (...args) => { calls.push(args); return reply; };
+
+  const first = card._syncTime();
+  assert.ok(/data-sync[^>]* disabled/.test(html()), 'Sync Time should be disabled while pending');
+  assert.doesNotMatch(html(), />Sent<\/span>/);
+  void card._syncTime();
+  assert.equal(calls.length, 1);
+
+  resolve();
+  await first;
+  assert.match(html(), />Sent<\/span>/);
+  assert.doesNotMatch(html(), /data-sync[^>]* disabled/);
+  for (const fn of [...timers.values()]) fn();
+  assert.doesNotMatch(html(), />Sent<\/span>/);
+});
+
+test('Sync Time ignores a rejected request from before disconnect', async () => {
+  const {card, hass, html} = setupAll({sections: ['time'], over: TIME});
+  const reject = [];
+  hass.callService = () => new Promise((_, fail) => reject.push(fail));
+
+  const first = card._syncTime();
+  card.disconnectedCallback();
+  card.connectedCallback();
+  const second = card._syncTime();
+  reject[0](Error('old sync failed'));
+  await first;
+  assert.ok(!html().includes('Command failed'), 'the old request must not show an error');
+  assert.match(html(), /data-sync[^>]* disabled/);
+
+  reject[1](Error('current sync failed'));
+  await second;
+  assert.match(html(), /Command failed/);
+  assert.doesNotMatch(html(), /data-sync[^>]* disabled|>Sent<\/span>/);
+});
+
 test('time: a correct charger clock shows its own time, a wrong one its drift in red, an unknown one a dash', () => {
   // The charger's clock is Home Assistant's shifted by the drift; HA reads 16:03 here.
   const clock = {0:'16:03', 120:'16:05', [-599]:'15:53'};
@@ -1077,9 +1148,10 @@ test('time: a correct charger clock shows its own time, a wrong one its drift in
   assert.match(item(at(0)), /class="time-drift good">16:03</);
   assert.match(item(at(-599)), /class="time-drift good">15:53</, 'just inside the threshold');
   assert.doesNotMatch(item(at(120)), /<small>/, 'no drift unit while the clock is right');
-  assert.match(item(at(600)), /icon="mdi:clock-alert-outline"[\s\S]*class="time-drift bad">\+10<small>min<\/small>/, 'from the threshold: the drift');
-  assert.match(at(600), /class="sl time time-bad/);
-  assert.match(at(600), /data-sync/, 'next to Sync');
+  assert.match(item(at(600)), /class="time-drift good">16:03</, 'exactly 10 minutes is not yet "more than 10", as in the Repairs notice');
+  assert.match(item(at(630)), /icon="mdi:clock-alert-outline"[\s\S]*class="time-drift bad">\+11<small>min<\/small>/, 'past the threshold: the drift');
+  assert.match(at(630), /class="sl time time-bad/);
+  assert.match(at(630), /data-sync/, 'next to Sync');
   assert.match(item(at(900)), /class="time-drift bad">\+15<small>min<\/small>/);
   assert.match(item(at(-5400)), /class="time-drift bad">−1\.5<small>h<\/small>/);
   assert.match(item(at('unavailable')), /class="time-drift">—</);
@@ -1129,7 +1201,7 @@ test('schedule predictions follow the charger clock and stop when its drift is u
   x.card.hass=x.hass;
   assert.match(rowOf(x.html(),1),/^ on now"/);
   assert.ok(offsets.includes(120),'schedule clock uses measured drift');
-  x.states['sensor.drift']={...x.states['sensor.drift'],state:'600'};x.card.hass=x.hass;
+  x.states['sensor.drift']={...x.states['sensor.drift'],state:'630'};x.card.hass=x.hass;
   assert.doesNotMatch(rowOf(x.html(),1),/^ on now"/);
   assert.doesNotMatch(x.html(),/status-note">Waiting for Schedule · from/);
   x.states['sensor.drift']={...x.states['sensor.drift'],state:'unavailable'};x.card.hass=x.hass;
@@ -1321,7 +1393,7 @@ test('Last Session Duration reads in whatever unit the user picked for it',()=>{
   // 2 h stored as 1.9999999 h is still 2h 0m, not 1h 59m.
   const two=setupAll({sections:['session'],charging:false,over:{...unplugged,
     last_session_duration:['sensor.lsd',1.9999999,{unit_of_measurement:'h'}]}});
-  assert.match(two.html(),/data-more-info="last_session_duration"[^]*>2h 0m</);
+  assert.match(two.html(),/data-more-info="last_session_duration"[^]*>2h 00m</);
 });
 test('while plugged in, the Session row carries the active tariff price',()=>{
   const x=setupAll({sections:['session'],over:{active_rate_cost:['sensor.rate',2.16,{unit_of_measurement:'₴/kWh',rate_name:'Rate 2'}]}});
@@ -1349,6 +1421,20 @@ test('a fault names the reading behind it and what to do',()=>{
   // With the status row hidden, the alert strip carries the same detail.
   const strip=setupAll({sections:['session'],over:{state:['sensor.state','Error'],substate:['sensor.sub','Plug Overheat'],plug_temperature:['sensor.plug',86,{unit_of_measurement:'°C'}]}});
   assert.match(strip.html(),/alert-strip fault[^]*Plug Overheat · plug 86°/);
+});
+test('SOC limit below Target SOC 20 %: the toggle is disabled and says from what target it works',()=>{
+  const low=setupAll({sections:['limits'],over:{limit_soc_enabled:['switch.socen','off'],target_soc:['number.tsoc',5,{min:0,max:100,step:5,unit_of_measurement:'%'}]}}).html();
+  assert.match(low,/data-limit-toggle="limit_soc_enabled"[^>]*title="The SOC limit works from a Target SOC of 20 %"[^>]*disabled/);
+  assert.match(low,/<small class="tile-unit">≥20 %<\/small>/);
+  // From 20 % it is an ordinary toggle again.
+  const at=setupAll({sections:['limits'],over:{limit_soc_enabled:['switch.socen','off'],target_soc:['number.tsoc',20,{min:0,max:100,step:5,unit_of_measurement:'%'}]}}).html();
+  assert.doesNotMatch(at,/data-limit-toggle="limit_soc_enabled"[^>]*disabled/);
+  assert.doesNotMatch(at,/≥20 %/);
+  // A limit still on (Home Assistant turns it off a moment later) can be turned off.
+  const on=setupAll({sections:['limits'],over:{target_soc:['number.tsoc',5,{min:0,max:100,step:5,unit_of_measurement:'%'}]}}).html();
+  assert.doesNotMatch(on,/data-limit-toggle="limit_soc_enabled"[^>]*disabled/);
+  const uk=setupAll({sections:['limits'],locale:'uk',over:{limit_soc_enabled:['switch.socen','off'],target_soc:['number.tsoc',0,{min:0,max:100,step:5,unit_of_measurement:'%'}]}}).html();
+  assert.match(uk,/title="Ліміт SOC працює від Цільового SOC 20 %"/);
 });
 test('limits that are off read as off: dim values, a "none on" note, and no Disable all to press',()=>{
   const off=setupAll({sections:['limits'],over:{limit_soc_enabled:['switch.socen','off']}});
@@ -1404,7 +1490,7 @@ test('a clock off by whole hours offers the time zone that fixes it instead of S
   const tz={time_zone:['select.tz','+3',{options:['+1','+2','+3','+4']}],sync_time:['button.sync','unknown']};
   const x=setupAll({sections:['time'],over:{...tz,time_drift:['sensor.drift',3600]}});
   assert.match(x.html(),/data-zone-fix="\+2"[^]*>Set UTC\+2</);
-  assert.doesNotMatch(x.html(),/data-sync/);
+  assert.match(x.html(),/data-sync/, 'Sync stays beside the zone hint');
   x.card._onClick({target:{closest:(s)=>s==='[data-zone-fix]'?{dataset:{zoneFix:'+2'}}:null}});
   await Promise.resolve();
   assert.deepEqual(JSON.parse(JSON.stringify(x.calls.at(-1))),['select','select_option',{entity_id:'select.tz',option:'+2'}]);
@@ -2042,18 +2128,35 @@ const ENERGY_OFF = {limit_energy_enabled:['switch.lee','off']};
 const LOCKED = (h, key) => /disabled/.test(h.match(new RegExp(`data-limit-toggle="${key}_enabled"[^>]*>`))[0])
   && [`data-limit-step="${key}" data-dir="-1"`, `data-limit-edit-trigger="${key}"`, `data-limit-step="${key}" data-dir="1"`]
     .every((attr) => /disabled/.test(h.match(new RegExp(`${attr}[^>]*>`))[0]));
-const IDLE_NOTE = /<div class="override quiet" role="note"><ha-icon icon="mdi:lock-clock"><\/ha-icon><span>REVE keeps limits only for the current charge: change them while the car is charging or a limit has stopped it<\/span><\/div>/;
+const IDLE_NOTE = /<div class="override quiet" role="note"><ha-icon icon="mdi:lock-clock"><\/ha-icon><span>REVE keeps the Energy, Time and Cost limits only for the current charge: change them while the car is charging or a limit has stopped it. Target SOC works at any time<\/span><\/div>/;
 const MANUAL_NOTE = /<div class="override" role="note"><ha-icon icon="mdi:hand-back-right"><\/ha-icon><span>REVE manual mode ignores the limits until the connector is replugged; they can be changed after that<\/span><\/div>/;
 test('REVE idle: the charger limits are locked, Target SOC is not, and a note says why and when they work', () => {
   const h = setupAll({sections:['limits'], charging:false, over:{...MANUAL('off'), ...ENERGY_OFF, limit_soc_enabled:['switch.socen','off']}}).html();
   assert.match(h, IDLE_NOTE);
   for (const key of ['limit_energy', 'limit_time', 'limit_cost']) assert.ok(LOCKED(h, key), key);
   assert.doesNotMatch(h, /data-limit-toggle="limit_soc_enabled"[^>]*disabled|data-limit-step="target_soc"[^>]*disabled/, 'Target SOC is stopped by Home Assistant');
-  assert.match(setupAll({sections:['limits'], charging:false, locale:'uk', over:{...MANUAL('off'), ...ENERGY_OFF, limit_soc_enabled:['switch.socen','off']}}).html(), /REVE зберігає ліміти лише для поточного заряджання: змінюйте їх, поки авто заряджається або коли заряджання зупинив ліміт/);
+  assert.match(setupAll({sections:['limits'], charging:false, locale:'uk', over:{...MANUAL('off'), ...ENERGY_OFF, limit_soc_enabled:['switch.socen','off']}}).html(), /REVE зберігає ліміти енергії, часу й вартості лише для поточного заряджання: змінюйте їх, поки авто заряджається або коли заряджання зупинив ліміт. Цільовий SOC діє завжди/);
+});
+test('Target SOC in Limits and Advanced controls: a tap opens only the editor that was tapped', () => {
+  for (const [scope, before] of [['limits', true], ['controls', false]]) {
+    const {html, card} = setupAll({sections:['limits','advanced_controls']});
+    const trigger = html().match(new RegExp(`data-limit-edit-trigger="target_soc"[^>]*data-limit-scope="${scope}"`));
+    assert.ok(trigger, `${scope} trigger names its section`);
+    card._startLimitEdit('target_soc', scope);
+    const h = html(), split = h.indexOf('aria-label="Advanced controls"');
+    const inputs = [...h.matchAll(/data-limit-edit="target_soc"/g)].map((m) => m.index);
+    assert.equal(inputs.length, 1, `${scope}: one input`);
+    assert.equal(inputs[0] < split, before, `${scope}: the input is in the tapped section`);
+  }
+});
+test('REVE idle with only Target SOC shown: nothing is locked, so no lock note', () => {
+  const h = setupAll({sections:['limits'], charging:false, hide:['limits.energy','limits.time','limits.cost'], over:{...MANUAL('off'), ...ENERGY_OFF, limit_soc_enabled:['switch.socen','off']}}).html();
+  assert.doesNotMatch(h, /mdi:lock-clock/);
+  assert.doesNotMatch(h, /data-limit-toggle="limit_soc_enabled"[^>]*disabled|data-limit-step="target_soc"[^>]*disabled/);
 });
 test('REVE idle, folded: the row says briefly when the limits work', () => {
   const h = setupAll({sections:['limits'], fold:true, charging:false, over:{...MANUAL('off'), ...ENERGY_OFF}}).html();
-  assert.match(h, /<small class="limits-note" title="REVE keeps limits only for the current charge: change them while the car is charging or a limit has stopped it">change while charging<\/small>/);
+  assert.match(h, /<small class="limits-note" title="REVE keeps the Energy, Time and Cost limits only for the current charge: change them while the car is charging or a limit has stopped it. Target SOC works at any time">change while charging<\/small>/);
   assert.doesNotMatch(h, /class="override/);
 });
 test('REVE: a limit that is on is locked outside a charge too, and the note says why', () => {
@@ -2215,6 +2318,15 @@ test('REVE: the card asks for every schedule of its charger; classic firmware as
   await Promise.resolve();
   assert.equal(asked.filter((m) => m.type === 'eveus/reve_schedules').length, 0);
 });
+test('REVE: a card with Status but no Schedules section still knows every schedule for its hint', () => {
+  // Review D3: "Waiting for Schedule · from HH:MM" looks at weekdays and schedules 3 and up.
+  const status = setupAll({sections: ['status'], charging: false, over: reve()});
+  assert.equal(status.card._wantsReveSchedules, true);
+  const none = setupAll({sections: ['actions'], charging: false, over: reve()});
+  assert.equal(none.card._wantsReveSchedules, false);
+});
+// What the charger answers to one changed day: the schedule's days with that day switched.
+const daysAfter = (msg) => { const d = new Set(reveSchedules().schedules[msg.schedule - 1].weekdays); msg.on ? d.add(msg.weekday) : d.delete(msg.weekday); return [...d].sort((p, q) => p - q); };
 const openDays = (x, n) => x.card._onClick({target: {closest: (s) => s === '[data-days-edit]' ? {dataset: {daysEdit: String(n)}} : null}});
 test('REVE: each schedule row says its days in a word; a tap opens them for change', async () => {
   const x = await setupReve();
@@ -2242,13 +2354,13 @@ test('REVE: the open days run Monday first; days that are off are not pressed', 
   assert.match(uk.html(), /data-weekday="1:1"[^>]*>Пн</);
   assert.match(uk.html(), /data-weekday="1:0"[^>]*>Нд</);
 });
-test('REVE: a tapped day shows at once and is written as the whole set', async () => {
+test('REVE: a tapped day shows at once and is written as that one day, not the whole set', async () => {
   let release;
   const x = await setupReve({answer: (msg) => msg.type === 'eveus/reve_schedule_weekdays'
-    ? new Promise((resolve) => { release = () => resolve({weekdays: msg.weekdays}); }) : reveSchedules()});
+    ? new Promise((resolve) => { release = () => resolve({weekdays: daysAfter(msg)}); }) : reveSchedules()});
   openDays(x, 2);
   x.card._onClick({target: {closest: (s) => s === '[data-weekday]' ? {dataset: {weekday: '2:6'}} : null}});
-  assert.deepEqual(JSON.parse(JSON.stringify(x.asked.at(-1))), {type: 'eveus/reve_schedule_weekdays', device_id: 'dev1', schedule: 2, weekdays: [1, 2, 3, 4, 5, 6]});
+  assert.deepEqual(JSON.parse(JSON.stringify(x.asked.at(-1))), {type: 'eveus/reve_schedule_weekdays', device_id: 'dev1', schedule: 2, weekday: 6, on: true});
   assert.match(x.html(), /data-weekday="2:6" aria-pressed="true"/, 'painted while the write is still pending');
   release(); await new Promise((r) => setImmediate(r));
   assert.match(x.html(), /data-weekday="2:6" aria-pressed="true"/);
@@ -2270,7 +2382,7 @@ test('REVE: a config change while the schedules are being read does not stop lat
 test('REVE: days tapped on two schedules at once both settle on what the charger holds', async () => {
   const releases = [];
   const x = await setupReve({answer: (msg) => msg.type === 'eveus/reve_schedule_weekdays'
-    ? new Promise((resolve) => { releases.push(() => resolve({weekdays: msg.weekdays})); }) : reveSchedules()});
+    ? new Promise((resolve) => { releases.push(() => resolve({weekdays: daysAfter(msg)})); }) : reveSchedules()});
   openDays(x, 1);
   x.card._onClick({target: {closest: (s) => s === '[data-weekday]' ? {dataset: {weekday: '1:6'}} : null}});
   x.card._onClick({target: {closest: (s) => s === '[data-weekday]' ? {dataset: {weekday: '2:6'}} : null}});
@@ -2293,7 +2405,7 @@ test('REVE: a schedule is now, and next, only on its own days; a window past mid
   assert.match(at('06:00', 2), /^ on"/, 'Tuesday morning: that window began on Monday');
   x.card._nowHM = () => '20:00';
   x.card._scheduleDay = () => 3;
-  assert.equal(x.card._nextSchedule(), null, 'no start tonight on a Wednesday');
+  assert.equal(x.card._nextSchedule(), 3, 'no start tonight on a Wednesday: schedule 1 waits for Tuesday, the Weekend one starts on Saturday');
   x.card._scheduleDay = () => 2;
   assert.equal(x.card._nextSchedule(), 1);
 });
@@ -2306,7 +2418,7 @@ test('REVE: an old charger weekday reply cannot change the next write to a new c
   x.hass.callWS = async (msg) => {
     x.asked.push(msg);
     if (msg.type === 'eveus/card_entities') return {entities, device_id: 'dev2'};
-    if (msg.type === 'eveus/reve_schedule_weekdays') return {weekdays: msg.weekdays};
+    if (msg.type === 'eveus/reve_schedule_weekdays') return {weekdays: daysAfter(msg)};
     return {...reveSchedules(), schedules: [{...reveSchedules().schedules[0], weekdays: [1, 3]}]};
   };
   x.card.setConfig({sections: ['schedules'], device_id: 'dev2'});
@@ -2318,7 +2430,7 @@ test('REVE: an old charger weekday reply cannot change the next write to a new c
   await oldWrite;
   await x.card._toggleWeekday('1:5');
   assert.deepEqual(JSON.parse(JSON.stringify(x.asked.at(-1))), {
-    type: 'eveus/reve_schedule_weekdays', device_id: 'dev2', schedule: 1, weekdays: [1, 3, 5],
+    type: 'eveus/reve_schedule_weekdays', device_id: 'dev2', schedule: 1, weekday: 5, on: true,
   });
 });
 test('REVE: a late failed weekday write cannot clear a new charger pending change', async () => {
@@ -2347,7 +2459,7 @@ test('REVE: a late failed weekday write cannot clear a new charger pending chang
 });
 test('REVE: a refused day on one schedule goes back although another schedule was tapped after it', async () => {
   const x = await setupReve({answer: (msg) => {
-    if (msg.type === 'eveus/reve_schedule_weekdays') { if (msg.schedule === 1) return Promise.reject(new Error('failed')); return {weekdays: msg.weekdays}; }
+    if (msg.type === 'eveus/reve_schedule_weekdays') { if (msg.schedule === 1) return Promise.reject(new Error('failed')); return {weekdays: daysAfter(msg)}; }
     return reveSchedules();
   }});
   openDays(x, 1);
@@ -2359,7 +2471,7 @@ test('REVE: a refused day on one schedule goes back although another schedule wa
 test('REVE: a write that succeeds is not reported as failed because a read failed meanwhile', async () => {
   let release;
   const x = await setupReve({answer: (msg) => msg.type === 'eveus/reve_schedule_weekdays'
-    ? new Promise((resolve) => { release = () => resolve({weekdays: msg.weekdays}); }) : reveSchedules()});
+    ? new Promise((resolve) => { release = () => resolve({weekdays: daysAfter(msg)}); }) : reveSchedules()});
   openDays(x, 2);
   x.card._onClick({target: {closest: (s) => s === '[data-weekday]' ? {dataset: {weekday: '2:6'}} : null}});
   x.card._reveSchedules = null;
@@ -3255,4 +3367,230 @@ test('a row still too narrow drops the clock and fix icons last, keeping every t
 
 test('the time zone fix keeps its text when the row hides Sync text',()=>{
   assert.match(source,/\.sl\.time\.time-tightest \.time-sync:not\(\.time-fix\) span\{display:none\}/);
+});
+
+test('Sync Time retry clears the previous error', async () => {
+  const {card, hass, html} = setupAll({sections: ['time'], over: TIME});
+  hass.callService = async () => { throw Error('sync failed'); };
+  await card._syncTime();
+  assert.match(html(), /Command failed/);
+
+  hass.callService = async () => {};
+  await card._syncTime();
+  assert.match(html(), />Sent<\/span>/);
+  assert.doesNotMatch(html(), /Command failed/);
+});
+
+// ---------- F079: a confirmation belongs to the intent, not to the button ----------
+test('F079: a Sure? tap does not undo a Stop that was set from outside meanwhile', async () => {
+  const x = setupStatus();
+  await x.card._statusToggle('stop_charging');
+  x.states['switch.stop'] = {state:'on', attributes:{}};
+  x.card.hass = x.hass;
+  assert.match(x.html(), /data-status-toggle="stop_charging" data-status-want="off"/, 'the button now says Resume');
+  await x.card._statusToggle('stop_charging', 'on'); // the tap of the button that said Sure?
+  assert.deepEqual(x.calls, [], 'never turns the outside Stop off');
+});
+test('F079: the confirmed Stop goes to the entity that was asked about, even if the card now points elsewhere', async () => {
+  const x = setupStatus();
+  await x.card._statusToggle('stop_charging');
+  x.card._ids = {...x.card._ids, stop_charging:'switch.other_stop'};
+  x.states['switch.other_stop'] = {state:'off', attributes:{}};
+  x.card.hass = x.hass;
+  await x.card._statusToggle('stop_charging');
+  assert.deepEqual(x.calls, []);
+});
+test('F079: a stale "Turn off" sends nothing when the switch is already off, and never turns it on', async () => {
+  for (const key of ['one_charge', 'stop_charging']) {
+    const x = setupStatus({one:'off', stop:'off', state:'Standby'});
+    await x.card._statusToggle(key, 'off');
+    assert.deepEqual(x.calls, [], key);
+  }
+  const x = setupStatus({one:'on'});
+  await x.card._statusToggle('one_charge', 'off');
+  assert.deepEqual(x.calls.map((c) => [c[1], c[2].entity_id]), [['turn_off', 'switch.one']]);
+});
+test('F079: status buttons carry the action they show', () => {
+  const a = setupStatus({sections:['actions'], one:'on', stop:'off'}).html();
+  assert.match(a, /data-status-toggle="one_charge" data-status-want="off"/);
+  assert.match(a, /data-status-toggle="stop_charging" data-status-want="on"/);
+  const o = setupAll({sections:['schedules'], charging:false, over:{...SCHED, ...ONE('on')}}).html();
+  assert.match(o, /data-status-toggle="one_charge" data-status-want="off"/);
+});
+
+// ---------- F040: a refused current change is reported even after the entity echoed the request ----------
+test('F040: the refusal message shows when the entity already published the requested value', async () => {
+  const {card,slide,states,hass} = setup();
+  let reject; hass.callService = () => new Promise((_, r) => { reject = r; });
+  slide(8);
+  states['number.amps'] = {...states['number.amps'], state:'8'};
+  card.hass = hass;
+  assert.equal(card._sent, false, 'the echo frees the slider');
+  states['number.amps'] = {...states['number.amps'], state:'10'};
+  reject(Error('rejected')); await new Promise((r) => setImmediate(r));
+  assert.match(card.shadowRoot.innerHTML, /Could not set current/);
+});
+test('F040: an accepted change shows no message', async () => {
+  const {card,slide,states,hass} = setup();
+  let accept; hass.callService = () => new Promise((r) => { accept = r; });
+  slide(8);
+  states['number.amps'] = {...states['number.amps'], state:'8'};
+  card.hass = hass; accept(); await new Promise((r) => setImmediate(r));
+  assert.doesNotMatch(card.shadowRoot.innerHTML, /Could not set current/);
+});
+
+// ---------- F101: a removed or disabled entity is dropped without a page reload ----------
+test('F101: removing or disabling a charger entity re-reads the entity list, an unrelated one does not', async () => {
+  const x = setupAll({sections:['session']});
+  let registryEvent, lookups = 0;
+  x.hass.connection = {subscribeEvents:async (cb) => { registryEvent = cb; return () => {}; }};
+  const without = Object.fromEntries(Object.entries(x.card._ids).filter(([k]) => k !== 'session_energy'));
+  x.hass.callWS = async () => { lookups++; return {entities: without}; };
+  x.card.hass = x.hass;
+  registryEvent({data:{action:'remove', entity_id:'sensor.unrelated'}});
+  registryEvent({data:{action:'update', entity_id:'sensor.unrelated', changes:{name:'x'}}});
+  assert.equal(lookups, 0);
+  registryEvent({data:{action:'remove', entity_id:'sensor.se'}});
+  await new Promise((r) => setImmediate(r));
+  assert.equal(lookups, 1);
+  assert.equal(x.card._ids.session_energy, undefined);
+  registryEvent({data:{action:'update', entity_id:'sensor.state', changes:{disabled_by:null}}});
+  await new Promise((r) => setImmediate(r));
+  assert.equal(lookups, 2, 'a disabled flag changing on an entity of the card');
+});
+
+// ---------- F102: the month names always belong to the month the numbers were taken for ----------
+test('F102: after midnight on the 1st the numbers are asked again at once and keep their own month name meanwhile', async () => {
+  const x = setupAll({sections:['history'], over:{total_energy:['sensor.total', 5290.16, {unit_of_measurement:'kWh'}]}});
+  let key = '2026-11', asked = 0, release;
+  x.card._monthKey = () => key;
+  x.hass.callWS = async (msg) => { asked++; return msg.calendar?.offset === -1 ? {change:240.4} : {change:182.33}; };
+  await x.card._fetchMonth();
+  assert.match(x.html(), /hist-month-cur">November <b>182[^]*October 240/);
+  asked = 0; key = '2026-12';
+  const gate = new Promise((resolve) => { release = resolve; });
+  x.hass.callWS = async (msg) => { asked++; await gate; return msg.calendar?.offset === -1 ? {change:182.33} : {change:3.1}; };
+  x.card.hass = x.hass;
+  assert.equal(asked, 2, 'asked again although 15 minutes have not passed');
+  assert.match(x.html(), /hist-month-cur">November <b>182[^]*October 240/, 'old numbers keep the old month names until the new ones arrive');
+  release(); await new Promise((r) => setImmediate(r));
+  assert.match(x.html(), /hist-month-cur">December <b>3[^]*November 182/);
+});
+test('F102: with no statistics yet for the new month, last month is still shown', async () => {
+  const x = setupAll({sections:['history'], over:{total_energy:['sensor.total', 5290.16, {unit_of_measurement:'kWh'}]}});
+  x.card._monthKey = () => '2026-12';
+  x.hass.callWS = async (msg) => msg.calendar?.offset === -1 ? {change:182.33} : {change:null};
+  await x.card._fetchMonth();
+  assert.match(x.html(), /class="hist-month"[^]*hist-month-prev">November 182/);
+  assert.doesNotMatch(x.html(), /hist-month-cur/);
+});
+
+// ---------- F103: one text for the same duration, age, date and safety colour ----------
+test('F103: a live and a finished session over a day read the same, as the integration writes it', () => {
+  const live = setupAll({sections:['session'], over:{session_time:['sensor.stime','1d 02h 05m']}}).html();
+  assert.match(live, /data-more-info="session_time"[^]*>1d 02h 05m</);
+  const last = setupAll({sections:['session'], charging:false, over:{last_session_energy:['sensor.lse',15.5,{unit_of_measurement:'kWh'}],
+    last_session_duration:['sensor.lsd',93900,{unit_of_measurement:'s'}], car_connected:['binary_sensor.car','off']}}).html();
+  assert.match(last, /data-more-info="last_session_duration"[^]*>1d 02h 05m</);
+  const short = setupAll({sections:['session'], charging:false, over:{last_session_energy:['sensor.lse',15.5,{unit_of_measurement:'kWh'}],
+    last_session_duration:['sensor.lsd',18300,{unit_of_measurement:'s'}], car_connected:['binary_sensor.car','off']}}).html();
+  assert.match(short, /data-more-info="last_session_duration"[^]*>5h 05m</);
+});
+test('F103: an age past a day is counted in days', () => {
+  const t = setupAll({sections:['status']}).card._t;
+  assert.equal(t.ago(50), '50m ago'); assert.equal(t.ago(119), '1h ago'); assert.equal(t.ago(60 * 50), '2d ago');
+  const uk = setupAll({sections:['status'], language:'uk'}).card._t;
+  assert.equal(uk.ago(60 * 50), '2 дн тому'); assert.equal(uk.ago(5 * 60), '5 год тому');
+});
+test('F103: the last session and the status date a moment by one rule, with the year once it is not this one', () => {
+  const x = setupAll({sections:['session'], charging:false});
+  const at = new Date(Date.now() - 400 * 86400000);
+  assert.match(x.card._stamp(at).text, new RegExp(`\\b${at.getFullYear()}\\b`));
+  const recent = new Date(Date.now() - 20 * 86400000);
+  if (recent.getFullYear() === new Date().getFullYear()) assert.doesNotMatch(x.card._stamp(recent).text, /\b20\d\d\b/);
+  const finished = new Date(Date.now() - 3 * 86400000).toISOString();
+  const last = setupAll({sections:['session'], charging:false, over:{last_session_energy:['sensor.lse',15.5,{unit_of_measurement:'kWh',finished_at:finished}], car_connected:['binary_sensor.car','off']}});
+  assert.ok(last.html().includes(`<small>${last.card._stamp(new Date(finished)).text}</small>`), last.html().match(/session-label[^]*?<\/span>/)?.[0]);
+});
+test('F103: the safety colour judges the number that is shown', () => {
+  const warm = setupSafety({box:79.6, plug:79.4, conn:60.4});
+  const html = warm.card.shadowRoot.innerHTML;
+  assert.match(html, /safety-value bad">80°/, '79.6 is shown as 80° and is judged as 80');
+  assert.match(html, /safety-value good">79°/);
+  assert.match(html, /safety-value bad">60<small>%/);
+});
+
+// ---------- F037: Target SOC is the integration's own number: editable with the charger offline ----------
+test('F037: Target SOC can be stepped and edited while the charger is offline; charger limits cannot', async () => {
+  const {card, calls} = setupLimits({online:false});
+  const html = card.shadowRoot.innerHTML;
+  assert.doesNotMatch(html, /data-limit-step="target_soc"[^>]*disabled/);
+  assert.match(html, /data-limit-step="limit_time"[^>]*disabled/);
+  await card._stepLimit('target_soc', 1);
+  assert.deepEqual(calls.map((c) => [c[0], c[1], c[2].entity_id, c[2].value]), [['number', 'set_value', 'number.soc', 81]]);
+  await card._stepLimit('limit_time', 1);
+  assert.equal(calls.length, 1);
+  card._startLimitEdit('target_soc');
+  assert.equal(card._editingLimit, 'target_soc');
+  card._editingLimit = null; card._startLimitEdit('limit_time');
+  assert.equal(card._editingLimit, null);
+  await card._commitLimitEdit('target_soc', '90');
+  assert.equal(calls.at(-1)[2].value, 90);
+});
+
+// ---------- F011: the next start is looked for over the whole week and in every enabled schedule ----------
+test('F011: a schedule that runs on some days is found on its next day, however far away', async () => {
+  const x = await setupReve({over:{...SCHED, schedule_1_enabled:['switch.s1','on'], not_charging_reason:['sensor.reason','Waiting for Schedule']}});
+  x.card._reveSchedules = x.card._reveSchedules.map((item, i) => i === 0 ? {...item, weekdays:[6]} : i === 1 ? {...item, weekdays:[1]} : {...item, enabled:false});
+  x.card._nowHM = () => '20:00'; x.card._scheduleDay = () => 3; // Wednesday evening: Saturday 23:00, not tomorrow
+  assert.equal(x.card._nextSchedule(), 1);
+  const status = setupAll({sections:['status'], charging:false, over:{...SCHED, not_charging_reason:['sensor.reason','Waiting for Schedule']}});
+  status.card._reveSchedules = x.card._reveSchedules; status.card._nowHM = () => '20:00'; status.card._scheduleDay = () => 3; status.card.hass = status.hass;
+  assert.match(status.html(), /status-note">Waiting for Schedule · from 23:00</);
+});
+test('F011: the minute a schedule starts it is still the next one', async () => {
+  const x = await setupReve({over:{...SCHED, schedule_1_enabled:['switch.s1','on']}});
+  x.card._reveSchedules = x.card._reveSchedules.map((item, i) => i === 0 ? {...item, weekdays:[2]} : item);
+  x.card._nowHM = () => '23:00'; x.card._scheduleDay = () => 2;
+  assert.equal(x.card._nextSchedule(), 1);
+  assert.equal(x.card._nextScheduleStart(), '23:00');
+});
+test('F011: REVE schedules beyond the second count, and feed the battery plan', async () => {
+  const over = {...SCHED, schedule_1_enabled:['switch.s1','off'], schedule_2_enabled:['switch.s2','off'], not_charging_reason:['sensor.reason','Waiting for Schedule']};
+  const x = await setupReve({over});
+  x.card._nowHM = () => '08:00'; x.card._scheduleDay = () => 1;
+  // The fixture's third schedule is the Weekend one, 10:00-12:00 on Sunday and Saturday.
+  assert.equal(x.card._nextSchedule(), 3);
+  assert.equal(x.card._nextScheduleStart(), '10:00');
+  x.card._scheduleDay = () => 6; // Saturday morning: today, two hours ahead
+  assert.equal(x.card._nextScheduleStart(), '10:00');
+  const planned = await setupReve({over:{...plan({schedule_1_enabled:['switch.s1','off']}), reve_api:['binary_sensor.api','on'], manual_mode:['binary_sensor.manual','off'],
+    soc_percent:['sensor.soc',44,{unit_of_measurement:'%'}], energy_to_target_soc:['sensor.etts',26.32,{unit_of_measurement:'kWh'}], battery_capacity:['number.cap',75,{min:10,max:160,step:1,unit_of_measurement:'kWh'}]}});
+  planned.card._nowHM = () => '08:00'; planned.card._scheduleDay = () => 6;
+  assert.equal(planned.card._plan()?.n, 3);
+});
+
+// ---------- F083 / F081: the zone hint beside Sync; one 10-minute boundary; no hint for a fractional zone ----------
+test('F083: the zone hint never replaces Sync Time, and hiding Sync still hides it', () => {
+  const tz = {time_zone:['select.tz','+3',{options:['+1','+2','+3','+4']}], sync_time:['button.sync','unknown'], time_drift:['sensor.drift',3600]};
+  const both = setupAll({sections:['time'], over:tz}).html();
+  assert.match(both, /data-zone-fix="\+2"/); assert.match(both, /data-sync/);
+  const noSync = setupAll({sections:['time'], hide:['time.sync'], over:tz}).html();
+  assert.match(noSync, /data-zone-fix="\+2"/); assert.doesNotMatch(noSync, /data-sync/);
+});
+test('F083: a fractional Home Assistant zone gets no whole-hour zone hint', () => {
+  const tz = {time_zone:['select.tz','+3',{options:['+1','+2','+3','+4','+5']}], sync_time:['button.sync','unknown'], time_drift:['sensor.drift',3600]};
+  const x = setupAll({sections:['time'], over:tz});
+  x.card._lastSignature = x.card._lastRefs = null; x.card.hass = {...x.hass, config:{time_zone:'Asia/Kolkata'}};
+  assert.doesNotMatch(x.html(), /data-zone-fix/); assert.match(x.html(), /data-sync/);
+});
+test('F083: the card calls a drift bad by the Repairs rule, strictly more than 10 minutes', () => {
+  const at = (v) => setupAll({sections:['time'], over:{time_drift:['sensor.drift', v, {unit_of_measurement:'s'}]}}).html();
+  assert.doesNotMatch(at(600), /time-bad/); assert.match(at(630), /time-bad/);
+});
+test('F081: Auto (follow Home Assistant) is not offered for a fractional zone, which the integration cannot send', () => {
+  const at = (zone, follow) => { const x = setupAll({sections:['time'], over:FOLLOW(follow)}); x.card._lastSignature = x.card._lastRefs = null; x.card.hass = {...x.hass, config:{time_zone:zone}}; return x.html(); };
+  assert.match(at('Etc/GMT-2', 'off'), /value="__auto__"/);
+  assert.doesNotMatch(at('Asia/Kolkata', 'off'), /value="__auto__"/);
+  assert.match(at('Asia/Kolkata', 'on'), /value="__auto__" selected/, 'already on: still shown, so it can be turned off');
 });

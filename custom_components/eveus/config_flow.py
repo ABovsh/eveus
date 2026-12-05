@@ -19,7 +19,7 @@ from homeassistant.const import CONF_HOST, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import AbortFlow, FlowResult
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import aiohttp_client, device_registry as dr
+from homeassistant.helpers import aiohttp_client, device_registry as dr, entity_registry as er
 from homeassistant.helpers.selector import (
     EntitySelector,
     EntitySelectorConfig,
@@ -35,6 +35,7 @@ from homeassistant.util.network import is_host_valid, is_ip_address
 from .const import (
     DOMAIN,
     MODEL_16A,
+    MODEL_MAX_CURRENT,
     CONF_MODEL,
     CONF_SCHEME,
     DEFAULT_SCHEME,
@@ -96,11 +97,24 @@ _PRESERVED_ENTRY_KEYS: tuple[str, ...] = (
     CONF_FIRMWARE_FAMILY,
 )
 
-# Entity picker for the optional car SOC sensor. Filtering on the battery
-# device class keeps the dropdown to sensors that report a percentage.
-_EXTERNAL_SOC_SELECTOR = EntitySelector(
-    EntitySelectorConfig(domain="sensor", device_class="battery")
-)
+def _external_soc_selector(hass) -> EntitySelector:
+    """Entity picker for the optional car SOC sensor.
+
+    Filtering on the battery device class keeps the dropdown to sensors that
+    report a percentage. This integration's own sensors (SOC Percent among
+    them) are left out: an estimate computed from the car sensor cannot also
+    be the car sensor.
+    """
+    own = [
+        entity.entity_id
+        for entity in (
+            er.async_get(hass).entities.values() if getattr(hass, "data", None) else ()
+        )
+        if entity.platform == DOMAIN and entity.domain == "sensor"
+    ]
+    return EntitySelector(
+        EntitySelectorConfig(domain="sensor", device_class="battery", exclude_entities=own)
+    )
 
 _SOC_MODE_SELECTOR = SelectSelector(
     SelectSelectorConfig(
@@ -160,7 +174,7 @@ def build_soc_step_schema(hass, defaults: Mapping[str, Any] | None = None) -> vo
                 description={
                     "suggested_value": defaults.get(CONF_EXTERNAL_SOC_ENTITY)
                 },
-            ): _EXTERNAL_SOC_SELECTOR,
+            ): _external_soc_selector(hass),
         }
     )
 
@@ -341,8 +355,8 @@ def validate_device_response(
     lenient: older firmware reports fewer fields than current firmware (which
     adds, e.g., OCPP control fields), so requiring the full schema here blocks
     perfectly usable chargers. We only check that the response is an Eveus-shaped
-    JSON object; the selected model is NOT validated against the reported
-    curDesign (the charger enforces its own current limit internally).
+    JSON object, and that its currentSet does not exceed the selected model's
+    maximum, which every poll would otherwise reject.
     """
     if not isinstance(result, dict) or not (_EVEUS_SIGNATURE_KEYS & result.keys()):
         raise InvalidResponse("Response is not a recognizable Eveus payload")
@@ -354,6 +368,14 @@ def validate_device_response(
         # OverflowError: float() of a huge JSON integer. Setup tolerates any
         # unparseable currentSet, so it must not escape to a generic error.
         current_set = None
+    max_current = MODEL_MAX_CURRENT.get(model)
+    if current_set is not None and max_current and current_set > max_current:
+        # Every poll would reject this reply (_payload current_above_model) and
+        # leave the entry with no readings: say so now, while the model can be
+        # picked again.
+        raise InvalidDevice(
+            f"currentSet {current_set:g} exceeds the {max_current} A of model {model}"
+        )
     return {
         "current_set": current_set,
         "firmware": result.get("verFWMain", "Unknown"),
@@ -818,7 +840,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 self.hass.config_entries.async_update_entry(
                     entry,
                     unique_id=entry_data[CONF_HOST],
-                    title=info["title"],
+                    title=title_after_edit(entry, info["title"]),
                     data=entry_data,
                 )
                 reload_ok = await self.hass.config_entries.async_reload(entry.entry_id)
@@ -901,7 +923,7 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 self.hass.config_entries.async_update_entry(
                     entry,
                     unique_id=entry_data[CONF_HOST],
-                    title=info["title"],
+                    title=title_after_edit(entry, info["title"]),
                     data=entry_data,
                 )
                 reload_ok = await self.hass.config_entries.async_reload(entry.entry_id)
@@ -1005,7 +1027,7 @@ class EveusOptionsFlow(OptionsFlow):
                     CONF_EXTERNAL_SOC_ENTITY,
                     description={"suggested_value": self._external_soc},
                 )
-            ] = _EXTERNAL_SOC_SELECTOR
+            ] = _external_soc_selector(self.hass)
         return self.async_show_form(step_id="init", data_schema=vol.Schema(fields))
 
     async def async_step_soc(
@@ -1044,6 +1066,17 @@ class EveusOptionsFlow(OptionsFlow):
         if reload_ok is False:
             return self.async_abort(reason="reload_failed")
         return self.async_create_entry(title="", data={})
+
+
+def title_after_edit(entry: Any, new_title: str) -> str:
+    """The title an edited entry keeps: the new default, but only when the entry
+    still carries the default for its present address; a name the user gave it
+    stays."""
+    title = getattr(entry, "title", None)
+    old_host = entry.data.get(CONF_HOST)
+    if not title or (old_host and title == f"Eveus Charger ({old_host})"):
+        return new_title
+    return title
 
 
 def migrate_device_identifiers(hass, entry, old_host: str, new_host: str) -> None:

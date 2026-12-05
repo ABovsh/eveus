@@ -1,5 +1,97 @@
 # Changelog
 
+## 4.33.0 - 2026-12-05
+
+### ✨ New
+
+- **REVE Cloud** (diagnostic, REVE only, disabled by default) shows whether the charger is connected to its cloud server, to help diagnose connection problems.
+
+### 🔧 Changed
+
+- **The SOC limit works from a Target SOC of 20 %.** Below 20 % it stopped a charge as soon as it began, and at 0 % it never stopped one. A Target SOC set below 20 % now turns **Limit: SOC enabled** off, with the reason in the logbook, also after a restart. Turning the limit on below 20 % is refused, and the card's toggle is unavailable until Target SOC is 20 % or more. Raising Target SOC again does not turn the limit back on. Target SOC still takes 0–100 %, and the forecasts read "Target reached" for a target already met.
+
+### 🐛 Fixed
+
+#### All chargers
+
+- **Commands could run in a different order than you gave them.** A Stop could overtake an earlier Stop release or One Charge and be undone by it; commands now run in the order given.
+- **A command whose reply was lost was not checked.** Home Assistant now reads the charger again after it, and a Counter A or B reset without a reply shows at once.
+- **Energy totals could drop to zero after brief power cuts, and Counter A and B could keep their old totals after a reset.** A meter now needs three consecutive valid readings below its previous total before it counts as a reset, and a reset shows its first reading even after a brief connection loss.
+- **Number controls sometimes jumped back after you changed a value.** They now show the setting sent while the charger catches up.
+
+#### SOC
+
+- **The SOC limit sometimes stopped a charge again after you resumed it, also after a Home Assistant restart or reload, or missed the next charge after an unplug.** It now stops once per plug-in at your target, remembers that stop until the connector is pulled out of the car, and applies any higher target you set.
+- **A restart with Disable all limits on turned the SOC limit off**, even though you had turned it on again. It now turns off only when Disable all limits is switched on, also while Home Assistant was off, or when Target SOC is below 20 %.
+- **A SOC stop could go without `eveus_soc_limit_reached`** when the charger's reply was lost or Target SOC was raised in the meantime. The event now arrives, with the exact `target_soc`.
+- **A charger restart with the car plugged in sent SOC back to Initial SOC**, so the SOC limit could let the car charge past its target. The charger starts a new session at 0 kWh; Initial SOC now grows by the energy counted before the restart. A value you set while the charger was not answering is kept.
+- **Initial SOC: a value typed before the car was plugged in kept the car sensor from being read.** The car sensor is now read at every plug-in; the typed value is used only if the car sensor gives no reading.
+
+#### REVE
+
+- **A schedule window that closed mid-charge read Charge Complete with Waiting for Activation**, and `eveus_charging_finished` and Last Session said `complete`. REVE reports that stop as Charge Complete rather than Connected; Not Charging Reason now reads Waiting for Schedule, and the event says `schedule`. An automation that waits for `reason: complete` at the end of a schedule window should match `schedule`.
+- **A charge plugged in while Home Assistant or the charger was offline could run past Target SOC** when the earlier plug-in had already stopped at that target and neither session counter went down. The charger's session clock, which runs on through a Stop, now tells such a plug-in apart.
+
+- **Stop Charging and One Charge could undo each other, because REVE keeps both in one setting.** Stop Charging now always outranks One Charge: One Charge turned on during a stop starts the charge when the stop is turned off. Turning either off keeps the other, does not undo a Pause made in the charger's app, and leaves manual mode only when the charger is in it.
+- **Stop Charging and One Charge became unavailable when schedules and tariffs could not be read**, and the SOC limit then could not stop. They now follow every reading of the charger.
+- **Home Assistant could report that the SOC target was reached while the car kept charging.** It now checks the charger's Stop status and retries if charging continues.
+- **A limit value could switch a limit back on or off against your choice, also one just changed in the app.** The value now follows the limit's state on the charger.
+- **Manual Mode could be wrong after a restart or a replug, and releasing Stop Charging looked failed while the charger stayed in it.** Manual Mode now follows the current plug-in, and Stop Charging shows off with a note that the exit could not be confirmed.
+
+#### Eveus 1.x, 2.x and R3.01.8
+
+- **1.x and 2.x: a charger fault could appear as Charging and trigger charging-started automations.** The firmware is now checked before ambiguous readings are interpreted.
+- **1.x and 2.x: readings could stall after the charger reconnected.** New readings now appear while the firmware check runs.
+- **R3.01.8: an energy limit set in Home Assistant was 100 times too large**, because that firmware expects tenths of a kWh. Other firmware was not affected.
+
+#### Card
+
+- **A confirmation or Turn off button could act on a changed state or on another charger.** It acts on what it shows.
+- **Turning a REVE schedule day on or off could undo days changed in the charger's app.** The card now reads the days again and changes only the day you tap.
+- **Target SOC could not be changed while the charger was offline, or in Limits when SOC settings were also on the card.** It can be changed in both places at any time.
+
+#### Blueprints
+
+- **"Resume charging when the grid returns" lifted any Stop Charging, also after a voltage sensor blip or a Home Assistant restart.** It now lifts only a stop that came on while the grid was gone, that is below the new **No grid below** (100 V, as in the stop blueprint) or with no reading, so a SOC or low-battery stop made while the car's load pulls a weak grid down stays on. A Stop that is already on when Home Assistant starts is not lifted; turn Stop Charging off yourself. **Grid is back above** is now 181–250 V; existing automations keep their value.
+- **"Stop charging when the grid is gone" and "Stop charging on low house battery" tried once.** They now try again every 5 minutes, the grid one also after a Home Assistant restart during an outage, report a missing sensor or switches of two different chargers, and the low-battery one ignores a battery % outside 0–100.
+
+### 🧹 Other minor fixes
+
+- **All chargers:**
+  - A charging current change of exactly 0.2 A is shown.
+  - A charger that is off since Home Assistant started is polled every 60 s, not 30 s.
+  - Session Cost statistics start a new period after a replug Home Assistant did not see.
+  - An ignored fault notice stays ignored until the fault clears.
+  - A SOC stop right after Disable all limits was accepted waits for the next reading.
+  - Late charger replies no longer replace the saved readings at shutdown, or, on Eveus firmware, ask for the password again after a disable or reload.
+  - The device page keeps the real firmware and model after a restart with the charger off, and on 1.x and 2.x until the charger reports its version.
+  - Out-of-range schedule times from the charger no longer stall the cost estimate.
+  - The car SOC sensor list no longer offers this integration's own sensors.
+  - Setup says the model is wrong when it is below the charger's current; reconfigure, reauthentication and repair keep the entry name you gave; reauthentication works for entries added before version 1.0.
+- **REVE:**
+  - Each failure has its own message: a limit whose window closed while the command waited, a failed check after turning a limit off, an unreadable reply and a permanent HTTP error. A limit turned off whose checks all went unanswered is read back and reported as not answering, not as refused.
+  - On REVE_PLUS 1.0.3 and later, the manual-mode message for limits also says to turn off Stop Charging and One Charge.
+  - Adaptive Mode no longer offers Power, which REVE rejects.
+  - The Time, Energy and Cost limits start at one step instead of 0, which could not be turned on. To clear a limit, turn its switch off.
+  - A limit value set while the limit is off is refused when it cannot be saved.
+  - Last Session Min and Max Voltage are created after a restart with the charger off.
+  - Forecasts wait for a measured value while only the older status page answers.
+  - The old Eveus login is no longer sent after an update to REVE.
+  - Only a schedule change discards schedules just read, not a current or clock change; one unreadable schedule no longer discards the readings.
+  - Force Refresh reads the charger at once, also within a minute of a failed read.
+- **Eveus 1.x and 2.x:** the tariff shows the new price after a firmware update during an outage once its units can be read reliably.
+- **Card:**
+  - A refused Charging Current change shows a message.
+  - After removing the last charger and adding one again, the card is registered again without a restart.
+  - Removed or disabled entities, and REVE after a restart with the charger off, show at once without a page reload.
+  - The month line names the right month just after midnight on the 1st, and last month stays while the new one has no data.
+  - Durations, ages and dates are shown one way, and colours follow the shown number (79.6 °C was a green 80°).
+  - Waiting for Schedule · from HH:MM finds the next start in every enabled REVE schedule.
+  - The time zone hint keeps Sync Time, only a drift of more than 10 minutes counts, and Auto is not offered for a fractional-hour offset.
+  - An unavailable limit switch no longer counts as confirmation that the limit is off, and the REVE lock note names only the Energy, Time and Cost limits.
+  - Sync Time waits for the result before showing Sent and accepts one press at a time.
+- **Blueprints:** the charging session notification writes "—" for values the charger did not report, and the cost has two decimals.
+
 ## 4.32.1 - 2026-11-29
 
 ### ⚠️ Breaking

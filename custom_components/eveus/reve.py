@@ -57,7 +57,7 @@ from typing import Any, Final
 import aiohttp
 
 from .charge_reason import reached_limit
-from .client import GraphQLError, post_graphql
+from .client import GraphQLError, UnknownOutcome, post_graphql
 from .const import (
     CONNECTED_STATES,
     DEVICE_STATE_CHARGING,
@@ -230,8 +230,12 @@ _STATION_SYSTEM: Final[tuple[tuple[str, str], ...]] = (
     ("heapTotalSize", "heap_total"),
 )
 _UPTIME: Final = "stationUptimeMs"
+# Whether the station reaches its cloud server. Every Wi-Fi module outage seen
+# on REVE_PLUS 1.0.5 (2026-12-04) began with this turning false while Wi-Fi and
+# the local API were still fine; memory ran out during the reconnect.
+_SERVER_CONNECTED: Final = "isServerConnected"
 _STATION_SYSTEM_FIELDS: Final = (
-    _MANUAL_CONTROL, *(field for field, _key in _STATION_SYSTEM), _UPTIME
+    _MANUAL_CONTROL, *(field for field, _key in _STATION_SYSTEM), _UPTIME, _SERVER_CONNECTED
 )
 
 # Once a charger is known to be REVE, every poll reads its measurements with
@@ -351,8 +355,6 @@ MEASUREMENTS_AND_SETTINGS_QUERY: Final = _station_query(
 # colour is derived from it, the charger's own leakage trip stays the alarm.
 _LEAKAGE_PAIR: Final = ("REVE_PLUS_1.0.5", "GRM070A-R3.05.7")
 LEAKAGE_KEY: Final = "leakValue"
-# Readings REVE reports for display only: no Home Assistant warning uses them.
-REVE_INFORMATIONAL_FIELDS: Final[frozenset[str]] = frozenset({LEAKAGE_KEY})
 _LEAKAGE_ROOT: Final = """
         serviceData {
             adc_plug_temperature
@@ -400,6 +402,10 @@ SETTINGS_QUERY: Final = _station_query(_SCHEDULE_FIELDS + _RATE_FIELDS + """
             chargingCommand""")
 # The schedules alone, re-read right before a schedule write.
 SCHEDULES_QUERY: Final = _station_query(_SCHEDULE_FIELDS)
+CHARGING_COMMAND_QUERY: Final = _station_query("chargingCommand")
+# The command and the station's own manual-mode flag, read right before
+# leaving manual mode.
+MANUAL_MODE_QUERY: Final = _station_query("chargingCommand\n            chargingManualControl")
 
 MEASUREMENTS_RETRY_SECONDS: Final = 60
 
@@ -501,6 +507,9 @@ class ReveExtras:
     # The price in effect as the station reports it (REVE_PLUS 1.0.3); None
     # when it does not.
     active_rate: float | None = None
+    # One Charge asked for while Stop holds the command: the station has one
+    # field for both, so Home Assistant remembers it for the Stop's release.
+    one_charge_held: bool = False
 
 
 def _bool(value: Any) -> bool:
@@ -793,6 +802,9 @@ def _station_system(station: Mapping[str, Any]) -> dict[str, Any]:
     flag = station.get(_MANUAL_CONTROL)
     if isinstance(flag, bool):
         system["manual_control"] = flag
+    server = station.get(_SERVER_CONNECTED)
+    if isinstance(server, bool):
+        system["server_connected"] = server
     return system
 
 
@@ -844,13 +856,20 @@ def _is_no_sensor_reading(value: Any) -> bool:
 
 
 def normalize_reve_payload(
-    main: Mapping[str, Any], extras: ReveExtras | None
+    main: Mapping[str, Any],
+    extras: ReveExtras | None,
+    *,
+    charging_command: int | None = None,
+    one_charge_held: bool | None = None,
 ) -> tuple[dict[str, Any], frozenset[str]]:
     """Return the payload the entities read, and the fields REVE cannot provide.
 
     The input is never mutated. Without ``extras`` (GraphQL not read yet, or no
     longer answering) the schedule and tariff fields are simply unsupported, so
     their entities are unavailable rather than showing ``/main``'s projection.
+    ``charging_command`` is the one the measurements carried; it stands in for
+    the settings' own while those are not read, so Stop and One Charge do not
+    depend on the schedules and tariffs.
     """
     payload = {key: value for key, value in main.items() if key not in REVE_UNRELIABLE_FIELDS}
     if _is_no_sensor_reading(payload.get("temperature2")):
@@ -869,8 +888,21 @@ def normalize_reve_payload(
             if active and extras.rates[active - 1]["name"]:
                 payload["activeTarifName"] = extras.rates[active - 1]["name"]
         if extras.charging_command is not None:
-            payload[STOP_COMMAND] = int(extras.charging_command == _COMMAND_STOP)
-            payload[ONE_CHARGE_COMMAND] = int(extras.charging_command == _COMMAND_CHARGE_NOW)
+            charging_command = extras.charging_command
+    if charging_command is not None:
+        # Stop outranks One Charge: a One Charge asked for during a Stop is
+        # remembered and shown as on. The caller passes what ReveApi holds,
+        # which does not depend on the settings cache being read.
+        held = (
+            one_charge_held
+            if one_charge_held is not None
+            else extras is not None and extras.one_charge_held
+        )
+        payload[STOP_COMMAND] = int(charging_command == _COMMAND_STOP)
+        payload[ONE_CHARGE_COMMAND] = int(
+            charging_command == _COMMAND_CHARGE_NOW
+            or (charging_command == _COMMAND_STOP and held)
+        )
     unsupported = frozenset(key for key in FIELD_KEYS if key not in payload)
     return payload, unsupported
 
@@ -899,6 +931,16 @@ def _coerce_slot_value(field: str, value: Any) -> Any:
     return _whole(value)
 
 
+@dataclass(frozen=True)
+class WeekdayChange:
+    """One day switched on or off, for a schedule's days: applied to the list
+    read right before the write, so days changed meanwhile in the charger's app
+    survive."""
+
+    day: int
+    on: bool
+
+
 def apply_schedule_command(
     schedules: list[dict[str, Any]], command: str, value: Any
 ) -> list[dict[str, Any]]:
@@ -917,6 +959,12 @@ def apply_schedule_command(
     if len(schedules) < slot:
         raise ReveCommandUnsupported(f"schedule {slot} does not exist")  # pragma: no mutate - message text; only the exception type is ever logged
     updated = [dict(item) for item in schedules]
+    if isinstance(value, WeekdayChange):
+        if type(value.day) is not int or type(value.on) is not bool:
+            raise ValueError("not a weekday change")  # pragma: no mutate - message text; only the exception type is ever logged
+        days = set(updated[slot - 1]["weekdays"])
+        (days.add if value.on else days.discard)(value.day)
+        value = sorted(days)  # the coercion below refuses an empty list or a day outside 0-6
     updated[slot - 1][field] = _coerce_slot_value(field, value)
     return updated
 
@@ -940,7 +988,8 @@ class ManualMode:
     """
 
     def __init__(self) -> None:
-        self._on = False
+        self._started_at: float | None = None
+        self._restore_age_pending = False
         self._session_time: float | None = None
         self._unplugged = False
         self._reported: bool | None = None
@@ -962,51 +1011,79 @@ class ManualMode:
     def left(self) -> None:
         """Home Assistant told the station to leave manual mode; the next read
         says whether it did."""
-        self._on = False
+        self._started_at = None
+        self._restore_age_pending = False
         self._reported = None
 
     @property
     def on(self) -> bool:
-        return self._on
+        return self._started_at is not None
+
+    @property
+    def started_at(self) -> float | None:
+        """When the latch became active, as a Unix time for restore."""
+        return self._started_at
+
+    def _start(self) -> None:
+        if self._started_at is None or self._restore_age_pending:
+            self._started_at = time.time()
+        self._restore_age_pending = False
 
     def command(self, command: int) -> None:
         """A chargingCommand just written from Home Assistant."""
         if command != _COMMAND_START:
-            self._on = True
+            self._start()
             # Shown at once; the next read says whether the station agrees.
             self._reported = None
 
     def restore(self, on_for: float | None = None) -> None:
-        """Manual mode as it stood before Home Assistant restarted, ``on_for``
-        seconds ago, unless the station already shows it ended: the connector
-        is out, or the session is younger than manual mode (replugged while
-        Home Assistant was down)."""
+        """Restore the relative age from an older binary sensor state."""
+        if on_for is None:
+            if not self._unplugged and self._reported is None:
+                self._start()
+            return
+        now = time.time()
+        self.restore_started_at(now - max(0.0, on_for), now=now)
+
+    def restore_started_at(self, started_at: float, *, now: float) -> None:
+        """Keep the saved start time when it still belongs to this plug-in."""
         if self._unplugged or self._reported is not None:
             return
         session = self._session_time
-        if on_for is not None and session is not None and session + _RESTORE_SLACK_SECONDS < on_for:
+        if session is not None and session + _RESTORE_SLACK_SECONDS < now - started_at:
             return
-        self._on = True
+        if self._started_at is None or started_at < self._started_at:
+            self._started_at = started_at
+            self._restore_age_pending = session is None
 
-    def observe(self, payload: Mapping[str, Any]) -> None:
-        """One poll's normalized payload (Stop and One Charge read the command)."""
+    def observe(self, payload: Mapping[str, Any], *, charging_command: int | None = None) -> None:
+        """Reconcile the session and the charging command measured in this poll."""
         state = payload.get("state")
         self._unplugged = (
             type(state) is int and state not in CONNECTED_STATES and state not in PLUG_UNKNOWN_STATES
         )
         if self._unplugged:
-            self._on = False
+            self._started_at = None
+            self._restore_age_pending = False
             self._session_time = None
             return
         elapsed = payload.get("sessionTime")
         if type(elapsed) in (int, float):
             if self._session_time is not None and elapsed < self._session_time:
-                self._on = False
+                self._started_at = None
+            if self._restore_age_pending:
+                self._restore_age_pending = False
+                if (
+                    self._started_at is not None
+                    and elapsed + _RESTORE_SLACK_SECONDS < time.time() - self._started_at
+                ):
+                    self._started_at = None
             self._session_time = elapsed
-        if payload.get(ONE_CHARGE_COMMAND) == 1 or payload.get(STOP_COMMAND) == 1:
-            self._on = True
-        if self._reported is not None:
-            self._on = self._reported
+        if self._reported is False:
+            self._started_at = None
+            self._restore_age_pending = False
+        elif self._reported is True or charging_command in (_COMMAND_CHARGE_NOW, _COMMAND_STOP):
+            self._start()
 
 
 # REVE's subState while it holds a charge for an outside start: after a limit
@@ -1035,7 +1112,9 @@ def limit_refusal(
     if command not in LIMIT_COMMANDS:
         return None
     if manual_mode.on:
-        return "The charger is in REVE manual mode: limits can be changed after the connector is replugged"  # pragma: no mutate - message text
+        if manual_mode.supported:
+            return "The charger is in REVE manual mode: turn off Stop and One Charge, or unplug the connector from the car, to change limits"  # pragma: no mutate - message text
+        return "The charger is in REVE manual mode: unplug the connector from the car and plug it in again to change limits"  # pragma: no mutate - message text
     if state != DEVICE_STATE_CHARGING and not limit_reached:
         return "REVE limits can be changed only while the car is charging or a limit has stopped it"  # pragma: no mutate - message text
     return None
@@ -1092,6 +1171,7 @@ class ReveApi:
         # (REVE then reports null) so its number shows what switching it back
         # on would apply.
         self._limit_values: dict[str, int | float] = {}
+        self._written_limit_flags: dict[str, bool] = {}
         # Polls and commands hold different locks, so a read can start before
         # a write and land after it. Every write moves the epoch on as it
         # starts and as it ends; a read that saw the epoch move (or began
@@ -1102,7 +1182,18 @@ class ReveApi:
         self.on_limit_values_changed: Callable[[], None] | None = None
         self._write_epoch = 0  # pragma: no mutate - any start is equivalent: the epoch is only compared with itself
         self._writes_in_flight = 0
+        # Schedule writes alone make a read's schedules stale (F007).
+        self._schedule_epoch = 0
+        self._schedule_writes_in_flight = 0
         self._measure_mark: int | None = None  # pragma: no mutate - any non-int start fails _read_current alike
+        self._charging_write: object | None = object()
+        # One Charge asked for while Stop holds the command (see ReveExtras).
+        self._one_charge_held = False
+        self._measured_command_mark: object | None = None
+        self._measured_command: int | None = None
+        # The newest usable command a measurement read carried, and when; it
+        # stands for the command while the settings cache has none.
+        self._noted_command: tuple[int, float] | None = None
         self.manual_mode = ManualMode()
         self._station_system: dict[str, Any] = {}
         self._started_at: int | None = None
@@ -1120,6 +1211,23 @@ class ReveApi:
         if time.monotonic() - self._fetched_at > EXTRAS_MAX_AGE_SECONDS:
             return None
         return self._extras
+
+    @property
+    def one_charge_held(self) -> bool:
+        """Whether a One Charge asked for during a Stop waits for its release."""
+        return self._one_charge_held
+
+    @property
+    def charging_command(self) -> int | None:
+        """The charging command as last known: the settings' own while they
+        stand, else the last one a measurement read carried, while recent."""
+        extras = self.extras
+        if extras is not None and extras.charging_command is not None:
+            return extras.charging_command
+        noted = self._noted_command
+        if noted is None or time.monotonic() - noted[1] > EXTRAS_MAX_AGE_SECONDS:
+            return None
+        return noted[0]
 
     async def refresh_if_due(self) -> None:
         """Re-read schedules and rates when due. Never raises: ``/main`` decides
@@ -1140,21 +1248,43 @@ class ReveApi:
         """Whether no write started or ended since ``mark`` was taken."""
         return mark is not None and mark == self._write_epoch and not self._writes_in_flight
 
-    def _keep_written(self, extras: ReveExtras) -> ReveExtras:
+    def _schedule_mark(self) -> int | None:
+        """Taken as a read starts: ``None`` while a schedule write is in flight."""
+        return None if self._schedule_writes_in_flight else self._schedule_epoch
+
+    def _schedules_current(self, mark: int | None) -> bool:
+        """Whether no schedule write started or ended since ``mark``."""
+        return (
+            mark is not None
+            and mark == self._schedule_epoch
+            and not self._schedule_writes_in_flight
+        )
+
+    def _keep_written(self, extras: ReveExtras, schedules_current: bool = False) -> ReveExtras:
         """A read older than the last write: keep what writes set, the charging
-        command and the schedules (the read also restarts the settings clock,
-        so its older schedules would stand for minutes)."""
+        command and, unless the read is still good for them, the schedules (the
+        read also restarts the settings clock, so its older schedules would
+        stand for minutes)."""
         held = self._extras
         if held is None:
             return extras
-        return replace(extras, charging_command=held.charging_command, schedules=held.schedules)
+        return replace(
+            extras,
+            charging_command=held.charging_command,
+            schedules=extras.schedules if schedules_current else held.schedules,
+        )
 
     async def refresh(self) -> None:
         """Re-read schedules and rates now; a failure only schedules the retry."""
         try:
             mark = self._read_mark()
+            schedule_mark = self._schedule_mark()
             extras = await self._read_extras()
-            self._store(extras if self._read_current(mark) else self._keep_written(extras))
+            self._store(
+                extras
+                if self._read_current(mark)
+                else self._keep_written(extras, self._schedules_current(schedule_mark))
+            )
         except asyncio.CancelledError:
             raise
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as err:
@@ -1189,11 +1319,12 @@ class ReveApi:
         did not fail."""
         with_settings = self._settings_streak == 0 and self._settings_due(time.monotonic())
         mark = self._measure_mark = self._read_mark()
+        schedule_mark = self._schedule_mark()
+        self._measured_command_mark = self._charging_write
         self._leakage = None
         document = MEASUREMENTS_AND_SETTINGS_QUERY if with_settings else MEASUREMENTS_QUERY
         try:
             station, main, service = await self._station_with_leakage(document, validate)
-            extras = parse_extras({"stationData": station}) if with_settings else None
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as err:
             self._measurement_failures += 1
             self._measurements_retry_at = time.monotonic() + MEASUREMENTS_RETRY_SECONDS
@@ -1205,16 +1336,47 @@ class ReveApi:
             raise
         self._measurement_reads += 1
         self._failure_streak = 0
-        self._answered = True
         self._leakage_pair = leakage_pair(station)
         if service is not None and self._leakage_pair:
             self._leakage = leakage_ma(service.get("adc_plug_temperature"))
         self._check_fields(station)
-        self._last_error = None
+        if not self._settings_streak:
+            # Measurements answering says nothing of the settings: while those
+            # still fail, their error stays what diagnostics report.
+            self._last_error = None
         self._last_source = "graphql"
+        extras = None
+        self._answered = self._answered or not with_settings
+        if with_settings:
+            try:
+                extras = parse_extras({"stationData": station})
+            except ValueError as err:
+                # A settings reply that does not parse (one schedule it
+                # cannot read) costs the settings only, not the measurements.
+                self._settings_failed(err)
         current = self._read_current(mark)
+        command = station.get("chargingCommand")
+        if type(command) is not int or command not in _CHARGING_COMMANDS:
+            command = None
+            # A cached Stop can outlive an accepted write that did not take
+            # effect. Ask for the missing flag when measurements show charging.
+            if (
+                main.get("state") in SESSION_ACTIVE_STATES
+                and self._extras is not None
+                and self._extras.charging_command == _COMMAND_STOP
+            ):
+                try:
+                    command = await self._fetch_charging_command()
+                except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+                    pass  # The measurements are still usable.
+                current = self._read_current(mark)
+        self._measured_command = command
         if extras is not None:
-            self._store(extras if current else self._keep_written(extras))
+            self._store(
+                extras
+                if current
+                else self._keep_written(extras, self._schedules_current(schedule_mark))
+            )
         self._session = (
             {key: main[key] for key in SESSION_FIELDS if key in main},
             time.monotonic(),
@@ -1222,7 +1384,7 @@ class ReveApi:
         self._session_measured = True
         self._session_unplugged = main.get("state") == DEVICE_STATE_STANDBY
         if current:
-            self._note_charging_command(station.get("chargingCommand"))
+            self._note_charging_command(command)
             self.manual_mode.report(station.get(_MANUAL_CONTROL))
         rates = station.get("ratesV2")
         self._note_active_rate(_price(rates.get("activeRate")) if isinstance(rates, dict) else None)
@@ -1270,6 +1432,17 @@ class ReveApi:
                 payload.setdefault(key, value)
         return payload
 
+    def publish_limit_readback(self, payload: Mapping[str, Any]) -> None:
+        """Retire acknowledged flags when their replacement becomes visible."""
+        if payload.get("state") == DEVICE_STATE_STANDBY:
+            self._written_limit_flags.clear()
+            return
+        if self._last_source != "graphql" or not self._read_current(self._measure_mark):
+            return
+        for flag in tuple(self._written_limit_flags):
+            if flag in payload:
+                self._written_limit_flags.pop(flag)
+
     @property
     def session_measured(self) -> bool:
         """False while the session fields are the held GraphQL ones (or left
@@ -1280,6 +1453,21 @@ class ReveApi:
     def last_source(self) -> str | None:
         """Which API answered the last poll: ``graphql`` or ``main``."""
         return self._last_source
+
+    @property
+    def measured_charging_command(self) -> int | None:
+        """The command observed in this poll, while no charging write superseded it."""
+        if (
+            self._last_source == "graphql"
+            and self._measured_command_mark is not None
+            and self._measured_command_mark is self._charging_write
+        ):
+            return self._measured_command
+        return None
+
+    @property
+    def measured_stop(self) -> bool:
+        return self.measured_charging_command == _COMMAND_STOP
 
     def main_residue_due(self, measurements: Mapping[str, Any] | None = None) -> bool:
         """Whether a GraphQL poll should also read ``/main`` for its own fields:
@@ -1351,12 +1539,20 @@ class ReveApi:
             self._extras = replace(extras, active_rate=price)
 
     def _note_charging_command(self, command: Any) -> None:
-        extras = self._extras
-        if extras is None or type(command) is not int or command not in _CHARGING_COMMANDS:
+        if type(command) is not int or command not in _CHARGING_COMMANDS:
             return
-        self._extras = replace(extras, charging_command=command)
+        if command != _COMMAND_STOP:
+            self._one_charge_held = False
+        self._noted_command = (command, time.monotonic())
+        extras = self._extras
+        if extras is not None:
+            self._extras = replace(
+                extras, charging_command=command, one_charge_held=self._one_charge_held
+            )
 
-    def route(self, command: str) -> Callable[[Any], Awaitable[None]] | None:
+    def route(
+        self, command: str
+    ) -> Callable[[Any], Awaitable[Callable[[], Awaitable[None]] | None]] | None:
         """The GraphQL write for a command, or ``None`` to keep ``/pageEvent``."""
         if command == CURRENT_COMMAND:
             return self.set_station_current
@@ -1412,18 +1608,44 @@ class ReveApi:
         for when it is switched on."""
         self._require_limit_window(key)
         written = _whole(value)
-        enabled = self._updater.snapshot.get_int(flag) == 1
+        enabled = await self._limit_enabled(field)
+        if enabled is None:
+            enabled = self._written_limit_flags.get(flag, self._updater.snapshot.get_int(flag) == 1)
         if enabled:
             await self._mutate({"session": {field: written}})
+        previous = self._limit_values.get(key)
         self._keep_limit_value(key, written / factor if factor != 1 else written)
         if not enabled:
             # The station has no copy to recover after a process restart.
-            await self._updater.async_flush_reve_limits()
+            if not await self._updater.async_flush_reve_limits():
+                # Refused: the value is neither shown nor written later.
+                self._forget_limit_value(key, previous)
+                raise ReveCommandUnsupported("the new limit value could not be saved")  # pragma: no mutate - message text
+
+    async def _limit_enabled(self, field: str) -> bool | None:
+        """Whether the station has this limit on right now, as it says itself:
+        the app may have switched it since the last poll. ``None`` when it
+        cannot be asked."""
+        try:
+            session = (await self._station(SESSION_LIMITS_QUERY)).get("session")
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+            return None
+        if isinstance(session, dict) and field in session:
+            return session[field] is not None
+        return None
 
     def _keep_limit_value(self, key: str, value: int | float) -> None:
         if self._limit_values.get(key) == value:
             return
         self._limit_values[key] = value
+        if self.on_limit_values_changed is not None:
+            self.on_limit_values_changed()
+
+    def _forget_limit_value(self, key: str, previous: int | float | None) -> None:
+        if previous is None:
+            self._limit_values.pop(key, None)
+        else:
+            self._limit_values[key] = previous
         if self.on_limit_values_changed is not None:
             self.on_limit_values_changed()
 
@@ -1457,6 +1679,10 @@ class ReveApi:
             # The value stays shown: every GraphQL read of a limit that is on
             # keeps it (``with_main_residue``), and /main carries it meanwhile.
             await self._clear_limit(field)
+            # A limit clear can be acknowledged by a separate verification
+            # read. Polls started while it was pending are older than this.
+            self._write_epoch += 1
+            self._written_limit_flags[flag] = False
             return
         read = self._limit_values.get(key)
         if read is None:
@@ -1464,6 +1690,7 @@ class ReveApi:
         if read is None or read <= 0:
             raise ReveCommandUnsupported(f"{key} has no value to switch on with")  # pragma: no mutate - message text; only the exception type is ever logged
         await self._mutate({"session": {field: round(read * factor)}})
+        self._written_limit_flags[flag] = True
 
     async def _clear_limit(self, field: str) -> None:
         """Clear a session limit with ``null``.
@@ -1477,57 +1704,146 @@ class ReveApi:
             return
         except GraphQLError:
             pass
+        answered = False  # pragma: no mutate - only read as `not answered`; None is falsy too
         for _ in range(LIMIT_CLEAR_CHECKS):
             await asyncio.sleep(LIMIT_CLEAR_WAIT_SECONDS)
-            session = (await self._station(SESSION_LIMITS_QUERY)).get("session")
+            try:
+                session = (await self._station(SESSION_LIMITS_QUERY)).get("session")
+            except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+                # A check that fails is not the answer: ask again. Raising
+                # here would have the queue write the ``null`` once more.
+                continue
+            answered = True
             if isinstance(session, dict) and field in session and session[field] is None:
                 return
+        if not answered:
+            # REVE drops the limit despite ``success: false``, and no check
+            # said otherwise: the outcome is unknown, not refused.
+            raise UnknownOutcome("REVE did not answer the limit checks")  # pragma: no mutate - message text; only the exception type is ever logged
         raise GraphQLError("REVE did not clear the limit")  # pragma: no mutate - message text; only the exception type is ever logged
 
     async def set_station_current(self, value: Any) -> None:
         await self._mutate({"stationCurrent": _whole(value)})
 
-    async def set_stop(self, value: Any) -> None:
+    async def set_stop(self, value: Any) -> Callable[[], Awaitable[None]] | None:
         """Stop (1) or release (0) charging the way the vendor app does; a
-        release also leaves manual mode where the station can be told to."""
-        stop = _bool(value)
-        await self._write_charging_command(_COMMAND_STOP if stop else _COMMAND_START)
-        if not stop:
-            await self._leave_manual_mode()
+        release also leaves manual mode where the station can be told to.
 
-    async def set_one_charge(self, value: Any) -> None:
-        """Charge now, ignoring the schedules, the way the vendor app's Start
-        does (0); off releases it (1). Stop shares the command, so off leaves
-        a stopped charge stopped and writes nothing unless it is known to be 0."""
+        Stop outranks One Charge: a Stop over a One Charge keeps it for the
+        release, which then goes back to charging now."""
         if _bool(value):
+            # The last known command, from the settings or from a measurement
+            # read: the settings cache may never have been read.
+            held = self._one_charge_held or self.charging_command == _COMMAND_CHARGE_NOW
+            await self._write_charging_command(_COMMAND_STOP, one_charge_held=held)
+            return None
+        held = self._one_charge_held
+        command = await self._read_charging_command()
+        if command == _COMMAND_CHARGE_NOW:
+            return None
+        if held and command == _COMMAND_STOP:
             await self._write_charging_command(_COMMAND_CHARGE_NOW)
-            return
-        extras = self._extras
-        if extras is not None and extras.charging_command == _COMMAND_CHARGE_NOW:
+            return None
+        # A command already at 1 (an earlier try of this release, or the app's
+        # Resume) is not written over what the app may do next.
+        if command != _COMMAND_START:
             await self._write_charging_command(_COMMAND_START)
+        return self._leave_manual_mode
+
+    async def set_one_charge(self, value: Any) -> Callable[[], Awaitable[None]] | None:
+        """Charge now, ignoring the schedules, the way the vendor app's Start
+        does (0); off releases it (1). Stop shares the command and outranks
+        it: while Stopped, On and off only change what the Stop's release
+        goes back to, and nothing is written."""
+        on = _bool(value)
+        command = await self._read_charging_command()
+        if on:
+            if command == _COMMAND_STOP:
+                self._hold_one_charge(True)
+                return None
+            await self._write_charging_command(_COMMAND_CHARGE_NOW)
+            return None
+        if command == _COMMAND_STOP:
+            self._hold_one_charge(False)
+            return None
+        # An app Pause between polls takes precedence over turning One Charge off.
+        if command == _COMMAND_CHARGE_NOW:
+            await self._write_charging_command(_COMMAND_START)
+            return self._leave_manual_mode
+        if command == _COMMAND_START:
+            return self._leave_manual_mode
+        return None
+
+    def _hold_one_charge(self, held: bool) -> None:
+        self._one_charge_held = held
         extras = self._extras
-        if extras is not None and extras.charging_command == _COMMAND_START:
-            await self._leave_manual_mode()
+        if extras is not None:
+            self._extras = replace(extras, one_charge_held=held)
+
+    async def _read_charging_command(self) -> int:
+        command = await self._fetch_charging_command()
+        self._note_charging_command(command)
+        return command
+
+    async def _fetch_charging_command(self) -> int:
+        station = await self._station(CHARGING_COMMAND_QUERY)
+        command = station.get("chargingCommand")
+        if type(command) is not int or command not in _CHARGING_COMMANDS:
+            raise GraphQLError("REVE did not report the current charging command")
+        return command
 
     async def _leave_manual_mode(self) -> None:
         """With Stop and One Charge both off, back to the schedules and limits
         without unplugging, as on Eveus firmware (Anton, 2026-10-23). Only
         REVE_PLUS 1.0.3 can be told to; older REVE stays in manual mode until
         the car is unplugged. Never done on a read alone: the app's Pause then
-        Resume also leaves both off, and its user expects the charge to go on."""
-        if not (self.manual_mode.supported and self.manual_mode.on):
+        Resume also leaves both off, and its user expects the charge to go on.
+
+        The station is asked right before, on every attempt: the app may have
+        put it in manual mode, or Paused or started "ignore schedule", since
+        the last poll. Only a station that is in manual mode with the command
+        at 1 is told to leave."""
+        if not self.manual_mode.supported:
+            return
+        station = await self._station(MANUAL_MODE_QUERY)
+        command = station.get("chargingCommand")
+        self._note_charging_command(command)
+        if command != _COMMAND_START or station.get(_MANUAL_CONTROL) is not True:
             return
         await self._mutate({_MANUAL_CONTROL: False})
         self.manual_mode.left()
 
-    async def _write_charging_command(self, command: int) -> None:
-        await self._mutate({"chargingCommand": command})
+    async def _write_charging_command(self, command: int, *, one_charge_held: bool = False) -> None:
+        self._charging_write = None
+        try:
+            try:
+                await self._mutate({"chargingCommand": command})
+            except (aiohttp.ClientError, asyncio.TimeoutError) as err:
+                if isinstance(err, aiohttp.ClientResponseError):
+                    raise  # the station answered: with an error, not with silence
+                # A reply that never came says nothing about the station: ask
+                # it. A command it holds is a write done, not to be repeated
+                # over what the app may have set since.
+                try:
+                    confirmed = await self._fetch_charging_command() == command
+                except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+                    confirmed = False
+                if not confirmed:
+                    raise
+        finally:
+            self._charging_write = object()
         self.manual_mode.command(command)
+        self._one_charge_held = one_charge_held and command == _COMMAND_STOP
+        # The command now in force, also for a charger whose settings were
+        # never read: the next Stop decides from it what its release restores.
+        self._noted_command = (command, time.monotonic())
         extras = self._extras
         if extras is not None:
             # A successful write says nothing about the schedules/rates age
             # or read health. Reasserted controls must not postpone their poll.
-            self._extras = replace(extras, charging_command=command)
+            self._extras = replace(
+                extras, charging_command=command, one_charge_held=self._one_charge_held
+            )
 
     async def write_schedule(self, command: str, value: Any) -> None:
         # Read right before writing: the list is replaced whole, and the app
@@ -1598,7 +1914,9 @@ class ReveApi:
         }
 
     def _store(self, extras: ReveExtras) -> None:
-        self._extras = extras
+        if extras.charging_command not in (None, _COMMAND_STOP):
+            self._one_charge_held = False
+        self._extras = replace(extras, one_charge_held=self._one_charge_held)
         self._fetched_at = time.monotonic()
         self._retry_at = 0.0  # pragma: no mutate - any value below the monotonic clock is equivalent
         self._last_error = None
@@ -1685,13 +2003,20 @@ class ReveApi:
         # awaited its read must not change the charger afterwards.
         if getattr(self._updater, "_shutting_down", False):
             raise ReveCommandAbandoned
+        schedules = "scheduleV2" in change
         self._write_epoch += 1
         self._writes_in_flight += 1
+        if schedules:
+            self._schedule_epoch += 1
+            self._schedule_writes_in_flight += 1
         try:
             data = await self._post("UpdateStationData", UPDATE_MUTATION, {"input": change})
         finally:
             self._write_epoch += 1
             self._writes_in_flight -= 1
+            if schedules:
+                self._schedule_epoch += 1
+                self._schedule_writes_in_flight -= 1
         result = data.get("updateStationData")
         accepted = result is True or (
             isinstance(result, dict) and result.get("success") is True
@@ -1706,7 +2031,8 @@ class ReveApi:
         return await post_graphql(
             updater.get_session(),
             updater.url_for("/graphql"),
-            auth=updater.basic_auth,
+            # REVE has no password; an Eveus login left in the entry is not sent.
+            auth=None,
             operation=operation,
             document=document,
             variables=variables,

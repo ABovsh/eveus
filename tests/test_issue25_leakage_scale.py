@@ -14,13 +14,13 @@ from custom_components.eveus import sensor_definitions as sensors
 from custom_components.eveus.reve import FAMILY_REVE
 from custom_components.eveus.safety import POLICIES, evaluate_policy_signals
 from custom_components.eveus.snapshot import EveusSnapshot
-from conftest import PayloadUpdater
+from conftest import TEST_HOST, PayloadUpdater
 
 _LEAK_POLICY = next(policy for policy in POLICIES if policy.key == "leakage_detected")
 
 
 def _updater(data, **attrs):
-    updater = PayloadUpdater(data, available=True, host="192.168.1.50")
+    updater = PayloadUpdater(data, available=True, host=TEST_HOST)
     for name, value in attrs.items():
         setattr(updater, name, value)
     return updater

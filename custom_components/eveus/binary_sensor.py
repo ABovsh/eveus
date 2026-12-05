@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Final
@@ -13,6 +14,7 @@ from homeassistant.components.binary_sensor import (
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.restore_state import ExtraStoredData, RestoredExtraData
 from homeassistant.util import dt as dt_util
 
 from . import EveusConfigEntry
@@ -168,6 +170,46 @@ class EveusReveApiBinarySensor(WriteOnChangeMixin, BaseEveusEntity, BinarySensor
         self._write_if_changed(self.is_on)
 
 
+class EveusReveCloudBinarySensor(WriteOnChangeMixin, BaseEveusEntity, BinarySensorEntity):
+    """Whether a REVE station reaches its cloud server (``isServerConnected``).
+
+    The Wi-Fi module's outages begin with this link dropping; the reconnect
+    then exhausts its memory (live 2026-12-04). Disabled by default, like the
+    REVE memory sensors it is read next to: nobody needs it to charge.
+    Unavailable while a ``/main`` poll or older firmware leaves no reading.
+    Created only for REVE.
+    """
+
+    ENTITY_NAME = "REVE Cloud"
+    _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
+    _attr_icon = "mdi:cloud-outline"
+
+    def __init__(self, updater, device_number: int = 1) -> None:
+        super().__init__(updater, device_number)
+        self._init_write_on_change()
+
+    def _reading(self) -> bool | None:
+        return self._updater.reve_station_system.get("server_connected")
+
+    @property
+    def available(self) -> bool:
+        return super().available and self._reading() is not None
+
+    @property
+    def is_on(self) -> bool | None:
+        if not self.available:
+            return None
+        return self._reading()
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        self._maybe_finalize_device_info()
+        self._update_availability_state()
+        self._write_if_changed((self.available, self.is_on))
+
+
 class EveusManualModeBinarySensor(WriteOnChangeMixin, BaseEveusEntity, BinarySensorEntity):
     """Whether a REVE station is in manual mode.
 
@@ -196,9 +238,24 @@ class EveusManualModeBinarySensor(WriteOnChangeMixin, BaseEveusEntity, BinarySen
         mode (REVE_PLUS 1.0.3), so the card can offer Turn off."""
         return {"can_turn_off": True} if self._updater.reve_manual_mode_can_turn_off else {}
 
+    @property
+    def extra_restore_state_data(self) -> ExtraStoredData | None:
+        """Save the latch even when an outage makes the entity unavailable."""
+        started_at = self._updater._reve.manual_mode.started_at
+        if started_at is None:
+            return None
+        return RestoredExtraData({"manual_mode_started_at": started_at})
+
     async def _async_restore_state(self, state) -> None:
         """A restart must not end manual mode while the connector stays
         plugged in; the station's state and session age settle the rest."""
+        extra = await self.async_get_last_extra_data()
+        if extra is not None:
+            started_at = extra.as_dict().get("manual_mode_started_at")
+            now = time.time()
+            if type(started_at) in (int, float) and 0 < started_at <= now:
+                self._updater.reve_restore_manual_mode(now - started_at)
+                return
         if state.state == "on":
             since = getattr(state, "last_changed", None)
             on_for = None if since is None else (dt_util.utcnow() - since).total_seconds()
@@ -242,6 +299,7 @@ async def async_setup_entry(
             [
                 EveusReveApiBinarySensor(updater, device_number),
                 EveusManualModeBinarySensor(updater, device_number),
+                EveusReveCloudBinarySensor(updater, device_number),
             ]
         )
 

@@ -7,6 +7,8 @@ from typing import Any
 
 from homeassistant.components.switch import SwitchEntity, SwitchEntityDescription
 from homeassistant.core import HomeAssistant, State, callback
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity, RestoredExtraData
@@ -23,8 +25,10 @@ from .const import (
     CONF_FOLLOW_HA_TIME_ZONE,
     EVEUS_FIRMWARE_ONLY_ENTITIES,
     RESTRICTED_MODE_KEY,
+    SOC_LIMIT_MIN_TARGET,
     SOC_MODE_ADVANCED,
     get_soc_mode,
+    soc_update_signal,
 )
 from .reve import FAMILY_REVE
 
@@ -236,6 +240,12 @@ class BaseSwitchEntity(
         """Remember accepted 1.x commands independently of device readings."""
         if self._can_assume_legacy_state:
             self._last_legacy_command = value
+        if self._command == "suspendLimits":
+            # Tell the SOC limit now: its next poll is a second or more away.
+            runtime_data = getattr(self._updater.config_entry, "runtime_data", None)
+            controller = getattr(runtime_data, "soc_limit", None)
+            if controller is not None:
+                controller.note_limits_suspended(bool(value))
         super()._set_optimistic_value(value)
 
     def _read_device_value(self) -> bool | None:
@@ -355,7 +365,9 @@ class EveusSocLimitSwitch(BaseEveusEntity, RestoreEntity, SwitchEntity):
         super().__init__(updater, device_number)
         self._controller = controller
         self._attr_is_on = False
-        self._was_suspended = False  # pragma: no mutate - equivalent: only ever read via `not self._was_suspended`, where None and False negate identically; always reassigned to a real bool before any other use
+        # Whether "Disable limits" was on at the last reading; None until the
+        # first reading, which only records it (see ``_note_suspended``).
+        self._was_suspended: bool | None = None
 
     @property
     def available(self) -> bool:
@@ -381,30 +393,90 @@ class EveusSocLimitSwitch(BaseEveusEntity, RestoreEntity, SwitchEntity):
             # a second time on an unchanged master.
             super()._handle_coordinator_update()
             return
-        suspended = raw == 1
-        if suspended and not self._was_suspended and self._attr_is_on:
-            self._attr_is_on = False
+        if self._note_suspended(raw == 1):
             self._controller.set_enabled(False)
             self.async_write_ha_state()
-        self._was_suspended = suspended
         super()._handle_coordinator_update()
+
+    def _note_suspended(self, suspended: bool) -> bool:
+        """Record the master state; return True if it switched this limit off.
+
+        The limit goes off only on a seen off->on edge. The first reading after
+        a start only records the state, unless the remembered state from before
+        the restart (``extra_restore_state_data``) proves the master was turned
+        on while Home Assistant was away.
+        """
+        edge = suspended and self._was_suspended is False and self._attr_is_on
+        self._was_suspended = suspended
+        if edge:
+            self._attr_is_on = False
+        return edge
+
+    @property
+    def extra_restore_state_data(self) -> ExtraStoredData | None:
+        """Keep the master state, so a change made while HA was away is seen."""
+        return RestoredExtraData({"was_suspended": self._was_suspended})
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
-        # Seed the suspend-edge memory from the fresh payload that setup polled
-        # before adding platforms. Without this it defaults to False, so the
-        # first post-reload poll that still reports suspendLimits==1 looks like a
-        # fresh off->on edge and silently flips a restored "on" back off — losing
-        # a SOC limit the user deliberately re-enabled while limits were disabled.
-        raw = self._updater.snapshot.get_int("suspendLimits")
-        if raw in (0, 1):
-            self._was_suspended = raw == 1
         last = await self.async_get_last_state()
         if last is not None and last.state == "on":
             self._attr_is_on = True
+        extra = await self.async_get_last_extra_data()
+        remembered = extra.as_dict().get("was_suspended") if extra is not None else None
+        if isinstance(remembered, bool):
+            self._was_suspended = remembered
+        # The fresh payload that setup polled before adding platforms: seeds the
+        # memory when nothing was restored, and detects a master switched on
+        # while Home Assistant was away.
+        raw = self._updater.snapshot.get_int("suspendLimits")
+        if raw in (0, 1):
+            self._note_suspended(raw == 1)
         self._controller.set_enabled(self._attr_is_on)
+        self._controller.restore_latch()
+        self.async_on_remove(
+            async_dispatcher_connect(
+                self.hass,
+                soc_update_signal(self._updater.config_entry.entry_id),
+                self._on_target_changed,
+            )
+        )
+        # A Target SOC stored below the minimum (0 % used to mean "no stop").
+        self._on_target_changed()
+
+    @callback
+    def _on_target_changed(self) -> None:
+        """Turn the limit off for a Target SOC below the minimum, saying why.
+
+        Raising the target again does not turn it back on, as after Disable
+        limits: a limit that comes back by itself could stop a charge unasked.
+        """
+        if not self._attr_is_on or self._controller.target_below_minimum is not True:
+            return
+        self._attr_is_on = False
+        self._controller.set_enabled(False)
+        self.async_write_ha_state()
+        target = self._controller.target_soc
+        shown = f"{target:g}" if isinstance(target, (int, float)) else "?"
+        self.hass.bus.async_fire(
+            "logbook_entry",
+            {
+                "name": self.name,
+                "message": (
+                    f"turned off: Target SOC {shown} % is below "
+                    f"{SOC_LIMIT_MIN_TARGET:g} %"
+                ),
+                "domain": "eveus",
+                "entity_id": self.entity_id,
+            },
+        )
 
     async def async_turn_on(self, **kwargs: Any) -> None:
+        if self._controller.target_below_minimum is True:
+            raise HomeAssistantError(
+                f"To turn on the SOC limit, set Target SOC to "
+                f"{SOC_LIMIT_MIN_TARGET:g} % or more"
+            )
         self._attr_is_on = True
         self._controller.set_enabled(True)
         self.async_write_ha_state()

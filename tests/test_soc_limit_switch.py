@@ -39,6 +39,7 @@ def test_enabling_master_switches_soc_off():
     # Row #3: turning "Disable limits" on flips the SOC limit off too.
     sw, controller = _make()
     sw._updater.data = {"suspendLimits": 0}
+    sw._handle_coordinator_update()              # a seen baseline: master off
     asyncio.run(sw.async_turn_on())
     controller.set_enabled.reset_mock()
     sw.async_write_ha_state.reset_mock()

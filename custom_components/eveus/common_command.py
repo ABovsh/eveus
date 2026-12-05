@@ -1,19 +1,26 @@
 """Command handling for Eveus integration."""
 import logging
 import asyncio
+import contextlib
+import json
 import random
 import time
-from collections.abc import Callable
-from contextlib import asynccontextmanager
-import heapq
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any, Final
 
 import aiohttp
 from homeassistant.exceptions import ConfigEntryAuthFailed
 
 from .const import ERROR_LOG_RATE_LIMIT
-from .client import COMMAND_TIMEOUT_OBJ, post_ocpp_event, post_page_event
-from .reve import FAMILY_CLASSIC
+from ._payload import PayloadError
+from .client import (
+    COMMAND_TIMEOUT_OBJ,
+    UnknownOutcome,
+    UnreadableReply,
+    post_ocpp_event,
+    post_page_event,
+)
+from .reve import FAMILY_CLASSIC, ReveCommandUnsupported
 from .utils import RateLog
 
 _COMMAND_TIMEOUT_OBJ: aiohttp.ClientTimeout = COMMAND_TIMEOUT_OBJ
@@ -48,47 +55,15 @@ _LEGACY_COMMAND_VALUES: Final[dict[str, dict[int, int]]] = {
 _COMMAND_RETRY_ATTEMPTS = 2
 # CommandManager.last_failure for a REVE GraphQL write that got no reply.
 REVE_NOT_ANSWERING = "reve_not_answering"
+REVE_RELEASE_PARTIAL = "reve_release_partial"
+# A REVE write the charger's own limit rules refused after it had queued.
+REVE_REFUSED = "reve_refused"
+# The REVE interface answered with a body that is no GraphQL reply.
+REVE_BAD_REPLY = "reve_bad_reply"
+# It answered with a permanent HTTP error (404, 403, ...): no outage.
+REVE_REQUEST_REFUSED = "reve_request_refused"
 _COMMAND_RETRY_BACKOFF: tuple[float, ...] = (0.5, 1.5)
 _COMMAND_RETRY_JITTER = 0.25
-
-
-class _PriorityLock:
-    """One wire owner; Stop goes before ordinary unsent commands."""
-
-    def __init__(self):
-        self._held = False
-        self._sequence = 0
-        self._waiters = []
-
-    async def acquire(self, priority=1):
-        if not self._held:
-            self._held = True
-            return
-        future = asyncio.get_running_loop().create_future()
-        self._sequence += 1
-        heapq.heappush(self._waiters, (priority, self._sequence, future))
-        try:
-            await future
-        except asyncio.CancelledError:
-            if not future.cancelled():
-                self.release()
-            raise
-
-    def release(self):
-        while self._waiters:
-            _, _, future = heapq.heappop(self._waiters)
-            if not future.done():
-                future.set_result(None)
-                return
-        self._held = False
-
-    @asynccontextmanager
-    async def hold(self, priority):
-        await self.acquire(priority)
-        try:
-            yield
-        finally:
-            self.release()
 
 
 class CommandManager:
@@ -97,7 +72,10 @@ class CommandManager:
     def __init__(self, updater) -> None:
         """Initialize command manager."""
         self._updater = updater
-        self._lock = _PriorityLock()
+        # Commands go out in the order they were given (asyncio.Lock wakes its
+        # waiters first-in, first-out): two writes to one flag, such as Stop on
+        # and an older Stop off, must not swap places.
+        self._lock = asyncio.Lock()
         # None = no command sent yet. A 0 sentinel was unsafe once timing moved
         # to the monotonic clock: right after boot monotonic() can be < 1, making
         # the first command sleep up to a second for no reason.
@@ -108,7 +86,9 @@ class CommandManager:
         # be told rather than "the charger did not accept it". Whether the
         # attempt went to REVE's GraphQL decides it.
         self._last_failure: str | None = None
+        self._refusal: str | None = None
         self._graphql_write = False
+        self._reply_lost = False
 
     @property
     def consecutive_failures(self) -> int:
@@ -121,6 +101,19 @@ class CommandManager:
         write that got no usable reply after its retries, else ``None``."""
         return self._last_failure
 
+    @property
+    def last_refusal(self) -> str | None:
+        """The reason REVE's limit rules gave when ``last_failure`` is
+        ``REVE_REFUSED``, else ``None``."""
+        return self._refusal
+
+    @property
+    def reply_lost(self) -> bool:
+        """Whether the last command was sent but its outcome is unknown: no
+        reply after the retries, or cancelled mid-request. The charger may
+        have applied it. A refusal, a rejected request or a veto is not that."""
+        return self._reply_lost
+
     def _should_log_error(self) -> bool:
         """Rate limit error logging."""
         return self._error_log.should_log(ERROR_LOG_RATE_LIMIT)
@@ -129,6 +122,22 @@ class CommandManager:
         """Wait the per-attempt backoff window (with jitter) before retrying."""
         delay = _COMMAND_RETRY_BACKOFF[attempt] + random.uniform(0, _COMMAND_RETRY_JITTER)
         await asyncio.sleep(delay)
+
+    @contextlib.asynccontextmanager
+    async def _queued(self) -> AsyncIterator[None]:
+        """Hold the command lock. A command cancelled while it waits, for the
+        lock or in the spacing pause, sent nothing, so it does not pass on the
+        previous command's lost reply."""
+        try:
+            await self._lock.acquire()
+        except asyncio.CancelledError:
+            self._reply_lost = False
+            raise
+        self._reply_lost = False
+        try:
+            yield
+        finally:
+            self._lock.release()
 
     async def send_command(
         self,
@@ -151,8 +160,7 @@ class CommandManager:
         backoff. A rejection returns False without a POST, a retry or a failure
         count — nothing went wrong on the network.
         """
-        priority = 0 if command == "evseEnabled" and value == 1 else 1
-        async with self._lock.hold(priority):
+        async with self._queued():
             # Rate limit: minimum 1 second between commands. Monotonic clock so a
             # backward wall-clock step (NTP correction, manual set, VM resume)
             # can't make `time_since_last` negative and stall every command for
@@ -168,7 +176,12 @@ class CommandManager:
             # touches no network, so it must not delay a user's next write.
             attempted = False
             self._last_failure = None
+            self._refusal = None
             self._graphql_write = False
+            # Unknown until a reply, a definite rejection or a veto settles it.
+            settled = False
+            follow_up: Callable[[], Awaitable[None]] | None = None
+            permanent_http_error = False
             try:
                 last_error: Exception | None = None
                 retry_attempts = _COMMAND_RETRY_ATTEMPTS if retry else 0
@@ -177,9 +190,23 @@ class CommandManager:
                         return False
                     attempted = True
                     try:
-                        return await self._post_command(command, value, extra)
+                        if follow_up is None:
+                            result = await self._post_command(command, value, extra)
+                            if isinstance(result, bool):
+                                settled = True
+                                return result
+                            # The first write was acknowledged. Any retry
+                            # belongs to the follow-up alone.
+                            settled = True
+                            follow_up = result
+                        await follow_up()
+                        follow_up = None
+                        self._consecutive_failures = 0
+                        settled = True
+                        return True
                     except aiohttp.ClientResponseError as err:
                         if err.status == 401:
+                            settled = True
                             self._consecutive_failures += 1
                             raise ConfigEntryAuthFailed(
                                 "Eveus charger rejected credentials"  # pragma: no mutate - pure exception-message text, no code observes the wording
@@ -188,6 +215,8 @@ class CommandManager:
                         # themselves: don't burn the retry budget on them.
                         if err.status not in (408, 425, 429, 500, 502, 503, 504):
                             last_error = err
+                            settled = True
+                            permanent_http_error = True
                             break
                         last_error = err
                         if attempt >= retry_attempts:
@@ -206,8 +235,11 @@ class CommandManager:
                 self._consecutive_failures += 1
                 if self._graphql_write:
                     # A refusal is a reply (GraphQLError, the path below);
-                    # this is a server that timed out or answered HTTP 5xx.
-                    self._last_failure = REVE_NOT_ANSWERING
+                    # this is a server that timed out or answered HTTP 5xx,
+                    # or a permanent HTTP error that no wait will cure.
+                    self._last_failure = (
+                        REVE_REQUEST_REFUSED if permanent_http_error else REVE_NOT_ANSWERING
+                    )
                 if self._consecutive_failures <= 5 and self._should_log_error():
                     # Log only the error type — ClientResponseError.__str__ embeds
                     # the request URL (the charger host), which we scrub elsewhere.
@@ -220,7 +252,20 @@ class CommandManager:
             except ConfigEntryAuthFailed:
                 raise
             except Exception as err:
+                # A refusal is a reply, and the rest broke before the wire,
+                # except a reply that came back unreadable: the request did
+                # reach the charger, so its result is read back like a lost one.
+                unreadable = self._graphql_write and isinstance(
+                    err, (UnreadableReply, UnknownOutcome, PayloadError, json.JSONDecodeError)
+                )
+                settled = not unreadable
                 self._consecutive_failures += 1
+                if isinstance(err, ReveCommandUnsupported):
+                    self._note_refusal(command)
+                elif unreadable:
+                    self._last_failure = (
+                        REVE_NOT_ANSWERING if isinstance(err, UnknownOutcome) else REVE_BAD_REPLY
+                    )
                 if self._should_log_error():
                     _LOGGER.debug(
                         "Command %s unexpected error: %s",
@@ -229,13 +274,27 @@ class CommandManager:
                     )
                 return False
             finally:
+                self._reply_lost = attempted and not settled
                 if attempted:
                     self._last_command_time = time.monotonic()
+                if follow_up is not None:
+                    self._last_failure = REVE_RELEASE_PARTIAL
+                    if not self._updater._shutting_down:
+                        self._updater._schedule_post_command_refresh()
+
+    def _note_refusal(self, command: str) -> None:
+        """Keep the reason when the write was refused by REVE's limit rules
+        (the window closed while the command waited in the queue)."""
+        refusal = getattr(self._updater, "command_refusal", None)
+        reason = refusal(command) if callable(refusal) else None
+        if isinstance(reason, str):
+            self._last_failure = REVE_REFUSED
+            self._refusal = reason
 
     async def _post_command(
         self, command: str, value: Any, extra: dict[str, Any] | None = None
-    ) -> bool:
-        """Send one command attempt to the charger and return success."""
+    ) -> bool | Callable[[], Awaitable[None]]:
+        """Send one attempt and return success or a pending REVE follow-up."""
         # Re-check shutdown INSIDE the command lock, immediately before the POST.
         # The network layer's pre-lock check can pass while this command waits its
         # turn behind another (rate-limit spacing + retry backoff); shutdown can
@@ -256,7 +315,9 @@ class CommandManager:
         write = route(command) if route is not None else None
         if write is not None:
             self._graphql_write = True
-            await write(value)
+            follow_up = await write(value)
+            if follow_up is not None:
+                return follow_up
             self._consecutive_failures = 0
             return True
 

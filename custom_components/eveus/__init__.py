@@ -66,7 +66,8 @@ from .const import (
 from .common_network import EveusUnreachable, EveusUpdater
 from .meter_guard import METER_STORE_VERSION, meter_store_key
 from .reve import REVE_LIMIT_STORE_VERSION, reve_limit_store_key
-from .reve import FAMILY_CLASSIC, FAMILY_REVE
+from .soc_limit import SOC_LIMIT_STORE_VERSION, soc_limit_store_key
+from .reve import FAMILY_CLASSIC, FAMILY_REVE, WeekdayChange
 from .issues import (
     BatteryLowTracker,
     ClockDriftTracker,
@@ -111,6 +112,7 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 # The dashboard card ships with the integration: nothing to add by hand.
 CARD_URL = f"/{DOMAIN}/eveus-card.js"
 CARD_PATH = Path(__file__).parent / "frontend" / "eveus-card.js"
+_CARD_SERVED_KEY = f"{DOMAIN}_card_served"
 # unique_id is "eveus<device suffix>_<entity key>"; the card needs the key only.
 _UNIQUE_ID_KEY = re.compile(r"^eveus\d*_(.+)$")
 
@@ -279,10 +281,7 @@ async def async_setup(hass: HomeAssistant, _config: dict[str, Any]) -> bool:
 
     async def _register_card(_event=None) -> None:
         # Lovelace resources exist only once the frontend has set up.
-        try:
-            await _async_register_card(hass)
-        except Exception as err:  # noqa: BLE001 - the card must never block the charger
-            _LOGGER.warning("Eveus card was not registered: %s", type(err).__name__)
+        await _async_register_card_safely(hass)
 
     websocket_api.async_register_command(hass, _ws_card_entities)
     websocket_api.async_register_command(hass, _ws_reve_schedules)
@@ -309,6 +308,7 @@ def _ws_card_entities(
     Keyed by unique_id, so the card keeps working after a user renames an
     entity_id. Without a device_id the first readable charger is used.
     The loaded charger's firmware family is independent of entity permissions.
+    Disabled entities are left out, so the card stops counting them as present.
     """
     registry = er.async_get(hass)
     wanted = msg.get("device_id")
@@ -323,6 +323,9 @@ def _ws_card_entities(
                 continue
             if wanted is not None and ent.device_id != wanted:
                 continue
+            # A disabled entity has no state: the card must not count it as present.
+            if ent.disabled_by is not None:
+                continue
             # Never enumerate an entity (or a charger) the user may not read.
             if not read_all and not permissions.check_entity(ent.entity_id, POLICY_READ):
                 continue
@@ -332,7 +335,12 @@ def _ws_card_entities(
             result: dict[str, Any] = {"device_id": device_id, "entities": entities}
             runtime_data = getattr(entry, "runtime_data", None)
             if runtime_data is not None:
-                result["reve"] = runtime_data.updater.firmware_family == FAMILY_REVE
+                updater = runtime_data.updater
+                # Until the charger has answered, the family is what the entry last heard
+                # (a REVE station switched off at restart is not an Eveus one).
+                result["reve"] = updater.firmware_family == FAMILY_REVE or (
+                    not getattr(updater, "last_update_success", True) and built_for_reve(entry)
+                )
             connection.send_result(msg["id"], result)
             return
     connection.send_error(msg["id"], "not_found", "No Eveus charger found")
@@ -403,8 +411,7 @@ async def _async_reve_schedule_weekdays(
     hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
 ) -> None:
     """Set the days of REVE schedule 1 or 2 from the card."""
-    from .control_base import REVE_NOT_ANSWERING_MESSAGE
-    from .common_command import REVE_NOT_ANSWERING
+    from .control_base import REVE_FAILURE_MESSAGES
 
     updater = _updater_for(hass, msg.get("device_id"))
     if updater is None:
@@ -413,33 +420,63 @@ async def _async_reve_schedule_weekdays(
     if updater.firmware_family != FAMILY_REVE:
         connection.send_error(msg["id"], "not_supported", "Only REVE schedules have days of the week")
         return
-    days = sorted(set(msg["weekdays"]))
-    if not days:
+    if not _one_form_of_days(msg):
+        connection.send_error(msg["id"], "invalid_format", "Send either weekdays, or weekday with on")
+        return
+    # One changed day is applied to the list read right before the write; the whole set is the older form.
+    change = WeekdayChange(msg["weekday"], msg["on"]) if "weekday" in msg else None
+    days = sorted(set(msg.get("weekdays") or ()))
+    if change is None and not days:
         connection.send_error(msg["id"], "invalid_format", "A schedule needs at least one day")
         return
     if not _schedule_permitted(hass, connection, updater, int(msg["schedule"]), POLICY_CONTROL):
         connection.send_error(msg["id"], "unauthorized", "Unauthorized")
         return
     # The schema's In((1, 2)) also lets 1.0 and True through: name the slot as a whole number.
-    if not await updater.send_command(f"sh{int(msg['schedule'])}Weekdays", days):
-        message = (
-            REVE_NOT_ANSWERING_MESSAGE
-            if updater.last_command_failure == REVE_NOT_ANSWERING
-            else "The charger did not accept the days"
+    if not await updater.send_command(f"sh{int(msg['schedule'])}Weekdays", change or days):
+        message = REVE_FAILURE_MESSAGES.get(
+            updater.last_command_failure, "The charger did not accept the days"
         )
         connection.send_error(msg["id"], "failed", message)
         return
+    if change is not None:
+        # The days the charger holds now, after the write merged them with its own.
+        schedules = updater.reve_schedules() or ()
+        slot = int(msg["schedule"])
+        if len(schedules) < slot:
+            # Written, but the settings read is too old to stand: name no days, so the
+            # card keeps the ones it asked for rather than an empty list.
+            connection.send_result(msg["id"], {})
+            return
+        days = list(schedules[slot - 1]["weekdays"])
     connection.send_result(msg["id"], {"weekdays": days})
 
 
+def _one_form_of_days(msg: dict[str, Any]) -> bool:
+    """The whole set of days, or one day with on/off: exactly one of the two."""
+    return ("weekdays" in msg) != ("weekday" in msg) and ("weekday" in msg) == ("on" in msg)
+
+
+# A plain mapping: Home Assistant builds the message schema from a dict, and
+# a wrapped validator (vol.All) breaks the import on 2026.10. The one-of-two
+# rule is checked by the handler.
 _ws_reve_schedule_weekdays = websocket_api.websocket_command(
     {
         vol.Required("type"): "eveus/reve_schedule_weekdays",
         vol.Optional("device_id"): str,
         vol.Required("schedule"): vol.In((1, 2)),
-        vol.Required("weekdays"): [vol.All(int, vol.Range(min=0, max=6))],
+        vol.Optional("weekdays"): [vol.All(int, vol.Range(min=0, max=6))],
+        vol.Optional("weekday"): vol.All(int, vol.Range(min=0, max=6)),
+        vol.Optional("on"): bool,
     }
 )(websocket_api.async_response(_async_reve_schedule_weekdays))
+
+
+async def _async_register_card_safely(hass: HomeAssistant) -> None:
+    try:
+        await _async_register_card(hass)
+    except Exception as err:  # noqa: BLE001 - the card must never block the charger
+        _LOGGER.warning("Eveus card was not registered: %s", type(err).__name__)
 
 
 async def _async_register_card(hass: HomeAssistant) -> None:
@@ -456,9 +493,13 @@ async def _async_register_card(hass: HomeAssistant) -> None:
     digest = await hass.async_add_executor_job(
         lambda: hashlib.sha256(CARD_PATH.read_bytes()).hexdigest()[:8]
     )
-    await hass.http.async_register_static_paths(
-        [StaticPathConfig(CARD_URL, str(CARD_PATH), True)]
-    )
+    # Safe to call again for every charger set up: the route can be added once, the resource is
+    # created only when missing (removing the last charger deletes it).
+    if not hass.data.get(_CARD_SERVED_KEY):
+        await hass.http.async_register_static_paths(
+            [StaticPathConfig(CARD_URL, str(CARD_PATH), True)]
+        )
+        hass.data[_CARD_SERVED_KEY] = True
     url = f"{CARD_URL}?v={digest}"
     lovelace = hass.data.get("lovelace")
     resources = getattr(lovelace, "resources", None)
@@ -619,6 +660,11 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if isinstance(host, str) and isinstance(entry.title, str) and host in entry.title:
             update_kwargs["title"] = entry.title.replace(host, new_data[CONF_HOST])
 
+    if "unique_id" not in update_kwargs:
+        missing = _missing_unique_id(hass, entry, new_data.get(CONF_HOST))
+        if missing is not None:
+            update_kwargs["unique_id"] = missing
+
     if getattr(entry, "version", 1) < CONFIG_ENTRY_VERSION:  # pragma: no mutate - default (1 vs 2) only matters for a version-less entry, and CONFIG_ENTRY_VERSION == 4 makes both "< 4" identically True
         update_kwargs["version"] = CONFIG_ENTRY_VERSION
 
@@ -626,6 +672,22 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.config_entries.async_update_entry(entry, **update_kwargs)
 
     return True
+
+
+def _missing_unique_id(hass: HomeAssistant, entry: ConfigEntry, canonical: Any) -> str | None:
+    """The address to give an entry made before the flow set a unique_id
+    (2025-01 .. 02), or ``None``. Without one, reauth ends in wrong_device and
+    nothing guards against a duplicate; another entry with that address keeps it."""
+    if getattr(entry, "unique_id", None) is not None:
+        return None
+    if not isinstance(canonical, str) or not canonical:
+        return None
+    if any(
+        other.entry_id != entry.entry_id and other.unique_id == canonical
+        for other in hass.config_entries.async_entries(DOMAIN)
+    ):
+        return None
+    return canonical
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: EveusConfigEntry) -> bool:
@@ -652,6 +714,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: EveusConfigEntry) -> boo
         except vol.Invalid as err:
             _create_invalid_config_issue(hass, entry, "invalid_host")
             raise ConfigEntryError(f"Invalid host: {err}") from err
+        # An entry already at the current version never reaches migration.
+        missing = _missing_unique_id(hass, entry, host)
+        if missing is not None:
+            hass.config_entries.async_update_entry(entry, unique_id=missing)
 
         from .config_flow import validate_credentials
 
@@ -963,6 +1029,8 @@ async def _finish_setup(
     # (its task is created via hass.async_create_task, which HA does not bind to
     # this entry's lifecycle).
     entry.async_on_unload(soc_limit.async_shutdown)
+    # The SOC switch re-applies the once-per-plug-in latch when it is added.
+    await soc_limit.async_load()
 
     # DataUpdateCoordinator constructed with config_entry already registers
     # async_shutdown on the entry unload lifecycle — no manual registration.
@@ -993,6 +1061,12 @@ async def _finish_setup(
         3 if phases_were_invalid else phases,
         FAMILY_REVE if built_for_reve(entry) else FAMILY_CLASSIC,
     )
+
+    # A charger added after the last one was removed: the component's own setup does not run
+    # again, so the card's dashboard resource is put back here. Before start it is the
+    # component's start listener that registers it.
+    if getattr(hass, "is_running", False):
+        await _async_register_card_safely(hass)
 
     return True
 
@@ -1036,6 +1110,12 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         await Store(hass, REVE_LIMIT_STORE_VERSION, reve_limit_store_key(entry.entry_id)).async_remove()
     except Exception:  # noqa: BLE001
         _LOGGER.debug("Could not remove REVE limit store for removed entry")
+    try:
+        await Store(
+            hass, SOC_LIMIT_STORE_VERSION, soc_limit_store_key(entry.entry_id)
+        ).async_remove()
+    except Exception:  # noqa: BLE001
+        _LOGGER.debug("Could not remove SOC limit store for removed entry")
 
     await _async_unregister_card(hass, entry.entry_id)
 

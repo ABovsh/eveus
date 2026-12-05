@@ -50,6 +50,7 @@ from .const import (
     CONF_SOC_CORRECTION,
     CONF_EXTERNAL_SOC_ENTITY,
     CONNECTED_STATES,
+    MAX_ENERGY_KWH,
     MAX_SESSION_TIME_SECONDS,
     PLUG_UNKNOWN_STATES,
     SESSION_ACTIVE_STATES,
@@ -391,7 +392,9 @@ class EveusSetpointNumber(EveusNumberEntity):
         return self._attr_native_max_value
 
     def _values_equal(self, optimistic: float, device: float) -> bool:
-        return abs(optimistic - device) < (self.native_step / 2 or 0.5)
+        # The slider step is a UI increment. A device read within that step
+        # can still be the old setting. Allow only floating-point read noise.
+        return math.isclose(optimistic, device, rel_tol=1e-7)
 
     def _resolve_display_value(self) -> float | None:
         return self._resolve_value()
@@ -451,11 +454,20 @@ class EveusSetpointNumber(EveusNumberEntity):
                 "that was not applied"
             ) from outcome
 
-    def _encode_write(self, value: float) -> int | float:
+    def _write_scale(self) -> float:
         if self._legacy_ha_to_device is not None and self._legacy_firmware:
-            scaled = value * self._legacy_ha_to_device  # pragma: no mutate - every pre-R3 scale is 1.0, so multiplying and dividing are the same
+            return self._legacy_ha_to_device
+        if self._command == "energyLimit":
+            if getattr(self._updater, "wifi_firmware", None) == "R3.01.8":
+                # This Wi-Fi build's web UI posts tenths of a kWh.
+                return 10.0
+        return self._ha_to_device
+
+    def _encode_write(self, value: float, scale: float) -> int | float:
+        scaled = value * scale
+        if self._legacy_ha_to_device is not None and self._legacy_firmware:
             return int(scaled) if scaled.is_integer() else scaled
-        return int(round(value * self._ha_to_device))
+        return round(scaled)
 
     async def _send_latest_write(self, raw: float, token: asyncio.Future) -> None:
         # Clamp INSIDE the lock against a freshly refreshed bound: a write
@@ -469,15 +481,24 @@ class EveusSetpointNumber(EveusNumberEntity):
         # commands, and a poll can meanwhile identify pre-R3 firmware (other
         # units) or lower the maximum (socket mode). Such a write is not sent.
         legacy = self._legacy_firmware
+        scale = self._write_scale()
+        encoded = self._encode_write(clamped, scale)
+        shown = encoded / scale
+        if self._display_precision is not None:
+            shown = round(shown, self._display_precision)
 
         def still_valid() -> bool:
-            return self._legacy_firmware == legacy and clamped <= self.native_max_value
+            return (
+                self._legacy_firmware == legacy
+                and self._write_scale() == scale
+                and clamped <= self.native_max_value
+            )
 
         await self._send_pinned_command(
-            device_value=self._encode_write(clamped),
-            pending=clamped,
-            shown=clamped,
-            accepted=clamped,
+            device_value=encoded,
+            pending=shown,
+            shown=shown,
+            accepted=shown,
             rejected_message=f"Eveus charger did not accept {self._write_label(clamped)}",
             failure_prefix=f"Failed to set {self._write_label()}",
             preflight=lambda: self._latest_write is token,
@@ -625,6 +646,8 @@ class EveusSocConfigNumber(
         self._soc_calculator = soc_calculator
         default = _SOC_DEFAULTS[self._soc_key]
         self._attr_native_value = normalize_soc_input(self._soc_key, seed, default)
+        # Whether the value now held came back from storage in a usable form.
+        self._value_restored = False
         self._init_write_on_change()
 
     @property
@@ -657,6 +680,7 @@ class EveusSocConfigNumber(
             lo, hi = SOC_INPUT_LIMITS[self._soc_key]
             if restored is not None and lo <= restored <= hi:
                 self._attr_native_value = restored
+                self._value_restored = True
         self._push()
 
     def _push(self) -> None:
@@ -696,7 +720,9 @@ class EveusSocConfigNumber(
             return
         entry = self._updater.config_entry
         value = self._attr_native_value
-        if entry.data.get(self._soc_key) == value:
+        stored = entry.data.get(self._soc_key)
+        # A damaged ``False`` compares equal to 0.0 but is not a stored value.
+        if not isinstance(stored, bool) and stored == value:
             return
         config_entries.async_update_entry(
             entry, data={**entry.data, self._soc_key: value}
@@ -729,6 +755,9 @@ class _InitialSocStoredData(NumberExtraStoredData):
     seeded: bool
     # The charger's session clock last seen in this plug-in cycle (seconds).
     session_time: int | None
+    # The session energy last measured in this plug-in cycle (kWh), so a
+    # charger restart across an HA restart can still carry the estimate.
+    session_energy: float | None
 
 
 def _stored_session_clock(value: Any) -> int | None:
@@ -736,6 +765,13 @@ def _stored_session_clock(value: Any) -> int | None:
     if isinstance(value, bool) or not isinstance(value, int):
         return None
     return value if 0 <= value <= MAX_SESSION_TIME_SECONDS else None
+
+
+def _stored_session_energy(value: Any) -> float | None:
+    """A session energy read back from storage, or None when unusable."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if 0 <= value <= MAX_ENERGY_KWH else None
 
 
 class EveusInitialSocNumber(EveusSocConfigNumber):
@@ -765,6 +801,11 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         # only runs on within a cycle and starts over with the next, so a lower
         # reading proves a plug-in nobody saw (the charger was switched off).
         self._cycle_session_time: int | None = None
+        # The session energy last measured in this plug-in cycle, and whether
+        # the clock started over since: a charger restart with the car still
+        # plugged in zeroes the meter, and this is what it had counted.
+        self._cycle_session_energy: float | None = None
+        self._clock_restarted = False  # pragma: no mutate - False and None are equally falsy here; the flag is only ever read for truthiness
 
     @property
     def extra_restore_state_data(self) -> _InitialSocStoredData:
@@ -774,6 +815,7 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
             **dataclasses.asdict(base),
             seeded=self._session_seeded,
             session_time=self._cycle_session_time,
+            session_energy=self._cycle_session_energy,
         )
 
     async def async_added_to_hass(self) -> None:
@@ -789,8 +831,11 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         stored = await self.async_get_last_extra_data()
         if stored is not None:
             data = stored.as_dict()
-            self._session_seeded = bool(data.get("seeded"))
+            # Only a real ``true`` next to a usable restored value counts: a
+            # damaged record must not switch the car reading off for the cycle.
+            self._session_seeded = data.get("seeded") is True and self._value_restored
             self._cycle_session_time = _stored_session_clock(data.get("session_time"))
+            self._cycle_session_energy = _stored_session_energy(data.get("session_energy"))
         # Setup polls before entities restore. Reconcile that snapshot too:
         # an observed unplug ends the restored cycle, and an active unseeded
         # cycle must use the car's SOC before limit enforcement starts.
@@ -810,8 +855,25 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         """Keep an explicit correction even if the car has not answered yet."""
         value = _validate_finite_number(value, self.ENTITY_NAME)
         # Set before _apply_value publishes the value and its restore data.
-        self._session_seeded = True
+        # While no car is connected the value is only the fallback: the car
+        # sensor is still read when the next plug-in starts a session.
+        if not self._car_unplugged():
+            self._session_seeded = True
+        # The value is the user's from here on: a charger restart seen next must
+        # not add energy counted before it. A poll of a session that is still
+        # running notes its energy again, so a mid-session correction is
+        # carried as usual.
+        self._cycle_session_energy = None
         self._apply_value(value)
+
+    def _car_unplugged(self) -> bool:
+        """Whether the charger reports no car connected (unknown is not that)."""
+        state = self._updater.snapshot.known_state
+        return (
+            state is not None
+            and state not in CONNECTED_STATES
+            and state not in PLUG_UNKNOWN_STATES
+        )
 
     def _maybe_seed_from_external_soc(self) -> None:
         """Copy the car's SOC into this entity while a session is running."""
@@ -838,9 +900,13 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
             self._session_seeded = False  # pragma: no mutate - False and None are equally falsy here; the flag is only ever read for truthiness
             self._seed_warned = False  # pragma: no mutate - False and None are equally falsy here; the flag is only ever read for truthiness
             self._soc_calculator.last_seed = {}
+            # The next plug-in's first measured reading clears the restart flag
+            # with nothing to carry, so only the energy needs forgetting here.
+            self._cycle_session_energy = None
             return
         if state in CONNECTED_STATES:
             self._note_session_clock(self._updater.snapshot.session_time_s)
+            self._note_session_energy()
         if self._session_seeded or state not in SESSION_ACTIVE_STATES:
             return
         if not getattr(self._updater, "session_energy_measured", True):
@@ -895,10 +961,54 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
             return
         last = self._cycle_session_time
         if last is not None and clock < last:
+            self._clock_restarted = True
             self._session_seeded = False  # pragma: no mutate - False and None are equally falsy here; the flag is only ever read for truthiness
             self._seed_warned = False  # pragma: no mutate - False and None are equally falsy here; the flag is only ever read for truthiness
             self._soc_calculator.last_seed = {}  # pragma: no mutate - both readers take `last_seed or {}`, so None reads the same as {}
         self._cycle_session_time = clock
+
+    def _note_session_energy(self) -> None:
+        """Carry the SOC estimate over a charger restart, then note the meter.
+
+        A charger that restarts with the car still plugged in starts a new
+        session at 0 kWh while the battery keeps what it took. Left alone, SOC
+        falls back to Initial SOC and the SOC limit lets the car charge past its
+        target. A restart is a session clock that started over AND a meter that
+        fell: the old session's energy then moves into Initial SOC, exactly as
+        a user would have moved it. Only measured readings count (REVE's /main
+        fallback holds the old figure), and a value the user set since the last
+        reading is kept, because it may describe a car that came back after the
+        charger was switched off. A car sensor, when configured, still replaces
+        the carried value once the new session charges.
+        """
+        if not getattr(self._updater, "session_energy_measured", True):
+            return
+        energy = self._updater.snapshot.session_energy_kwh
+        if energy is None:
+            return
+        before = self._cycle_session_energy
+        if self._clock_restarted and before is not None and energy < before:
+            self._carry_over_restart(before)
+        self._clock_restarted = False  # pragma: no mutate - False and None are equally falsy here; the flag is only ever read for truthiness
+        self._cycle_session_energy = energy
+
+    def _carry_over_restart(self, energy: float) -> None:
+        """Add ``energy`` (grid kWh) to Initial SOC through the SOC correction."""
+        calc = self._soc_calculator
+        capacity, correction, initial = calc.battery_capacity, calc.soc_correction, self.native_value
+        if not capacity or initial is None or not 0 <= correction < 100:
+            return
+        carried = round(initial + energy * (1 - correction / 100) / capacity * 100, 1)
+        self._apply_value(carried)
+        calc.last_seed = {
+            "seeded": False,
+            "detail": f"carried over a charger restart: {initial:g}% + {energy:g} kWh",
+        }
+        _LOGGER.info(
+            "Charger restarted with the car plugged in: Initial SOC %.1f%% -> %.1f%% "
+            "(%.2f kWh counted before the restart)",
+            initial, self.native_value, energy,
+        )
 
     def _external_soc_anchor(self, entity_id: str) -> float | str:
         """Car SOC rebased to the start of this session, or why it is unusable.
@@ -1039,14 +1149,23 @@ async def async_setup_entry(
     ]
     if model:
         entities.append(EveusCurrentNumber(updater, model, device_number))
+        reve = entry.data.get(CONF_FIRMWARE_FAMILY) == FAMILY_REVE
+        # REVE cannot switch on a limit of 0 (it has no value to apply), so its
+        # numbers start at one step; a station that reports none still reads 0.
         entities += [
-            EveusSetpointNumber(updater, desc, device_number)
+            EveusSetpointNumber(
+                updater,
+                dataclasses.replace(desc, native_min_value=desc.native_step, read_min_value=0.0)
+                if reve
+                else desc,
+                device_number,
+            )
             for desc in GLOBAL_LIMIT_NUMBERS
         ]
         model_max = float(MODEL_MAX_CURRENT[model])
         skipped = (
             {key for platform, key in EVEUS_FIRMWARE_ONLY_ENTITIES if platform == "number"}
-            if entry.data.get(CONF_FIRMWARE_FAMILY) == FAMILY_REVE
+            if reve
             else set()
         )
         for desc in SCHEDULE_LIMIT_NUMBERS:

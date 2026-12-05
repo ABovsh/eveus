@@ -48,16 +48,19 @@ triggers:
 
 variables:
   currency: !input currency
+  # A figure the charger did not report is a dash, not a zero.
   message: >-
     {% if trigger.id == 'started' %}
     Charging started.
     {%- else -%}
     {% set data = trigger.event.data %}
-    {% set secs = data.session_duration_s | default(0, true) | int %}
-    Charging finished ({{ data.reason | default('stopped', true) }}):
-    {{ data.session_energy_kwh | default(0, true) | round(2) }} kWh,
-    {{ data.session_cost | default(0, true) | round(2) }} {{ currency }},
-    {{ '%dh %02dm' | format(secs // 3600, (secs % 3600) // 60) }}.
+    {% set energy = data.get('session_energy_kwh') %}
+    {% set cost = data.get('session_cost') %}
+    {% set secs = data.get('session_duration_s') %}
+    Charging finished ({{ data.get('reason') or 'stopped' }}):
+    {{ ('%.2f' | format(energy | float) ~ ' kWh') if is_number(energy) else '—' }},
+    {{ ('%.2f' | format(cost | float) ~ ' ' ~ currency) if is_number(cost) else '—' }},
+    {{ ('%dh %02dm' | format((secs | int) // 3600, ((secs | int) % 3600) // 60)) if is_number(secs) else '—' }}.
     {%- endif %}
 
 actions: !input notify_action

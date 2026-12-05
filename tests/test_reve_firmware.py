@@ -472,6 +472,8 @@ class _Charger:
                 "chargingCommand": self.charging_command,
                 "session": self.station.get("session"),
             }
+            if "chargingManualControl" in self.station:
+                station["chargingManualControl"] = self.station["chargingManualControl"]
             return _Response(200, {"data": {"stationData": {
                 key: value for key, value in station.items() if key in body["query"]
             }}})
@@ -783,7 +785,7 @@ def test_unusable_graphql_replies_are_errors(monkeypatch: pytest.MonkeyPatch, bo
     charger.post = _reply
     asyncio.run(updater._async_update_data())
     assert updater.snapshot.supports("sh1Enabled") is False
-    assert updater.reve_diagnostics()["last_error"] in {"JSONDecodeError", "PayloadError", "GraphQLError"}
+    assert updater.reve_diagnostics()["last_error"] in {"JSONDecodeError", "PayloadError", "GraphQLError", "UnreadableReply"}
 
 
 def test_a_plain_true_mutation_result_is_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -878,7 +880,9 @@ def test_graphql_requests_carry_the_session_auth_timeout_and_operation(
     assert len(reads) == 1  # the measurements with the settings
     read = reads[0]
     assert all(json.loads(item["data"])["operationName"] == "StationData" for item in reads)
-    assert read["auth"] is updater.basic_auth
+    # REVE has no password: the Eveus login that may linger in the entry is not sent.
+    assert read["auth"] is None
+    assert write["auth"] is None
     assert read["timeout"] is GRAPHQL_TIMEOUT_OBJ
     assert read["allow_redirects"] is False
     assert json.loads(read["data"])["operationName"] == "StationData"
@@ -1070,8 +1074,9 @@ def test_reve_stop_and_resume_go_through_the_charging_command(monkeypatch: pytes
     assert asyncio.run(updater._command_manager.send_command("evseEnabled", 1)) is True
     assert asyncio.run(updater._command_manager.send_command("evseEnabled", 0)) is True
 
-    assert charger.paths() == ["/graphql", "/graphql"]
-    stop, resume = (body["variables"] for _, body in charger.calls)
+    assert charger.paths() == ["/graphql", "/graphql", "/graphql"]
+    assert charger.calls[1][1]["query"] == reve.CHARGING_COMMAND_QUERY
+    stop, resume = (charger.calls[i][1]["variables"] for i in (0, 2))
     assert stop == {"input": {"chargingCommand": 2}}
     assert resume == {"input": {"chargingCommand": 1}}
 
@@ -1467,3 +1472,69 @@ def test_a_schedule_write_rereads_only_the_schedules(monkeypatch: pytest.MonkeyP
     assert updater._reve.extras.base_rate == _reve_extras().base_rate
     assert updater._reve.extras.charging_command == _reve_extras().charging_command
     assert updater._reve.extras.schedules[0]["enabled"] is True
+
+
+def test_reve_is_known_while_its_first_graphql_read_is_in_flight(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # F061: a Stop pressed during that read must go to GraphQL, not /pageEvent.
+    charger = _Charger(_reve_main())
+    seen: list[Any] = []
+    real_post = charger.post
+    updater = _updater(monkeypatch, charger)
+
+    def _record(url: str, **kwargs: Any) -> _Response:
+        if url.endswith("/graphql"):
+            seen.append(updater.reve_command_route("evseEnabled"))
+        return real_post(url, **kwargs)
+
+    charger.post = _record
+    asyncio.run(updater._async_update_data())
+    assert seen and all(route is not None for route in seen)
+
+
+def test_reve_cloud_sensor_reports_whether_the_station_reaches_its_cloud(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every REVE outage on 04.12 began with ``isServerConnected`` false;
+    the sensor shows it next to the station's memory."""
+    now = _clock(monkeypatch)
+    charger = _Charger(_reve_main())
+    charger.station["isServerConnected"] = True
+    updater = _updater(monkeypatch, charger)
+    asyncio.run(updater._async_update_data())
+    added, _ = _binary_setup(updater)
+    cloud = next(e for e in added if e.unique_id == "eveus_reve_cloud")
+    disable_state_writes(cloud)
+    cloud._maybe_finalize_device_info = lambda: None
+
+    assert cloud.available is True
+    assert cloud.is_on is True
+    assert cloud.entity_category == "diagnostic"
+    assert cloud.device_class == "connectivity"
+    assert cloud.entity_registry_enabled_default is False
+
+    charger.station["isServerConnected"] = False
+    now[0] += 30
+    asyncio.run(updater._async_update_data())
+    assert cloud.is_on is False
+
+
+def test_reve_cloud_sensor_is_unavailable_without_the_field(monkeypatch: pytest.MonkeyPatch) -> None:
+    charger = _Charger(_reve_main())
+    charger.station.pop("isServerConnected", None)
+    updater = _updater(monkeypatch, charger)
+    asyncio.run(updater._async_update_data())
+    added, _ = _binary_setup(updater)
+    cloud = next(e for e in added if e.unique_id == "eveus_reve_cloud")
+    cloud._maybe_finalize_device_info = lambda: None
+    assert cloud.available is False
+    assert cloud.is_on is None
+
+
+def test_classic_chargers_get_no_reve_cloud_sensor(monkeypatch: pytest.MonkeyPatch) -> None:
+    charger = _Charger(_classic_main())
+    updater = _updater(monkeypatch, charger)
+    asyncio.run(updater._async_update_data())
+    added, _ = _binary_setup(updater)
+    assert "eveus_reve_cloud" not in {e.unique_id for e in added}

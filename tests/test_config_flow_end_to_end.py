@@ -324,6 +324,31 @@ def test_soc_form_accepts_the_range_edges() -> None:
 # --- reconfigure --------------------------------------------------------------
 
 
+def test_reconfigure_keeps_a_title_the_user_gave_the_entry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    entry = _entry()
+    entry.title = "Garage charger"
+    hass = _Hass(entries=[entry])
+    _install_device_registry(monkeypatch, hass, [])
+
+    result = asyncio.run(
+        _flow(hass, "reconfigure", entry).async_step_reconfigure(
+            {
+                CONF_HOST: TEST_HOST_ALT,
+                CONF_USERNAME: TEST_USERNAME,
+                CONF_PASSWORD: TEST_PASSWORD,
+                CONF_MODEL: "16A",
+                CONF_PHASES: 1,
+            }
+        )
+    )
+
+    assert result == {"type": "abort", "reason": "reconfigure_successful"}
+    assert entry.data[CONF_HOST] == TEST_HOST_ALT
+    assert entry.title == "Garage charger"
+
+
 def test_reconfigure_form_prefills_the_stored_connection_details() -> None:
     entry = _entry(**{CONF_USERNAME: "garage", CONF_MODEL: "32A", CONF_SCHEME: "https"})
 
@@ -436,15 +461,6 @@ def test_reauth_stores_new_credentials_and_keeps_the_entry_identity() -> None:
     assert hass.config_entries.reloaded == [entry.entry_id]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "REAL BUG candidate (mutant config_flow.xǁConfigFlowǁasync_step_reauth_confirm"
-        "__mutmut_38): reauth cannot change the host, yet it rewrites the entry "
-        "title to 'Eveus Charger (<host>)', discarding a title the user set. "
-        "Left to the owner to decide."
-    ),
-)
 def test_reauth_keeps_a_title_the_user_renamed() -> None:
     entry = _entry()
     entry.title = "Garage charger"

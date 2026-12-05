@@ -192,8 +192,10 @@ def _expected_entity_translation_keys() -> dict[str, set[str]]:
     from custom_components.eveus.binary_sensor import (
         EveusManualModeBinarySensor,
         EveusReveApiBinarySensor,
+        EveusReveCloudBinarySensor,
     )
     expected["binary_sensor"].add(_slug(EveusReveApiBinarySensor.ENTITY_NAME))
+    expected["binary_sensor"].add(_slug(EveusReveCloudBinarySensor.ENTITY_NAME))
     expected["binary_sensor"].add(_slug(EveusManualModeBinarySensor.ENTITY_NAME))
     from custom_components.eveus.reve_sensors import STATION_SENSOR_NAMES
     for name in STATION_SENSOR_NAMES:

@@ -364,6 +364,17 @@ def test_validate_device_response_accepts_each_signature_key_in_isolation(
     assert isinstance(result, dict)
 
 
+def test_validate_device_response_refuses_a_current_above_the_chosen_model() -> None:
+    # F015: every poll would reject this reply and leave the entry dead.
+    with pytest.raises(config_flow.InvalidDevice, match="exceeds"):
+        validate_device_response({"state": 2, "currentSet": "32"}, MODEL_16A)
+
+
+def test_a_current_above_the_model_reads_as_invalid_device_in_the_form() -> None:
+    err = config_flow.InvalidDevice("x")
+    assert config_flow._flow_error(err, "user") == ("invalid_device", {})
+
+
 def test_validate_device_response_current_set_is_none_when_unparseable() -> None:
     result = validate_device_response({"state": 2, "currentSet": "not-a-number"}, MODEL_16A)
     assert result["current_set"] is None
@@ -373,7 +384,7 @@ def test_validate_input_accepts_invalid_utf8_serial_bytes() -> None:
     # R3.01.8 units with an unset serial return raw non-UTF-8 bytes in
     # serialNum; setup must decode leniently instead of failing the whole flow
     # with "Response is not valid JSON" (UnicodeDecodeError is a ValueError).
-    body = b'{"serialNum": "' + b"\xff" * 17 + b'", "state": 2, "currentSet": 20}'
+    body = b'{"serialNum": "' + b"\xff" * 17 + b'", "state": 2, "currentSet": 12}'
     hass = _Hass(_Session(_Response(payload=body)))
 
     result = asyncio.run(validate_input(hass, _input()))
@@ -516,7 +527,6 @@ def test_validate_input_rejects_unrecognizable_payload(
     [
         {"state": 2, "currentSet": "-1"},
         {"state": 2, "currentSet": "not-a-number"},
-        {"state": 2, "currentSet": "32"},
     ],
 )
 def test_validate_input_accepts_recognizable_payload_leniently(
@@ -530,6 +540,14 @@ def test_validate_input_accepts_recognizable_payload_leniently(
     result = asyncio.run(validate_input(hass, _input()))
     assert result["data"][CONF_HOST] == TEST_HOST
     assert hass.session.calls[0]["url"] == f"{TEST_BASE_URL}/main"
+
+
+def test_validate_input_refuses_a_current_above_the_chosen_model() -> None:
+    # F015: the 16 A model with a 32 A charger would set up an entry that no
+    # poll could ever read.
+    hass = _Hass(_Session(_Response(payload={"state": 2, "currentSet": "32"})))
+    with pytest.raises(config_flow.InvalidDevice):
+        asyncio.run(validate_input(hass, _input()))
 
 
 def test_validate_input_accepts_old_firmware_slim_payload() -> None:

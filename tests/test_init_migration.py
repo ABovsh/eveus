@@ -676,6 +676,34 @@ def test_migration_canonicalizes_unique_id_when_other_entries_dont_collide() -> 
     assert update["unique_id"] == "mycharger.local"
 
 
+def test_migration_gives_an_entry_without_unique_id_its_address() -> None:
+    # F094: entries from 2025-01..02 have none; reauth then always read wrong_device.
+    entries = _MigrationEntries([])
+    entry = SimpleNamespace(
+        entry_id="e1",
+        data={"host": "mycharger.local", "scheme": "http", "soc_mode": "basic", "phases": 1},
+        unique_id=None,
+        title="Eveus Charger (mycharger.local)",
+        version=1,
+    )
+    assert asyncio.run(async_migrate_entry(_migration_hass(entries), entry))
+    assert entries.updates[-1]["unique_id"] == "mycharger.local"
+
+
+def test_migration_leaves_unique_id_unset_when_another_entry_has_the_address() -> None:
+    other = SimpleNamespace(entry_id="e2", unique_id="mycharger.local")
+    entries = _MigrationEntries([other])
+    entry = SimpleNamespace(
+        entry_id="e1",
+        data={"host": "mycharger.local", "scheme": "http", "soc_mode": "basic", "phases": 1},
+        unique_id=None,
+        title="Eveus Charger",
+        version=1,
+    )
+    assert asyncio.run(async_migrate_entry(_migration_hass(entries), entry))
+    assert all("unique_id" not in update for update in entries.updates)
+
+
 def test_async_remove_entry_deletes_all_per_entry_issues(monkeypatch) -> None:
     from custom_components import eveus
 
@@ -820,6 +848,7 @@ def test_async_remove_entry_hands_its_hass_to_every_cleanup(monkeypatch) -> None
     from custom_components.eveus.meter_guard import METER_STORE_VERSION
     from custom_components.eveus.reve import REVE_LIMIT_STORE_VERSION
     from custom_components.eveus.safety import _SAFETY_STORE_VERSION, POLICIES, safety_store_key
+    from custom_components.eveus.soc_limit import SOC_LIMIT_STORE_VERSION
 
     hass = object()
     stores: list[tuple] = []
@@ -846,6 +875,7 @@ def test_async_remove_entry_hands_its_hass_to_every_cleanup(monkeypatch) -> None
         (hass, _SAFETY_STORE_VERSION, safety_store_key(entry)),
         (hass, METER_STORE_VERSION, "eveus_meters_e1"),
         (hass, REVE_LIMIT_STORE_VERSION, "eveus_reve_limits_e1"),
+        (hass, SOC_LIMIT_STORE_VERSION, "eveus_soc_limit_e1"),
     ]
     assert len(issues) == 6 + len(POLICIES)
     for issue_hass, domain, issue_id in issues:

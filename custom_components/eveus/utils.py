@@ -510,7 +510,9 @@ def apply_deadband(last: float | None, value, deadband: float):
     """
     if last is None or value is None or value == 0:
         return value
-    return last if abs(value - last) < deadband else value
+    # Rounded first: 8.2 - 8.0 is 0.19999999999999929 in floats, yet it is a
+    # move of exactly 0.2.
+    return last if round(abs(value - last), 9) < deadband else value
 
 
 def calculate_remaining_time(
@@ -652,6 +654,12 @@ def price_energy_in_schedules(
     """
     if not schedules or any(start == stop or power <= 0 for start, stop, power in schedules):
         return None
+    if any(
+        not 0 <= edge < _MINUTES_PER_DAY
+        for span in (*windows.values(), *((start, stop) for start, stop, _p in schedules))
+        for edge in span
+    ):
+        return None
     for i, (a_start, a_stop, _a) in enumerate(schedules):
         for b_start, b_stop, _b in schedules[i + 1:]:
             if _in_window(a_start, b_start, b_stop) or _in_window(b_start, a_start, a_stop):
@@ -684,6 +692,8 @@ def price_energy_in_schedules(
             day, within = divmod(now, _MINUTES_PER_DAY)
             edge = next((e for e in edges if e > within), edges[0] + _MINUTES_PER_DAY)
             end = min(until, day * _MINUTES_PER_DAY + edge)
+            if end <= now:
+                return  # Never step backwards or stand still.
             yield end - now, power_at(now), rate_at(now)
             now = end
 

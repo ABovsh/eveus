@@ -155,10 +155,6 @@ TEMPERATURE_RECOVERY_POLLS: Final[int] = 3
 MIN_VALID_TEMPERATURE_C: Final[float] = -40.0
 MAX_VALID_TEMPERATURE_C: Final[float] = 150.0
 
-LEAKAGE_HIGH_MA: Final[float] = 30.0
-LEAKAGE_RECOVERED_MA: Final[float] = 15.0
-LEAKAGE_TRIGGER_POLLS: Final[int] = 2
-LEAKAGE_RECOVERY_POLLS: Final[int] = 3
 MAX_VALID_LEAKAGE_CURRENT_MA: Final[float] = 100_000.0
 
 FAULT_RECOVERY_POLLS: Final[int] = 2
@@ -310,6 +306,9 @@ DEFAULT_INITIAL_SOC: Final[float] = 20
 DEFAULT_TARGET_SOC: Final[float] = 80
 DEFAULT_BATTERY_CAPACITY: Final[float] = 50
 SOC_CORRECTION_MAX: Final[float] = 20
+# The SOC limit stops only at a Target SOC of this much or more: below it any
+# real SOC is already past the target, so the stop would end the charge at once.
+SOC_LIMIT_MIN_TARGET: Final[float] = 20
 
 # (min, max) guardrails shared by number ranges and config-flow validation.
 SOC_INPUT_LIMITS: Final[Dict[str, tuple]] = {

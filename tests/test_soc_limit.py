@@ -420,7 +420,7 @@ def test_inflight_stop_superseded_by_toggle_fires_nothing():
         await asyncio.gather(attempt_a, return_exceptions=True)
         assert attempt_a.cancelled()
         assert events == []         # the superseded attempt fired nothing
-        assert ctrl._fired is False  # new epoch's latch is clean
+        assert ctrl._confirmed_target is None  # new epoch's latch is clean
 
     asyncio.run(scenario())
 
@@ -442,7 +442,7 @@ def test_new_controller_initial_state_is_clean():
     ever runs. Guards against a mis-initialized latch or token being masked by
     the fact that _rearm() always resets this same state on first enable."""
     ctrl, _scheduled, _events = _make(_calc(), _updater())
-    assert ctrl._fired is False
+    assert ctrl._confirmed_target is None
     assert ctrl._pending is None
     assert ctrl._pending_energy is None
     assert ctrl._pending_session_time is None
@@ -507,10 +507,10 @@ def test_session_time_reset_discards_stale_token_even_when_energy_barely_moves()
     assert events == []
 
 
-def test_target_of_one_percent_is_a_valid_stop_point():
-    # Only target <= 0 is meaningless; target == 1 is a real, enforceable value.
+def test_target_at_the_limit_minimum_is_a_valid_stop_point():
+    # Below 20 % a target stops nothing; 20 % itself is a real, enforceable value.
     ctrl, scheduled, events = _make(
-        _calc(target=1, initial=20, cap=50, corr=0), _updater(session_energy=30.0)
+        _calc(target=20, initial=20, cap=50, corr=0), _updater(session_energy=30.0)
     )
     ctrl.set_enabled(True)
     ctrl.process()
@@ -1278,7 +1278,7 @@ def test_unknown_master_switch_at_the_pre_lock_read_is_left_to_the_wire_check():
 @pytest.mark.parametrize(('change', 'expected'), [
     ('clock_reset', 0), ('clock_equal', 1), ('clock_missing', 1),
     ('new_clock', 1), ('energy_reset', 0), ('energy_boundary', 1),
-    ('zero_target', 0), ('one_target', 1), ('unset_target', 0),
+    ('zero_target', 0), ('below_min_target', 0), ('min_target', 1), ('unset_target', 0),
     ('missing_energy', 0), ('already_stopped', 0), ('unset_soc', 0),
 ])
 def test_wire_guard_session_identity_and_optional_fields(monkeypatch, change, expected):
@@ -1302,8 +1302,8 @@ def test_wire_guard_session_identity_and_optional_fields(monkeypatch, change, ex
         elif change in ('energy_reset', 'energy_boundary'):
             ctrl._calc.set_value('target_soc', 70)
             _seed(updater, {**updater.data, 'sessionEnergy':29.49 if change == 'energy_reset' else 29.5})
-        elif change in ('zero_target', 'one_target', 'unset_target'):
-            ctrl._calc.set_value('target_soc', {'zero_target':0,'one_target':1,'unset_target':None}[change])
+        elif change in ('zero_target', 'below_min_target', 'min_target', 'unset_target'):
+            ctrl._calc.set_value('target_soc', {'zero_target':0,'below_min_target':19.9,'min_target':20,'unset_target':None}[change])
         elif change == 'missing_energy':
             _seed(updater, {k:v for k,v in updater.data.items() if k != 'sessionEnergy'})
         elif change == 'already_stopped':
@@ -1375,3 +1375,92 @@ def test_a_stop_is_due_on_an_updater_that_does_not_report_measured_energy():
     ctrl, _scheduled, _events = _make(calc, updater)
     ctrl.set_enabled(True)
     assert ctrl._stop_still_due(ctrl._generation) is True
+
+
+@pytest.mark.parametrize("target", [90, 80, 70], ids=["raised", "same", "lowered"])
+@pytest.mark.parametrize("confirmed", [True, False], ids=["confirmed", "pending"])
+def test_only_a_higher_target_rearms_the_soc_stop_in_the_same_plug_cycle(target, confirmed):
+    calc, updater = _calc(), _updater()
+    ctrl, _, events = _make(calc, updater)
+    ctrl.set_enabled(True)
+    updater.data["sessionTime"] = 400
+    ctrl.process()
+    updater.send_command.assert_awaited_once()
+
+    if confirmed:
+        _confirm(updater, state=3)
+        ctrl.process()
+    calc.set_value("target_soc", target)
+    _confirm(updater, state=3)
+    ctrl.process()
+
+    raised = target > 80
+    # F026: a Stop that reached the charger is reported for the target it was
+    # sent for, even when Target SOC is raised before the next poll.
+    first_events = [80]
+    assert [data["target_soc"] for _, data in events] == first_events
+    updater.data.update(state=4, evseEnabled=0, sessionEnergy=34.5, sessionTime=410)
+    ctrl.process()
+    updater.send_command.assert_awaited_once()
+
+    updater.data.update(sessionEnergy=35, sessionTime=420)
+    ctrl.process()
+    assert updater.send_command.await_count == (2 if raised else 1)
+    _confirm(updater, state=3)
+    ctrl.process()
+    updater.data.update(state=4, evseEnabled=0, sessionEnergy=36, sessionTime=430)
+    ctrl.process()
+
+    assert updater.send_command.await_count == (2 if raised else 1)
+    assert [event for event, _ in events] == [EVENT_SOC_LIMIT_REACHED] * len(events)
+    assert [data["target_soc"] for _, data in events] == first_events + ([90] if raised else [])
+
+
+def test_failed_higher_stop_keeps_the_confirmed_target_bound_to_its_plug_cycle():
+    calc, updater = _calc(), _updater()
+    ctrl, _, events = _make(calc, updater)
+    ctrl.set_enabled(True)
+    updater.data["sessionTime"] = 400
+    ctrl.process()
+    _confirm(updater, state=3)
+    ctrl.process()
+
+    calc.set_value("target_soc", 90)
+    updater.send_command.return_value = False
+    updater.data.update(state=4, evseEnabled=0, sessionEnergy=35, sessionTime=420)
+    ctrl.process()
+    assert updater.send_command.await_count == 2
+
+    calc.set_value("target_soc", 80)
+    updater.send_command.return_value = True
+    ctrl.process()
+    assert updater.send_command.await_count == 2
+
+    # The replug happened between polls. The younger session is already at 80%.
+    updater.data.update(sessionEnergy=30, sessionTime=300)
+    ctrl.process()
+    assert updater.send_command.await_count == 3
+    _confirm(updater, state=3)
+    ctrl.process()
+    assert [data["target_soc"] for _, data in events] == [80, 80]
+
+
+def test_soc_latch_rearms_on_unplug_without_a_master_reading():
+    updater = _updater(session_energy=30.0)
+    updater.data["sessionTime"] = 400
+    controller, _, events = _make(_calc(), updater)
+    controller.set_enabled(True)
+    controller.process()
+    _confirm(updater)
+    controller.process()
+    assert len(events) == 1
+
+    updater.data = {"state": 2, "sessionEnergy": 0, "sessionTime": 0, "evseEnabled": 0}
+    controller.process()
+    # The counters of the first active poll are already above the old anchors.
+    updater.data = {
+        "state": 4, "sessionEnergy": 31.0, "sessionTime": 500,
+        "evseEnabled": 0, "suspendLimits": 0,
+    }
+    controller.process()
+    assert updater.send_command.await_count == 2
