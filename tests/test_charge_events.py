@@ -352,6 +352,21 @@ def test_reve_schedule_window_closing_into_5_9_finishes_with_reason_schedule(clo
     assert [event["reason"] for event in events] == [reason]
 
 
+@pytest.mark.parametrize(('state', 'reason'), [(3, 'schedule'), (5, 'complete')])
+def test_reve_main_fallback_finish_in_state_5_keeps_the_state_reason(state, reason) -> None:
+    hass = _Hass()
+    updater = _updater(hass)
+    updater._reve_seen = True
+    updater._modern_firmware_seen = True
+    updater._record_success(0.05, {'state': 4, 'subState': 0})
+    fallback = updater._reve.from_main(
+        {'state': state, 'subState': 9, 'evseEnabled': 0}, fallback=True,
+    )
+    updater._record_success(0.05, {**fallback, 'sh1Enabled': 1})
+
+    assert [event['reason'] for event in _finished_events(hass)] == [reason]
+
+
 def test_reve_schedule_window_closing_finishes_with_reason_schedule() -> None:
     # F017: the sensor says "Waiting for Schedule" here, so the event must too.
     events = _reve_finish({"sh1Enabled": 1})

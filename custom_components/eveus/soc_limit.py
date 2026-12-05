@@ -120,8 +120,9 @@ class SocLimitController:
         # session that happens to drop ``sessionEnergy`` by less than the reset
         # epsilon (e.g. 0.4 -> 0.1 kWh) is still caught by its clock resetting.
         self._pending_session_time: float | None = None
-        # When ``_pending_session_time`` was read (epoch seconds), for C1.
+        # C1 uses monotonic time in memory and epoch seconds across a restore.
         self._session_time_at: float | None = None
+        self._session_time_monotonic: float | None = None
         # A monotonically increasing "attempt epoch". Each re-arm bumps it so an
         # in-flight _stop() spawned in an older epoch (the switch was toggled or
         # the session changed while its Stop command was awaiting) can neither
@@ -172,6 +173,7 @@ class SocLimitController:
         self._pending_energy = _stored_number(data.get("energy"))
         self._pending_session_time = _stored_number(data.get("session_time"))
         self._session_time_at = _stored_number(data.get("session_time_at"))
+        self._session_time_monotonic = None
 
     def note_limits_suspended(self, suspended: bool) -> None:
         """Remember a "Disable limits" write the charger has just accepted."""
@@ -245,8 +247,7 @@ class SocLimitController:
         self._pending = None
         if self._confirmed_target is None:
             self._pending_energy = None
-            self._pending_session_time = None
-            self._session_time_at = None
+            self._remember_session_time(None)
 
     @property
     def enabled(self) -> bool:
@@ -355,8 +356,7 @@ class SocLimitController:
             if energy is not None:
                 self._pending_energy = energy
             if session_time is not None:
-                self._pending_session_time = session_time
-                self._session_time_at = _wall_clock()
+                self._remember_session_time(session_time)
         if plugged is False:
             if (
                 self._confirmed_target is not None
@@ -415,6 +415,12 @@ class SocLimitController:
             self._stop(generation, round(current), target, energy, session_time)
         )
 
+    def _remember_session_time(self, session_time: float | None) -> None:
+        """Record a live sample and its clock stamps, or clear the sample."""
+        self._pending_session_time = session_time
+        self._session_time_at = None if session_time is None else _wall_clock()
+        self._session_time_monotonic = None if session_time is None else time.monotonic()
+
     def _clock_fell_behind(self, session_time: float | None) -> bool:
         """Whether REVE's session clock advanced less, across a gap in the
         samples, than the time that passed: the plug-in changed unseen (C1)."""
@@ -422,10 +428,14 @@ class SocLimitController:
             not self._no_master
             or session_time is None
             or self._pending_session_time is None
-            or self._session_time_at is None
         ):
             return False
-        elapsed = _wall_clock() - self._session_time_at
+        if self._session_time_monotonic is not None:
+            elapsed = time.monotonic() - self._session_time_monotonic
+        elif self._session_time_at is not None:
+            elapsed = _wall_clock() - self._session_time_at
+        else:
+            return False
         if elapsed <= _CLOCK_CHECK_GAP_S:
             return False
         slack = _CLOCK_SLACK_S + _CLOCK_SLACK_RATIO * elapsed
@@ -529,8 +539,7 @@ class SocLimitController:
             self._pending = (soc, target)
             self._pending_energy = energy
             if session_time is not None or self._confirmed_target is None:
-                self._pending_session_time = session_time
-                self._session_time_at = None if session_time is None else _wall_clock()
+                self._remember_session_time(session_time)
         # process() only checked suspendLimits when it scheduled this task; a
         # poll that toggled "Disable limits" on while this task was queued
         # would otherwise never be re-consulted, and the command below would

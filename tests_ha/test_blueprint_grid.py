@@ -528,14 +528,20 @@ async def test_resume_does_not_lift_a_deliberate_stop_made_after_the_grid_return
     assert off == []
 
 
-async def test_resume_follows_a_restart_in_the_middle_of_an_outage(hass, clock):
-    """The wait for the grid is lost with the restart; the start picks it up again."""
+@pytest.mark.parametrize("loading", [None, VOLTAGE, STOP], ids=["ready", "voltage", "stop"])
+async def test_resume_leaves_a_pre_outage_stop_on_after_a_restart(hass, clock, loading):
     _, off = _services(hass)
-    await _state(hass, volt=0, stop="on")
+    await _state(hass, volt=230, stop="on")  # Manual or SOC Stop with the grid present.
+    await _set(hass, VOLTAGE, 0)
+    if loading is not None:
+        await _set(hass, loading, "unavailable")
     await _start_home_assistant(hass, _use(RESUME_BLUEPRINT))
+    if loading is not None:
+        await _set(hass, loading, 0 if loading == VOLTAGE else "on")
+        await clock.advance(hass, timedelta(minutes=2))
     await _set(hass, VOLTAGE, 230)
     await clock.advance(hass, JUST_OVER)
-    assert _targets(off) == [STOP]
+    assert off == []
 
 
 @pytest.mark.parametrize("sag", ["185", "120", "100"])
@@ -562,32 +568,6 @@ async def test_resume_no_grid_threshold_is_configurable(hass, clock):
     assert _targets(off) == [STOP]
 
 
-async def test_resume_after_a_restart_follows_a_sensor_that_loads_into_an_outage(hass, clock):
-    """The grid sensor had no number while Home Assistant started, then loads
-    with no grid: the wait for the grid is picked up once it has a reading."""
-    _, off = _services(hass)
-    await _state(hass, volt="unavailable", stop="on")
-    await _start_home_assistant(hass, _use(RESUME_BLUEPRINT))
-    await _set(hass, VOLTAGE, 0)
-    await clock.advance(hass, timedelta(minutes=2))
-    await _set(hass, VOLTAGE, 230)
-    await clock.advance(hass, JUST_OVER)
-    assert _targets(off) == [STOP]
-
-
-async def test_resume_after_a_restart_ignores_a_sensor_that_loads_with_a_passing_zero(hass, clock):
-    """A sensor that loads with a 0 and then reads the grid within the minute
-    shows no outage: an older Stop stays on."""
-    _, off = _services(hass)
-    await _state(hass, volt="unavailable", stop="on")
-    await _start_home_assistant(hass, _use(RESUME_BLUEPRINT))
-    await _set(hass, VOLTAGE, 0)
-    await clock.advance(hass, timedelta(seconds=20))
-    await _set(hass, VOLTAGE, 230)
-    await clock.advance(hass, HOLD * 2)
-    assert off == []
-
-
 async def test_resume_after_a_restart_with_a_sagging_grid_leaves_the_stop(hass, clock):
     _, off = _services(hass)
     await _state(hass, volt=150, stop="on")
@@ -597,49 +577,12 @@ async def test_resume_after_a_restart_with_a_sagging_grid_leaves_the_stop(hass, 
     assert off == []
 
 
-async def test_resume_after_a_restart_gives_up_on_a_sensor_that_never_loads(hass, clock):
-    _, off = _services(hass)
-    await _state(hass, volt="unavailable", stop="on")
-    await _start_home_assistant(hass, _use(RESUME_BLUEPRINT))
-    await clock.advance(hass, timedelta(minutes=31))
-    await _set(hass, VOLTAGE, 0)
-    await clock.advance(hass, timedelta(minutes=2))
-    await _set(hass, VOLTAGE, 230)
-    await clock.advance(hass, HOLD * 2)
-    assert off == []
-
-
-async def test_resume_after_a_restart_reads_a_sensor_in_kilovolts(hass, clock):
-    _, off = _services(hass)
-    await _state(hass, stop="on")
-    hass.states.async_set(VOLTAGE, "0.05", {"unit_of_measurement": "kV"})
-    await _start_home_assistant(hass, _use(RESUME_BLUEPRINT))
-    hass.states.async_set(VOLTAGE, "0.23", {"unit_of_measurement": "kV"})
-    await _settle(hass)
-    await clock.advance(hass, JUST_OVER)
-    assert _targets(off) == [STOP]
-
-
-async def test_resume_a_stop_during_the_restart_wait_starts_its_own_run(hass, clock):
-    """A Stop that comes on in an outage while the restart run still waits for
-    the sensor is lifted when the grid returns."""
+async def test_resume_lifts_a_stop_that_turns_on_during_an_outage_after_startup(hass, clock):
     _, off = _services(hass)
     await _state(hass, volt="unavailable", stop="unavailable")
     await _start_home_assistant(hass, _use(RESUME_BLUEPRINT))
     await _set(hass, STOP, "off")
     await _set(hass, STOP, "on")
-    await _set(hass, VOLTAGE, 230)
-    await clock.advance(hass, JUST_OVER)
-    assert _targets(off) == [STOP]
-
-
-async def test_resume_after_a_restart_follows_a_stop_switch_that_loads_on(hass, clock):
-    """The charger's Stop switch was unavailable while Home Assistant started."""
-    _, off = _services(hass)
-    await _state(hass, volt=0, stop="unavailable")
-    await _start_home_assistant(hass, _use(RESUME_BLUEPRINT))
-    await _set(hass, STOP, "on")
-    await clock.advance(hass, timedelta(minutes=2))
     await _set(hass, VOLTAGE, 230)
     await clock.advance(hass, JUST_OVER)
     assert _targets(off) == [STOP]

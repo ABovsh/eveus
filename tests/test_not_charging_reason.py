@@ -356,6 +356,15 @@ def test_reve_schedule_window_closing_mid_charge_waits_for_the_schedule(payload,
     assert get_not_charging_reason(_reve(state=5, subState=9, **payload), None) == expected
 
 
+@pytest.mark.parametrize(
+    ('state', 'expected'), [(3, 'Waiting for Schedule'), (5, 'Waiting for Activation')]
+)
+def test_reve_main_fallback_requires_measurements_to_infer_a_schedule_in_state_5(state, expected):
+    updater = _reve(state=state, subState=9, sh1Enabled=1, evseEnabled=0)
+    updater.session_energy_measured = False
+    assert get_not_charging_reason(updater, None) == expected
+
+
 @pytest.mark.parametrize(("third_enabled", "expected"), [
     (True, "Waiting for Schedule"), (False, "Waiting for Activation"),
 ])

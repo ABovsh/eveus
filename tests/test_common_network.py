@@ -3472,7 +3472,7 @@ async def test_force_refresh_discards_a_reply_during_ha_shutdown(monkeypatch, tm
     assert not updater._grace_timer_unsubs
 
 
-async def test_legacy_tariff_hold_expires_when_init_keeps_returning_404(monkeypatch):
+async def test_legacy_tariff_404_returns_to_profile_refresh_after_one_recovery_probe(monkeypatch):
     updater, replies, calls = _gap_harness(monkeypatch)
     now = 1000.0
     monkeypatch.setattr(common_network, "time", SimpleNamespace(
@@ -3489,14 +3489,25 @@ async def test_legacy_tariff_hold_expires_when_init_keeps_returning_404(monkeypa
     await updater._init_fw_task
     assert updater.snapshot.get("tarif") == 432
 
-    now = 1301.0
     replies["/main"]["tarif"] = 6
-    updater.data = await updater._async_update_data()
-    await updater._init_fw_task
-    assert len(calls) == 3
-    assert updater.available
-    assert updater.snapshot.get("tarif") is None, "the pre-outage tariff stayed current"
+    for now, expected_calls in (
+        (1301.0, 2), (1601.0, 2), (1901.0, 3),
+        (2201.0, 3), (2501.0, 3), (2801.0, 4),
+    ):
+        updater.data = await updater._async_update_data()
+        await updater._init_fw_task
+        assert len(calls) == expected_calls, f"unexpected /init cadence at {now}"
+        assert updater.available
+        assert updater.snapshot.get("tarif") is None, "the pre-outage tariff stayed current"
 
     replies["/main"]["tarif"] = 6.25  # Fractional currency units identify their own scale.
     updater.data = await updater._async_update_data()
     assert updater.snapshot.get("tarif") == 625
+
+    now = 3701.0
+    replies["/init"] = {"ESP_SW_version": 155}
+    replies["/main"]["tarif"] = 464
+    updater.data = await updater._async_update_data()
+    await updater._init_fw_task
+    assert len(calls) == 5
+    assert updater.snapshot.get("tarif") == 464

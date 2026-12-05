@@ -362,6 +362,7 @@ def test_the_updater_reports_the_command_managers_lost_reply() -> None:
 def _wall(monkeypatch: pytest.MonkeyPatch):
     now = [1_000_000.0]
     monkeypatch.setattr(soc_limit, "_wall_clock", lambda: now[0])
+    monkeypatch.setattr(soc_limit, "time", SimpleNamespace(monotonic=lambda: now[0]))
     return now
 
 
@@ -392,6 +393,22 @@ def test_c1_the_same_plug_in_after_an_outage_keeps_the_latch_on_reve(_wall):
     ctrl.process()
     assert ctrl._confirmed_target == 80
     assert updater.send_command.await_count == 1
+
+
+def test_c1_a_forward_wall_clock_step_does_not_rearm_the_same_plug_in(_wall, monkeypatch):
+    elapsed = [100.0]
+    monkeypatch.setattr(soc_limit.time, 'monotonic', lambda: elapsed[0])
+    updater = _reve(_with_entry(_updater(state=4, session_energy=30.0, ev=0)))
+    updater.data['sessionTime'] = 600
+    ctrl, _, _ = _stopped_and_latched(updater)
+
+    _wall[0] += 600
+    elapsed[0] += 30
+    updater.data.update(evseEnabled=0, sessionEnergy=31.0, sessionTime=630)
+    ctrl.process()
+
+    updater.send_command.assert_awaited_once()
+    assert ctrl._confirmed_target == 80
 
 
 def test_c1_short_gaps_are_left_to_the_counters(_wall):

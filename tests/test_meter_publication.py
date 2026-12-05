@@ -285,6 +285,22 @@ def test_session_cost_opens_a_new_window_when_the_session_time_restarts(monkeypa
     assert all(window == old_window for _value, window in rows[:-1])
 
 
+@pytest.mark.parametrize('key', ['counter_a_cost', 'counter_b_cost'])
+def test_cumulative_cost_keeps_its_window_when_the_session_time_restarts(monkeypatch, key):
+    entity, updater, clock, field = make_meter(monkeypatch, key)
+    entity._handle_coordinator_update()
+    old_window = entity.last_reset
+
+    poll(entity, updater, clock, 155, sessionTime=5)
+    assert entity.native_value == 10
+    assert entity.last_reset == old_window
+    assert entity.async_write_ha_state.call_count == 1
+
+    poll(entity, updater, clock, 180, sessionTime=30, **{field: 12})
+    assert entity.native_value == 12
+    assert entity.last_reset == old_window
+
+
 def test_session_cost_tail_is_published_when_its_field_goes_missing_on_reve(monkeypatch):
     # M06: the held REVE session expires, the field becomes unsupported; the
     # last observed tail still belongs to the statistic.

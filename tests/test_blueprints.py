@@ -161,3 +161,12 @@ def test_grid_thresholds_cannot_overlap() -> None:
     back_from = resume["threshold"]["selector"]["number"]["min"]
     assert gone_up_to < back_from
     assert stop["threshold"]["default"] < resume["threshold"]["default"]
+
+
+def test_grid_resume_triggers_only_when_stop_turns_on() -> None:
+    resume, _ = _load(BLUEPRINT_DIR / "resume_on_grid_return.yaml")
+    assert [
+        (trigger["trigger"], trigger.get("from"), trigger.get("to"))
+        for trigger in resume["triggers"]
+    ] == [("state", "off", "on")]
+    assert resume["blueprint"]["input"]["no_grid_threshold"]["default"] == 100

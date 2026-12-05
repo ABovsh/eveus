@@ -59,7 +59,7 @@ from .const import (
     SESSION_ACTIVE_STATES,
 )
 from ._payload import PayloadError, validate_main_payload
-from .charge_reason import REVE_SCHEDULE_WAIT_STATES, finish_reason, reached_limit
+from .charge_reason import finish_reason, reached_limit, reve_schedule_wait_state
 from .client import UPDATE_TIMEOUT_OBJ, basic_auth, fetch_json
 from .reve import (
     FAMILY_CLASSIC,
@@ -1532,7 +1532,10 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
                                 if self._reve_seen or is_reve_payload(new_data)
                                 else None
                             ),
-                            schedule_waiting=state in REVE_SCHEDULE_WAIT_STATES and self._reve_schedule_on(new_data),
+                            schedule_waiting=(
+                                reve_schedule_wait_state(state, session_measured=self.session_energy_measured)
+                                and self._reve_schedule_on(new_data)
+                            ),
                         ),
                         "session_energy_kwh": _final(
                             snapshot, new_data, "sessionEnergy", float, MAX_ENERGY_KWH
@@ -1845,9 +1848,12 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
             return
         self._init_fw_fetch_done = not (reconnect or transient)
         if reconnect:
-            # Back off even if /init is absent or returns an unusable 200.
-            # Keep the last good profile until a usable version arrives.
-            self._init_fw_retry_at = time.monotonic() + _INIT_RETRY_SECONDS
+            retry_seconds = _INIT_RETRY_SECONDS
+            if self._legacy_tariff_hold_until is not None and not transient:
+                # A definitive reply during tariff recovery ends the short
+                # retries. Check again on the normal profile refresh cadence.
+                retry_seconds = _LEGACY_INIT_REFRESH_SECONDS
+            self._init_fw_retry_at = time.monotonic() + retry_seconds
         elif transient:
             self._init_fw_failures += 1
             self._init_fw_retry_at = time.monotonic() + _INIT_RETRY_SECONDS
