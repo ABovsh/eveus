@@ -805,7 +805,7 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         # the clock started over since: a charger restart with the car still
         # plugged in zeroes the meter, and this is what it had counted.
         self._cycle_session_energy: float | None = None
-        self._clock_restarted = False
+        self._clock_restarted = False  # pragma: no mutate - False and None are equally falsy here; the flag is only ever read for truthiness
 
     @property
     def extra_restore_state_data(self) -> _InitialSocStoredData:
@@ -900,8 +900,9 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
             self._session_seeded = False  # pragma: no mutate - False and None are equally falsy here; the flag is only ever read for truthiness
             self._seed_warned = False  # pragma: no mutate - False and None are equally falsy here; the flag is only ever read for truthiness
             self._soc_calculator.last_seed = {}
+            # The next plug-in's first measured reading clears the restart flag
+            # with nothing to carry, so only the energy needs forgetting here.
             self._cycle_session_energy = None
-            self._clock_restarted = False
             return
         if state in CONNECTED_STATES:
             self._note_session_clock(self._updater.snapshot.session_time_s)

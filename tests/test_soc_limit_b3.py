@@ -467,3 +467,45 @@ def test_c1_a_latch_stored_before_the_clock_stamp_is_kept(_wall):
     new, scheduled, _ = _reloaded(updater)
     new.process()
     assert new._confirmed_target == 80
+
+
+def _clock_ctrl(_wall, *, pending=600.0):
+    """A REVE controller holding a live session-clock sample stamped now."""
+    updater = _reve(_with_entry(_updater(state=4, session_energy=30.0, ev=0)))
+    ctrl, _, _ = _make(_calc(target=80), updater)
+    ctrl._remember_session_time(pending)
+    return ctrl
+
+
+@pytest.mark.parametrize(
+    ("gap", "advance", "fell_behind"),
+    [
+        (300, 0, False),  # the gap check starts above 5 minutes
+        (301, 0, True),
+        (3000, 2730, False),  # 3000 s less 120 s and 5 % of the gap
+        (3000, 2729, True),
+        (3000, 2800, False),  # the slack grows with the gap, not against it
+    ],
+)
+def test_c1_the_session_clock_must_keep_up_with_the_gap(_wall, gap, advance, fell_behind):
+    ctrl = _clock_ctrl(_wall)
+    _wall[0] += gap
+    assert ctrl._clock_fell_behind(600.0 + advance) is fell_behind
+
+
+def test_c1_only_the_clock_advance_counts_not_its_reading(_wall):
+    ctrl = _clock_ctrl(_wall, pending=5000.0)
+    _wall[0] += 3000
+    assert ctrl._clock_fell_behind(5010.0) is True
+
+
+def test_c1_a_poll_without_a_clock_proves_nothing(_wall):
+    ctrl = _clock_ctrl(_wall)
+    _wall[0] += 7200
+    assert ctrl._clock_fell_behind(None) is False
+
+
+def test_c1_clearing_the_sample_clears_its_stamps(_wall):
+    ctrl = _clock_ctrl(_wall)
+    ctrl._remember_session_time(None)
+    assert (ctrl._pending_session_time, ctrl._session_time_at, ctrl._session_time_monotonic) == (None, None, None)

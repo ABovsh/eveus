@@ -1307,3 +1307,22 @@ def test_the_stored_session_energy_bounds(monkeypatch, stored, restored) -> None
     _reload(entity, monkeypatch, restored_value=30, seeded=True, session_time=33000, session_energy=stored)
 
     assert entity.extra_restore_state_data.as_dict()["session_energy"] == restored
+
+
+def test_a_clock_restart_before_any_measured_energy_carries_nothing() -> None:
+    """REVE's /main fallback at startup: the clock is seen before any measured energy."""
+    entity, updater, _ = _manual()
+    updater.session_energy_measured = False
+    _poll(entity, updater, 3, session_energy=28.74, session_time=33000)
+    updater.session_energy_measured = True
+    _poll(entity, updater, 3, session_energy=0.0, session_time=10)
+
+    assert entity.native_value == 30
+
+
+def test_a_restored_energy_without_a_restored_clock_carries_nothing(monkeypatch) -> None:
+    entity, updater, _ = _manual()
+    updater.data = {"state": 3, "sessionEnergy": 0.0, "sessionTime": 10}
+    _reload(entity, monkeypatch, restored_value=30, seeded=True, session_energy=28.74)
+
+    assert entity.native_value == 30

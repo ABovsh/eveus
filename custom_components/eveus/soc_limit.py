@@ -121,8 +121,10 @@ class SocLimitController:
         # epsilon (e.g. 0.4 -> 0.1 kWh) is still caught by its clock resetting.
         self._pending_session_time: float | None = None
         # C1 uses monotonic time in memory and epoch seconds across a restore.
-        self._session_time_at: float | None = None
-        self._session_time_monotonic: float | None = None
+        # Both stamps are read only once _pending_session_time is set, and each
+        # path that sets it (_remember_session_time, the restore) sets them too.
+        self._session_time_at: float | None = None  # pragma: no mutate - overwritten before any read, see above
+        self._session_time_monotonic: float | None = None  # pragma: no mutate - overwritten before any read, see above
         # A monotonically increasing "attempt epoch". Each re-arm bumps it so an
         # in-flight _stop() spawned in an older epoch (the switch was toggled or
         # the session changed while its Stop command was awaiting) can neither

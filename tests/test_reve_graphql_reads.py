@@ -613,3 +613,13 @@ def test_diagnostics_keep_the_settings_error_while_measurements_answer(monkeypat
     now[0] += reve.EXTRAS_RETRY_SECONDS
     asyncio.run(updater._async_update_data())
     assert updater.reve_diagnostics()["last_error"] is None
+
+
+def test_reve_cloud_sensor_belongs_to_its_device_number() -> None:
+    from conftest import EveusTestUpdater
+    from custom_components.eveus.binary_sensor import EveusReveCloudBinarySensor
+
+    updater = EveusTestUpdater({})
+    first = EveusReveCloudBinarySensor(updater)
+    assert first.unique_id == EveusReveCloudBinarySensor(updater, 1).unique_id
+    assert first.unique_id != EveusReveCloudBinarySensor(updater, 2).unique_id
