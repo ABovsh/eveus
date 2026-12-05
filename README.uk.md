@@ -17,8 +17,8 @@
 безпеки: напругою, температурою, заземленням і струмом витоку.
 
 <p align="center">
-  <img alt="Картка Eveus у Розширеному режимі" src="docs/images/card-advanced-uk.jpg" width="49%">
-  <img alt="Редактор картки Eveus — розділи, які можна вибрати й упорядкувати" src="docs/images/card-editor-en.jpg" width="49%">
+  <img alt="Картка Eveus у Розширеному режимі" src="docs/images/card-advanced-uk-4.33.0.jpg" width="49%">
+  <img alt="Редактор картки Eveus — розділи, які можна вибрати й упорядкувати" src="docs/images/card-editor-en-4.33.0.jpg" width="49%">
 </p>
 
 **Зміст:** [Встановлення](#встановлення) · [Налаштування](#налаштування) ·
