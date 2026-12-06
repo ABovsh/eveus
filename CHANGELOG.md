@@ -5,6 +5,8 @@
 ### 🐛 Fixed
 
 - **An ignored "Ground is missing" notice came back after the charger read ground as present for a while**, as some chargers without protective earth do while a car is plugged in. Once ignored, it now stays ignored until you unignore it in **Repairs**; a notice you have not ignored still clears when ground returns.
+- **An ignored OCPP, clock, backup battery or REVE readings notice came back after the integration reloaded**, for example after you changed its options. It now stays ignored.
+- **Card: Limit: SOC enabled could not be switched while the charger was off**, although Target SOC could be changed then. Both are kept by Home Assistant and now work while the charger is off.
 
 ## 4.33.0 - 2026-12-05
 

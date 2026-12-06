@@ -389,6 +389,9 @@ def test_unload_deletes_issues_only_on_success(monkeypatch, unload_result) -> No
 
     recorder = _UnloadIssueRecorder()
     monkeypatch.setattr(ir, "async_delete_issue", recorder.async_delete_issue)
+    monkeypatch.setattr(
+        ir, "async_get", lambda hass: SimpleNamespace(async_get_issue=lambda d, i: None)
+    )
 
     entry = SimpleNamespace(entry_id="e1")
     result = _asyncio.run(async_unload_entry(_unload_hass_obj(unload_result), entry))

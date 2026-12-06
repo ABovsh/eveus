@@ -990,13 +990,20 @@ async def _finish_setup(
 
     # Track the CR2032 coin cell (vBat) across polls and warn when it is
     # depleted, with debounce/hysteresis held in the tracker.
-    battery_tracker = BatteryLowTracker()
+    # An ignored notice is kept across a reload (see async_unload_entry); its
+    # tracker starts raised so a recovery still clears it. A notice restored
+    # after a restart is inactive and is raised again as usual.
+    def _raised(issue_id: str) -> bool:
+        issue = ir.async_get(hass).async_get_issue(DOMAIN, issue_id)
+        return issue is not None and issue.active
+
+    battery_tracker = BatteryLowTracker(active=_raised(battery_low_issue_id(entry)))
     follow_polls(lambda: update_battery_low_issue(hass, entry, updater, battery_tracker))
 
     # Warn when the charger clock has drifted from Home Assistant by more
     # than 10 minutes (schedules/tariffs would mistime). Report-only: the
     # notice walks the user to the Time Zone select + Sync Time button.
-    clock_tracker = ClockDriftTracker()
+    clock_tracker = ClockDriftTracker(active=_raised(clock_drift_issue_id(entry)))
     follow_polls(lambda: update_clock_drift_issue(hass, entry, updater, clock_tracker))
 
     # Opt-in (the Follow HA Time Zone switch): write Home Assistant's UTC offset
@@ -1127,8 +1134,17 @@ async def async_unload_entry(hass: HomeAssistant, entry: EveusConfigEntry) -> bo
     # prematurely deleted issue could not be recreated until full recovery.
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
-        ir.async_delete_issue(hass, DOMAIN, ocpp_issue_id(entry))
-        ir.async_delete_issue(hass, DOMAIN, battery_low_issue_id(entry))
-        ir.async_delete_issue(hass, DOMAIN, clock_drift_issue_id(entry))
-        ir.async_delete_issue(hass, DOMAIN, reve_fields_issue_id(entry))
+        # An ignored notice is kept: deleting it would forget the user's Ignore,
+        # and the reload (an options change) would show it again. It is hidden
+        # anyway, and removing the entry deletes it.
+        registry = ir.async_get(hass)
+        for issue_id in (
+            ocpp_issue_id(entry),
+            battery_low_issue_id(entry),
+            clock_drift_issue_id(entry),
+            reve_fields_issue_id(entry),
+        ):
+            issue = registry.async_get_issue(DOMAIN, issue_id)
+            if issue is None or issue.dismissed_version is None:
+                ir.async_delete_issue(hass, DOMAIN, issue_id)
     return unloaded

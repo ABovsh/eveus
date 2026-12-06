@@ -803,6 +803,36 @@ def test_unload_does_not_delete_safety_issues(monkeypatch: pytest.MonkeyPatch) -
     assert all(not issue_id.startswith("safety_") for issue_id in deleted)
 
 
+def test_a_reload_keeps_a_notice_the_user_ignored(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A reload (options change) must not bring back a notice the user ignored.
+
+    HA keeps an ignored notice's dismissal across a restart and when the notice
+    is raised again, but deleting it forgets the dismissal.
+    """
+    hass = _hass()
+    entry = _Entry(_data())
+    ignored = eveus.ocpp_issue_id(entry)
+    issues = {
+        ignored: SimpleNamespace(dismissed_version="2026.2.3"),
+        eveus.battery_low_issue_id(entry): SimpleNamespace(dismissed_version=None),
+    }
+    registry = SimpleNamespace(
+        async_get_issue=lambda domain, issue_id: issues.get(issue_id)
+    )
+    deleted: list[str] = []
+    monkeypatch.setattr(eveus.ir, "async_get", lambda hass: registry)
+    monkeypatch.setattr(
+        eveus.ir,
+        "async_delete_issue",
+        lambda hass, domain, issue_id: deleted.append(issue_id),
+    )
+
+    assert asyncio.run(eveus.async_unload_entry(hass, entry)) is True
+    assert ignored not in deleted
+    assert eveus.battery_low_issue_id(entry) in deleted
+    assert eveus.clock_drift_issue_id(entry) in deleted
+
+
 def test_unload_entry_propagates_platform_unload_failure() -> None:
     class _FailingConfigEntries(_ConfigEntries):
         async def async_unload_platforms(self, entry: object, platforms: object) -> bool:

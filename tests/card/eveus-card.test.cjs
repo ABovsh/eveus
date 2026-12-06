@@ -3538,6 +3538,19 @@ test('F037: Target SOC can be stepped and edited while the charger is offline; c
   assert.equal(calls.at(-1)[2].value, 90);
 });
 
+test('the SOC limit toggle works while the charger is offline, like Target SOC; charger limits do not', async () => {
+  const {card, calls} = setupLimits({online:false});
+  const html = card.shadowRoot.innerHTML;
+  assert.doesNotMatch(html, /data-limit-toggle="limit_soc_enabled"[^>]*disabled/);
+  assert.match(html, /data-limit-toggle="limit_energy_enabled"[^>]*disabled/);
+  await card._toggleLimit('limit_soc_enabled');
+  assert.equal(calls.length, 0, 'turning a limit off still asks first');
+  await card._confirmGuard();
+  assert.deepEqual(calls.map((c) => [c[0], c[1], c[2].entity_id]), [['switch', 'turn_off', 'switch.soc']]);
+  await card._toggleLimit('limit_energy_enabled', true);
+  assert.equal(calls.length, 1);
+});
+
 // ---------- F011: the next start is looked for over the whole week and in every enabled schedule ----------
 test('F011: a schedule that runs on some days is found on its next day, however far away', async () => {
   const x = await setupReve({over:{...SCHED, schedule_1_enabled:['switch.s1','on'], not_charging_reason:['sensor.reason','Waiting for Schedule']}});

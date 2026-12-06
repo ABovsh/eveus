@@ -44,8 +44,17 @@ def _finish(
     phases: int = 1,
     phases_were_invalid: bool = False,
     device_number: int = 2,
+    issues: dict[str, Any] | None = None,
 ):
     from custom_components.eveus import safety
+
+    monkeypatch.setattr(
+        eveus.ir,
+        "async_get",
+        lambda hass: SimpleNamespace(
+            async_get_issue=lambda domain, issue_id: (issues or {}).get(issue_id)
+        ),
+    )
 
     calls: dict[str, list[tuple[Any, ...]]] = {name: [] for name in _HELPERS}
     for name in _HELPERS:
@@ -105,6 +114,23 @@ def test_each_poll_follower_is_handed_this_hass_entry_and_updater(monkeypatch) -
     assert run.calls["update_battery_low_issue"][0][3] is not None
     assert run.calls["update_clock_drift_issue"][0][3] is not None
     assert run.calls["update_time_zone_follow"][0][3] is not None
+
+
+@pytest.mark.parametrize("active", [True, False])
+def test_a_notice_kept_across_a_reload_starts_raised_and_a_restored_one_does_not(
+    monkeypatch, active
+) -> None:
+    """Kept (active) across a reload: a recovery clears it. Restored after a
+    restart (inactive): it is raised again as usual."""
+    entry = _Entry(_data())
+    issues = {
+        eveus.battery_low_issue_id(entry): SimpleNamespace(active=active),
+        eveus.clock_drift_issue_id(entry): SimpleNamespace(active=active),
+    }
+    run = _finish(monkeypatch, issues=issues)
+    assert run.calls["update_battery_low_issue"][0][3]._active is active
+    assert run.calls["update_clock_drift_issue"][0][3]._active is active
+    assert _finish(monkeypatch).calls["update_battery_low_issue"][0][3]._active is False
 
 
 def test_the_poll_followers_run_again_after_every_poll(monkeypatch) -> None:

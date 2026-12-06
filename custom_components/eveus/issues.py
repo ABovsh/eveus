@@ -100,10 +100,12 @@ class BatteryLowTracker:
     can't make the warning flap or raise a false alarm.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, active: bool = False) -> None:
         self._low_streak = 0
         self._recovery_streak = 0
-        self._active = False
+        # True when the notice is already raised (kept, ignored, across a reload),
+        # so a recovery clears it.
+        self._active = active
 
     def evaluate(self, value: float | None) -> bool | None:
         """Return True to raise, False to clear, or None to leave unchanged.
@@ -192,10 +194,11 @@ class ClockDriftTracker:
     the clock stays a user action (Sync Time button).
     """
 
-    def __init__(self) -> None:
+    def __init__(self, active: bool = False) -> None:
         self._drift_streak = 0
         self._ok_streak = 0
-        self._active = False
+        # As for the battery notice: already raised and kept across a reload.
+        self._active = active
         # Classification of the most recent drifted reading, used to pick the
         # repair message: "timezone" when the drift sits at a non-zero whole
         # hour and the charger's offset is not Home Assistant's (wrong Time

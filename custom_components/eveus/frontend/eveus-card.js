@@ -894,7 +894,7 @@ class EveusCard extends HTMLElement {
   // for `id` and does nothing if the switch is already there or the card now points at another entity.
   async _toggleLimit(key, confirmed = false, want, id = this._ids?.[key]) {
     const entity = this._state(key);
-    if (!this._online || !entity || (!['on', 'off'].includes(entity.state) && !this._assumedUnknown(key))) return;
+    if (!this._editable(key) || !entity || (!['on', 'off'].includes(entity.state) && !this._assumedUnknown(key))) return;
     if (id !== this._ids?.[key]) return;
     const value = typeof want === 'boolean' ? want : !this._limitOn(key);
     if (value === this._limitOn(key)) return;
@@ -915,8 +915,8 @@ class EveusCard extends HTMLElement {
       this._rejectLimitPending(key, timer);
     }
   }
-  // Target SOC is the integration's own number, available whether or not the charger answers.
-  _editable(key) { return this._online || key === 'target_soc'; }
+  // Target SOC and its switch are the integration's own, available whether or not the charger answers.
+  _editable(key) { return this._online || key === 'target_soc' || key === 'limit_soc_enabled'; }
   async _stepLimit(key, direction) {
     const entity = this._state(key), attrs = entity?.attributes;
     const value = this._limitValue(key);
@@ -999,7 +999,7 @@ class EveusCard extends HTMLElement {
     const belowMin = target !== null && target < SOC_LIMIT_MIN_TARGET;
     const unit = belowMin ? `≥${SOC_LIMIT_MIN_TARGET} %` : this._unit(key, fallbackUnit);
     return `<div class="${cls}">
-      <button class="limit-toggle" data-limit-toggle="${toggle}" role="switch" aria-checked="${enabled}" aria-label="${label}: ${this._t.limit}" ${belowMin ? `title="${this._t.socFloor(SOC_LIMIT_MIN_TARGET)}" ` : ''}${!this._online || locked || belowMin ? 'disabled' : ''}>
+      <button class="limit-toggle" data-limit-toggle="${toggle}" role="switch" aria-checked="${enabled}" aria-label="${label}: ${this._t.limit}" ${belowMin ? `title="${this._t.socFloor(SOC_LIMIT_MIN_TARGET)}" ` : ''}${!this._editable(toggle) || locked || belowMin ? 'disabled' : ''}>
         <span data-fit="10.5">${label}<small class="tile-unit">${unit}</small></span><i></i>
       </button>
       ${this._numberValue({key, label, fallbackUnit, readonly, unit: false, scope: 'limits'}, locked)}
