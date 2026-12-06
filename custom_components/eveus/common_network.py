@@ -852,9 +852,10 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         return self._reve.missing_fields if self._reve_seen else ()
 
     @property
-    def reve_fields_missing_now(self) -> bool:
-        """Whether a REVE charger's last read lacked any tracked field."""
-        return self._reve_seen and self._reve.missing_now
+    def reve_fields_missing_now(self) -> frozenset[str] | None:
+        """Fields a REVE charger's last measurements read lacked; ``None``
+        before its first such read; empty when it is not REVE."""
+        return self._reve.missing_now if self._reve_seen else frozenset()
 
     def reve_diagnostics(self) -> dict[str, Any] | None:
         """REVE's GraphQL side and the fields it cannot provide; ``None`` otherwise."""

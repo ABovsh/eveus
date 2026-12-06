@@ -494,10 +494,18 @@ def update_reve_fields_issue(hass: HomeAssistant, entry: ConfigEntry, updater) -
         return
     missing = updater.reve_missing_fields
     if not missing:
-        # Cleared only once the last read had every field. A field missing for
-        # fewer reads than the debounce, as after a reload that counts again,
-        # leaves the notice, and the user's Ignore of it, as it is.
-        if not updater.reve_fields_missing_now:
+        # After a reload the debounce counts again, so a notice kept with the
+        # user's Ignore is cleared only by a measurements read that has every
+        # field it names. A field newly missing does not keep it: its own
+        # notice, once debounced, must not inherit the old Ignore.
+        missing_now = updater.reve_fields_missing_now
+        if missing_now is None:
+            return
+        issue = ir.async_get(hass).async_get_issue(DOMAIN, reve_fields_issue_id(entry))
+        if issue is None:
+            return
+        named = str((issue.translation_placeholders or {}).get("fields", "")).split(", ")
+        if missing_now.isdisjoint(named):
             ir.async_delete_issue(hass, DOMAIN, reve_fields_issue_id(entry))
         return
     ir.async_create_issue(

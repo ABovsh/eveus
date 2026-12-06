@@ -106,7 +106,7 @@ class _Updater(OutageClock):
         self.data = {"currentSet": "16"}
         self.listeners: list[object] = []
         self.reve_missing_fields: tuple[str, ...] = ()
-        self.reve_fields_missing_now = False
+        self.reve_fields_missing_now: frozenset[str] | None = frozenset()
         self.refreshed = False
         self.baseline_loaded = False
 

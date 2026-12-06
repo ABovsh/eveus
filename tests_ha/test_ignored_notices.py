@@ -5,6 +5,7 @@ must still follow the drift it describes, and a dismissal restored after a
 restart must end when the problem does, so the next incident is shown.
 """
 
+import asyncio
 from copy import deepcopy
 
 import pytest
@@ -19,34 +20,108 @@ from tests_ha.test_scenarios import HOST_A, REAL_MAIN, Scenario
 pytestmark = pytest.mark.usefixtures("enable_custom_integrations")
 
 
-async def test_an_ignored_reve_fields_notice_stays_ignored_across_a_reload(hass, aioclient_mock):
+def _graphql_missing(*fields):
     graphql = deepcopy(REVE_GRAPHQL)
-    station = graphql["data"]["stationData"]
-    station.pop("RSSI")
-    aioclient_mock.post(f"http://{HOST}/main", json=REVE_MAIN)
-    aioclient_mock.post(f"http://{HOST}/graphql", json=graphql)
+    for field in fields:
+        parent = graphql["data"]["stationData"]
+        parts = field.split(".")
+        for part in parts[:-1]:
+            parent = parent[part]
+        parent.pop(parts[-1])
+    return graphql
+
+
+def _replies(aioclient_mock, *, main=None, graphql=None):
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(
+        f"http://{HOST}/main",
+        **({"exc": asyncio.TimeoutError()} if main is None else {"json": main}),
+    )
+    aioclient_mock.post(
+        f"http://{HOST}/graphql",
+        **({"exc": asyncio.TimeoutError()} if graphql is None else {"json": graphql}),
+    )
+
+
+async def _poll(hass, entry, count=1):
+    updater = entry.runtime_data.updater
+    for _ in range(count):
+        updater._next_poll_attempt = 0
+        updater._reve._measurements_retry_at = 0
+        await updater.async_refresh()
+        await hass.async_block_till_done()
+
+
+@pytest.fixture
+async def ignored_rssi(hass, aioclient_mock):
+    _replies(aioclient_mock, main=REVE_MAIN, graphql=_graphql_missing("RSSI"))
     entry = _entry(hass, HOST)
     await _setup(hass, entry)
+    await _poll(hass, entry, reve.FIELDS_MISSING_READS)
     registry = ir.async_get(hass)
     issue_id = issues.reve_fields_issue_id(entry)
-
-    async def refresh():
-        for _ in range(reve.FIELDS_MISSING_READS):
-            await entry.runtime_data.updater.async_refresh()
-            await hass.async_block_till_done()
-
-    await refresh()
-    original = registry.async_get_issue(DOMAIN, issue_id)
-    assert original is not None and "RSSI" in original.translation_placeholders["fields"]
+    assert registry.async_get_issue(DOMAIN, issue_id).translation_placeholders["fields"] == "RSSI"
     ir.async_ignore_issue(hass, DOMAIN, issue_id, True)
+    return entry, registry, issue_id
 
+
+@pytest.mark.parametrize("main_answers", [True, False])
+async def test_an_ignored_reve_fields_notice_stays_ignored_across_a_reload(hass, aioclient_mock, ignored_rssi, main_answers):
+    entry, registry, issue_id = ignored_rssi
+    attempts = 0
+    if main_answers:
+        aioclient_mock.clear_requests()
+        aioclient_mock.post(f"http://{HOST}/main", json=REVE_MAIN)
+        response = aioclient_mock.request("post", f"http://{HOST}/graphql", json=_graphql_missing("RSSI"))
+
+        async def timeout_once(method, url, data):
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise asyncio.TimeoutError()
+            return response
+
+        response.side_effect = timeout_once
+    else:
+        _replies(aioclient_mock)
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
-    at_setup = registry.async_get_issue(DOMAIN, issue_id)
-    await refresh()
-    reopened = registry.async_get_issue(DOMAIN, issue_id)
-    assert reopened is not None and "RSSI" in reopened.translation_placeholders["fields"]
-    assert reopened.dismissed_version is not None, f"at setup the issue was {at_setup!r}"
+    updater = entry.runtime_data.updater
+    assert updater.available == main_answers
+    assert updater.last_update_success == main_answers
+    assert updater.reve_missing_fields == ()
+    after_reload = registry.async_get_issue(DOMAIN, issue_id)
+
+    if not main_answers:
+        _replies(aioclient_mock, main=REVE_MAIN, graphql=_graphql_missing("RSSI"))
+    await _poll(hass, entry, reve.FIELDS_MISSING_READS)
+    if main_answers:
+        assert attempts > 1
+    resumed = registry.async_get_issue(DOMAIN, issue_id)
+    assert resumed.translation_placeholders["fields"] == "RSSI"
+    assert resumed.dismissed_version is not None, f"issue after reload: {after_reload!r}"
+
+
+async def test_a_returned_field_ends_the_ignore_so_a_new_missing_field_shows(hass, aioclient_mock, ignored_rssi):
+    entry, registry, issue_id = ignored_rssi
+    _replies(aioclient_mock, main=REVE_MAIN, graphql=_graphql_missing("measurements.powerMeasurement"))
+    await _poll(hass, entry)
+    updater = entry.runtime_data.updater
+    assert updater.reve_missing_fields == ()
+    after_recovery = registry.async_get_issue(DOMAIN, issue_id)
+    await _poll(hass, entry, reve.FIELDS_MISSING_READS - 1)
+    new_issue = registry.async_get_issue(DOMAIN, issue_id)
+    assert new_issue.translation_placeholders["fields"] == "measurements.powerMeasurement"
+    assert new_issue.dismissed_version is None, f"issue after RSSI returned: {after_recovery!r}"
+
+
+async def test_a_classic_charger_after_a_reload_clears_an_old_reve_notice(hass, aioclient_mock, ignored_rssi):
+    entry, registry, issue_id = ignored_rssi
+    _replies(aioclient_mock, main=REAL_MAIN)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.runtime_data.updater.firmware_family == "classic"
+    assert registry.async_get_issue(DOMAIN, issue_id) is None
 
 
 @pytest.fixture

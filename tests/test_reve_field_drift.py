@@ -12,6 +12,7 @@ missing.
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -39,13 +40,13 @@ def test_a_field_missing_from_three_reads_in_a_row_is_reported(monkeypatch: pyte
     charger = _Charger(_reve_main())
     updater = _known_reve(monkeypatch, charger)
     assert updater.reve_missing_fields == ()
-    assert updater.reve_fields_missing_now is False
+    assert updater.reve_fields_missing_now == frozenset()
 
     del charger.station["measurements"]["powerMeasurement"]
     del charger.station["RSSI"]
     _poll(updater, now, reve.FIELDS_MISSING_READS - 1)
     assert updater.reve_missing_fields == ()
-    assert updater.reve_fields_missing_now is True
+    assert updater.reve_fields_missing_now == {"RSSI", "measurements.powerMeasurement"}
 
     _poll(updater, now)
     assert updater.reve_missing_fields == ("RSSI", "measurements.powerMeasurement")
@@ -63,7 +64,7 @@ def test_a_returning_field_clears_the_report_at_once(monkeypatch: pytest.MonkeyP
     charger.station["measurements"]["powerMeasurement"] = power
     _poll(updater, now)
     assert updater.reve_missing_fields == ()
-    assert updater.reve_fields_missing_now is False
+    assert updater.reve_fields_missing_now == frozenset()
 
 
 def test_fields_missing_from_different_reads_are_not_reported(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -140,18 +141,26 @@ class _Updater:
         *,
         ok: bool = True,
         version: str = "REVE_PLUS_1.0.0",
-        missing_now: bool | None = None,
+        missing_now: frozenset[str] | None = frozenset(),
     ) -> None:
         self.available = ok
         self.last_update_success = ok
         self.reve_missing_fields = missing
-        self.reve_fields_missing_now = bool(missing) if missing_now is None else missing_now
+        self.reve_fields_missing_now = missing_now
         self.data = {"verFWWifi": version}
 
 
-def _registry(monkeypatch: pytest.MonkeyPatch) -> tuple[list[dict[str, Any]], list[str]]:
+def _registry(
+    monkeypatch: pytest.MonkeyPatch, named: str | None = "RSSI"
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Record creates and deletes; ``named`` is the kept notice's field list."""
     created: list[dict[str, Any]] = []
     deleted: list[str] = []
+    kept = None if named is None else SimpleNamespace(translation_placeholders={"fields": named})
+    monkeypatch.setattr(
+        eveus_init.ir, "async_get",
+        lambda hass: SimpleNamespace(async_get_issue=lambda domain, issue_id: kept),
+    )
     monkeypatch.setattr(
         eveus_init.ir, "async_create_issue",
         lambda hass, domain, issue_id, **kw: created.append({"issue_id": issue_id, **kw}),
@@ -190,14 +199,47 @@ def test_no_missing_field_clears_the_notice(monkeypatch: pytest.MonkeyPatch) -> 
     assert deleted == [reve_fields_issue_id(entry)]
 
 
-def test_a_field_missing_for_fewer_reads_than_the_debounce_leaves_the_notice(
+def test_a_named_field_missing_for_fewer_reads_than_the_debounce_leaves_the_notice(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """After a reload the count starts again; the notice, and its Ignore, stay."""
+    created, deleted = _registry(monkeypatch, "RSSI, measurements.powerMeasurement")
+    entry = type("E", (), {"entry_id": "abc"})()
+
+    update_reve_fields_issue(
+        object(), entry, _Updater((), missing_now=frozenset({"measurements.powerMeasurement"}))
+    )
+
+    assert not created and not deleted
+
+
+def test_only_another_field_missing_clears_the_notice(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its own notice, once debounced, must not inherit the old Ignore."""
+    created, deleted = _registry(monkeypatch, "RSSI")
+    entry = type("E", (), {"entry_id": "abc"})()
+
+    update_reve_fields_issue(
+        object(), entry, _Updater((), missing_now=frozenset({"measurements.powerMeasurement"}))
+    )
+
+    assert not created
+    assert deleted == [reve_fields_issue_id(entry)]
+
+
+def test_before_the_first_measurements_read_the_notice_stays(monkeypatch: pytest.MonkeyPatch) -> None:
     created, deleted = _registry(monkeypatch)
     entry = type("E", (), {"entry_id": "abc"})()
 
-    update_reve_fields_issue(object(), entry, _Updater((), missing_now=True))
+    update_reve_fields_issue(object(), entry, _Updater((), missing_now=None))
+
+    assert not created and not deleted
+
+
+def test_without_a_notice_nothing_is_deleted(monkeypatch: pytest.MonkeyPatch) -> None:
+    created, deleted = _registry(monkeypatch, None)
+    entry = type("E", (), {"entry_id": "abc"})()
+
+    update_reve_fields_issue(object(), entry, _Updater(()))
 
     assert not created and not deleted
 
@@ -231,11 +273,21 @@ def test_the_notice_is_filed_with_the_exact_registry_arguments(monkeypatch: pyte
     monkeypatch.setattr(eveus_init.ir, "async_delete_issue", lambda *a, **kw: calls.append(("delete", a, kw)))
     entry = type("E", (), {"entry_id": "abc"})()
     hass = object()
+    kept = SimpleNamespace(translation_placeholders={"fields": "RSSI"})
+
+    def registry(of):
+        assert of is hass
+        return SimpleNamespace(
+            async_get_issue=lambda *a: calls.append(("get", a, {})) or kept
+        )
+
+    monkeypatch.setattr(eveus_init.ir, "async_get", registry)
 
     update_reve_fields_issue(hass, entry, _Updater(("RSSI",)))
     update_reve_fields_issue(hass, entry, _Updater(()))
 
-    (_, create_args, create_kw), (_, delete_args, _) = calls
+    (_, create_args, create_kw), (_, get_args, _), (_, delete_args, _) = calls
+    assert get_args == (DOMAIN, reve_fields_issue_id(entry))
     assert create_args == (hass, DOMAIN, reve_fields_issue_id(entry))
     assert create_kw["is_persistent"] is False
     assert create_kw["issue_domain"] == DOMAIN
