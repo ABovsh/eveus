@@ -851,6 +851,11 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         """Fields a REVE charger's firmware stopped reporting; empty otherwise."""
         return self._reve.missing_fields if self._reve_seen else ()
 
+    @property
+    def reve_fields_missing_now(self) -> bool:
+        """Whether a REVE charger's last read lacked any tracked field."""
+        return self._reve_seen and self._reve.missing_now
+
     def reve_diagnostics(self) -> dict[str, Any] | None:
         """REVE's GraphQL side and the fields it cannot provide; ``None`` otherwise."""
         if not self._reve_seen:

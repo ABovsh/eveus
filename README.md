@@ -574,7 +574,7 @@ stays ignored even when ground reads present again, until you choose
 | REVE firmware stopped reporting some readings | Update the integration when a new version is out; if the notice stays, open a GitHub issue with the diagnostics |
 | Update SOC cards and automations | Replace `input_number.ev_*` with the integration's SOC entities; see [migration](#battery-level-soc) |
 
-An ignored notice stays ignored when the integration reloads, for example after you change its options.
+An ignored notice stays ignored when the integration reloads, for example after you change its options. When the problem goes away, the notice is removed, also after a Home Assistant restart, so the next problem shows again.
 
 ## Charger firmware
 

@@ -39,11 +39,13 @@ def test_a_field_missing_from_three_reads_in_a_row_is_reported(monkeypatch: pyte
     charger = _Charger(_reve_main())
     updater = _known_reve(monkeypatch, charger)
     assert updater.reve_missing_fields == ()
+    assert updater.reve_fields_missing_now is False
 
     del charger.station["measurements"]["powerMeasurement"]
     del charger.station["RSSI"]
     _poll(updater, now, reve.FIELDS_MISSING_READS - 1)
     assert updater.reve_missing_fields == ()
+    assert updater.reve_fields_missing_now is True
 
     _poll(updater, now)
     assert updater.reve_missing_fields == ("RSSI", "measurements.powerMeasurement")
@@ -61,6 +63,7 @@ def test_a_returning_field_clears_the_report_at_once(monkeypatch: pytest.MonkeyP
     charger.station["measurements"]["powerMeasurement"] = power
     _poll(updater, now)
     assert updater.reve_missing_fields == ()
+    assert updater.reve_fields_missing_now is False
 
 
 def test_fields_missing_from_different_reads_are_not_reported(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -131,10 +134,18 @@ def test_classic_firmware_reports_nothing_missing(monkeypatch: pytest.MonkeyPatc
 
 
 class _Updater:
-    def __init__(self, missing: tuple[str, ...], *, ok: bool = True, version: str = "REVE_PLUS_1.0.0") -> None:
+    def __init__(
+        self,
+        missing: tuple[str, ...],
+        *,
+        ok: bool = True,
+        version: str = "REVE_PLUS_1.0.0",
+        missing_now: bool | None = None,
+    ) -> None:
         self.available = ok
         self.last_update_success = ok
         self.reve_missing_fields = missing
+        self.reve_fields_missing_now = bool(missing) if missing_now is None else missing_now
         self.data = {"verFWWifi": version}
 
 
@@ -177,6 +188,18 @@ def test_no_missing_field_clears_the_notice(monkeypatch: pytest.MonkeyPatch) -> 
 
     assert not created
     assert deleted == [reve_fields_issue_id(entry)]
+
+
+def test_a_field_missing_for_fewer_reads_than_the_debounce_leaves_the_notice(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """After a reload the count starts again; the notice, and its Ignore, stay."""
+    created, deleted = _registry(monkeypatch)
+    entry = type("E", (), {"entry_id": "abc"})()
+
+    update_reve_fields_issue(object(), entry, _Updater((), missing_now=True))
+
+    assert not created and not deleted
 
 
 def test_a_failed_poll_leaves_the_notice_alone(monkeypatch: pytest.MonkeyPatch) -> None:

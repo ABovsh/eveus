@@ -1403,6 +1403,11 @@ class ReveApi:
         }
 
     @property
+    def missing_now(self) -> bool:
+        """Whether the last measurements read lacked any tracked field."""
+        return bool(self._missing_streaks)
+
+    @property
     def missing_fields(self) -> tuple[str, ...]:
         """Fields every one of the last ``FIELDS_MISSING_READS`` measurements
         reads lacked; a field is dropped from the list by the first read that

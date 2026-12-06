@@ -990,20 +990,19 @@ async def _finish_setup(
 
     # Track the CR2032 coin cell (vBat) across polls and warn when it is
     # depleted, with debounce/hysteresis held in the tracker.
-    # An ignored notice is kept across a reload (see async_unload_entry); its
-    # tracker starts raised so a recovery still clears it. A notice restored
-    # after a restart is inactive and is raised again as usual.
-    def _raised(issue_id: str) -> bool:
-        issue = ir.async_get(hass).async_get_issue(DOMAIN, issue_id)
-        return issue is not None and issue.active
+    # An ignored notice is kept across a reload (see async_unload_entry) and
+    # restored, inactive, after a restart; its tracker resumes from it so a
+    # recovery still clears it.
+    def _kept(issue_id: str) -> ir.IssueEntry | None:
+        return ir.async_get(hass).async_get_issue(DOMAIN, issue_id)
 
-    battery_tracker = BatteryLowTracker(active=_raised(battery_low_issue_id(entry)))
+    battery_tracker = BatteryLowTracker.resuming(_kept(battery_low_issue_id(entry)))
     follow_polls(lambda: update_battery_low_issue(hass, entry, updater, battery_tracker))
 
     # Warn when the charger clock has drifted from Home Assistant by more
     # than 10 minutes (schedules/tariffs would mistime). Report-only: the
     # notice walks the user to the Time Zone select + Sync Time button.
-    clock_tracker = ClockDriftTracker(active=_raised(clock_drift_issue_id(entry)))
+    clock_tracker = ClockDriftTracker.resuming(_kept(clock_drift_issue_id(entry)))
     follow_polls(lambda: update_clock_drift_issue(hass, entry, updater, clock_tracker))
 
     # Opt-in (the Follow HA Time Zone switch): write Home Assistant's UTC offset

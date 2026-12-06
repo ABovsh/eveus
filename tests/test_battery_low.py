@@ -280,3 +280,46 @@ def test_battery_notice_reads_the_updater_snapshot(monkeypatch) -> None:
     _poll(BATTERY_VBAT_MAX_PLAUSIBLE_VOLTS + 100.0)
     _poll(0)
     assert tracker._active is True
+
+
+def _issue(active: bool):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(active=active)
+
+
+def test_a_notice_kept_across_a_reload_is_cleared_by_a_recovery() -> None:
+    tracker = BatteryLowTracker.resuming(_issue(True))
+    for _ in range(BATTERY_LOW_DEBOUNCE_POLLS + 1):
+        assert tracker.evaluate(BATTERY_LOW_THRESHOLD_VOLTS - 0.5) is None
+    assert tracker.evaluate(BATTERY_OK_THRESHOLD_VOLTS) is False
+
+
+def test_a_restored_notice_is_cleared_by_a_recovery() -> None:
+    """Otherwise its Ignore would hide the next low battery."""
+    tracker = BatteryLowTracker.resuming(_issue(False))
+    assert tracker.evaluate(BATTERY_OK_THRESHOLD_VOLTS) is False
+    assert tracker.evaluate(BATTERY_OK_THRESHOLD_VOLTS) is None
+
+
+def test_a_restored_notice_waits_out_the_hysteresis_band() -> None:
+    tracker = BatteryLowTracker.resuming(_issue(False))
+    between = (BATTERY_LOW_THRESHOLD_VOLTS + BATTERY_OK_THRESHOLD_VOLTS) / 2
+    assert tracker.evaluate(between) is None
+    assert tracker.evaluate(None) is None
+    assert tracker.evaluate(BATTERY_OK_THRESHOLD_VOLTS) is False
+
+
+def test_a_restored_notice_is_raised_again_by_a_low_battery() -> None:
+    tracker = BatteryLowTracker.resuming(_issue(False))
+    decisions = [
+        tracker.evaluate(BATTERY_LOW_THRESHOLD_VOLTS - 0.5)
+        for _ in range(BATTERY_LOW_DEBOUNCE_POLLS)
+    ]
+    assert decisions[-1] is True and set(decisions[:-1]) == {None}
+    assert tracker.evaluate(BATTERY_OK_THRESHOLD_VOLTS) is False
+
+
+def test_without_a_notice_in_the_registry_the_tracker_starts_fresh() -> None:
+    tracker = BatteryLowTracker.resuming(None)
+    assert tracker.evaluate(BATTERY_OK_THRESHOLD_VOLTS) is None

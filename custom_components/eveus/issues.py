@@ -81,6 +81,23 @@ def _evaluate_hysteresis(
     return None, trigger_streak, recovery_streak, active
 
 
+def _end_restored(
+    decision: bool | None, restored: bool, recovery_streak: int, recovery_polls: int
+) -> tuple[bool | None, bool]:
+    """Return ``(decision, restored)`` for a tracker holding a restored notice.
+
+    A notice the user ignored is stored and comes back inactive after a restart.
+    The tracker starts not raised, so it raises the notice again as usual, but
+    a recovery must also clear it: otherwise the old Ignore stays in the
+    registry and the next, unrelated incident is shown ignored.
+    """
+    if not restored:
+        return decision, False
+    if decision is None and recovery_streak >= recovery_polls:
+        return False, False
+    return decision, decision is None
+
+
 # ---------------------------------------------------------------------------
 # Low RTC backup battery (CR2032 / vBat)
 # ---------------------------------------------------------------------------
@@ -100,12 +117,21 @@ class BatteryLowTracker:
     can't make the warning flap or raise a false alarm.
     """
 
-    def __init__(self, active: bool = False) -> None:
+    def __init__(self, active: bool = False, restored: bool = False) -> None:
         self._low_streak = 0
         self._recovery_streak = 0
         # True when the notice is already raised (kept, ignored, across a reload),
         # so a recovery clears it.
         self._active = active
+        # An ignored notice restored, inactive, after a restart (_end_restored).
+        self._restored = restored
+
+    @classmethod
+    def resuming(cls, issue: ir.IssueEntry | None) -> BatteryLowTracker:
+        """A tracker for the notice already in the registry, if any."""
+        if issue is None:
+            return cls()
+        return cls(active=issue.active, restored=not issue.active)
 
     def evaluate(self, value: float | None) -> bool | None:
         """Return True to raise, False to clear, or None to leave unchanged.
@@ -129,6 +155,9 @@ class BatteryLowTracker:
                 # — there never was a debounce on the recovery side.
                 recovery_polls=1,
             )
+        )
+        decision, self._restored = _end_restored(
+            decision, self._restored, self._recovery_streak, 1
         )
         return decision
 
@@ -174,6 +203,14 @@ def clock_drift_issue_id(entry: ConfigEntry) -> str:
     return f"clock_drift_{entry.entry_id}"
 
 
+_CLOCK_DRIFT_KEYS = {
+    "timezone": "clock_drift_timezone",
+    "timezone_following": "clock_drift_timezone_following",
+    "fractional": "clock_drift_fractional_timezone",
+}
+_CLOCK_DRIFT_NOTICES = {key: notice for notice, key in _CLOCK_DRIFT_KEYS.items()}
+
+
 def _zone_differs(snapshot) -> bool:
     """Whether the charger's offset differs from Home Assistant's, or is unknown."""
     zone = snapshot.get_int("timeZone")
@@ -194,11 +231,18 @@ class ClockDriftTracker:
     the clock stays a user action (Sync Time button).
     """
 
-    def __init__(self, active: bool = False) -> None:
+    def __init__(
+        self,
+        active: bool = False,
+        restored: bool = False,
+        published: tuple[str, int] | None = None,
+    ) -> None:
         self._drift_streak = 0
         self._ok_streak = 0
-        # As for the battery notice: already raised and kept across a reload.
+        # As for the battery notice: already raised and kept across a reload,
+        # or restored, inactive, after a restart.
         self._active = active
+        self._restored = restored
         # Classification of the most recent drifted reading, used to pick the
         # repair message: "timezone" when the drift sits at a non-zero whole
         # hour and the charger's offset is not Home Assistant's (wrong Time
@@ -208,7 +252,7 @@ class ClockDriftTracker:
         self.hours = 0
         # (kind, hours) the repair was last published with, owned by
         # update_clock_drift_issue; None while no issue is active.
-        self.published: tuple[str, int] | None = None
+        self.published = published
         self.still_drifted = False
         # Consecutive polls the live classification has differed from the
         # published one; re-keying waits for a stable streak so a drift
@@ -216,6 +260,24 @@ class ClockDriftTracker:
         # issue on every poll.
         self.rekey_streak = 0
         self.rekey_candidate: tuple[str, int] | None = None
+
+    @classmethod
+    def resuming(cls, issue: ir.IssueEntry | None) -> ClockDriftTracker:
+        """A tracker for the notice already in the registry, if any.
+
+        A notice kept across a reload also keeps the message it was published
+        with, so a changed drift still re-keys it.
+        """
+        if issue is None:
+            return cls()
+        if not issue.active:
+            return cls(restored=True)
+        notice = _CLOCK_DRIFT_NOTICES.get(issue.translation_key or "", "sync")
+        try:
+            hours = int((issue.translation_placeholders or {}).get("hours", 0))
+        except (TypeError, ValueError):
+            hours = 0
+        return cls(active=True, published=(notice, hours))
 
     def evaluate(self, snapshot, following: bool = False) -> bool | None:
         """Return True to raise, False to clear, or None to leave unchanged.
@@ -272,7 +334,9 @@ class ClockDriftTracker:
         # matters yet, so it still counts, matching a poll that's simply not
         # bad); once active, that same reading must NOT count toward
         # clearing — hovering minutes-wrong is not recovery.
-        recovered = drift <= CLOCK_DRIFT_CLEAR_THRESHOLD_SECONDS or not self._active
+        recovered = drift <= CLOCK_DRIFT_CLEAR_THRESHOLD_SECONDS or not (
+            self._active or self._restored
+        )
         trigger_polls = CLOCK_DRIFT_TRIGGER_POLLS
         if following and self.kind == "timezone":
             trigger_polls += TIME_ZONE_FOLLOW_POLLS
@@ -286,6 +350,9 @@ class ClockDriftTracker:
                 trigger_polls=trigger_polls,
                 recovery_polls=CLOCK_DRIFT_CLEAR_POLLS,
             )
+        )
+        decision, self._restored = _end_restored(
+            decision, self._restored, self._ok_streak, CLOCK_DRIFT_CLEAR_POLLS
         )
         return decision
 
@@ -332,11 +399,7 @@ def update_clock_drift_issue(
         tracker.rekey_streak = 0
 
     if decision is True or rekey:
-        translation_key = {
-            "timezone": "clock_drift_timezone",
-            "timezone_following": "clock_drift_timezone_following",
-            "fractional": "clock_drift_fractional_timezone",
-        }.get(notice, "clock_drift")
+        translation_key = _CLOCK_DRIFT_KEYS.get(notice, "clock_drift")
         ir.async_create_issue(
             hass,
             DOMAIN,
@@ -431,7 +494,11 @@ def update_reve_fields_issue(hass: HomeAssistant, entry: ConfigEntry, updater) -
         return
     missing = updater.reve_missing_fields
     if not missing:
-        ir.async_delete_issue(hass, DOMAIN, reve_fields_issue_id(entry))
+        # Cleared only once the last read had every field. A field missing for
+        # fewer reads than the debounce, as after a reload that counts again,
+        # leaves the notice, and the user's Ignore of it, as it is.
+        if not updater.reve_fields_missing_now:
+            ir.async_delete_issue(hass, DOMAIN, reve_fields_issue_id(entry))
         return
     ir.async_create_issue(
         hass,

@@ -117,20 +117,30 @@ def test_each_poll_follower_is_handed_this_hass_entry_and_updater(monkeypatch) -
 
 
 @pytest.mark.parametrize("active", [True, False])
-def test_a_notice_kept_across_a_reload_starts_raised_and_a_restored_one_does_not(
+def test_the_trackers_resume_from_a_notice_already_in_the_registry(
     monkeypatch, active
 ) -> None:
-    """Kept (active) across a reload: a recovery clears it. Restored after a
-    restart (inactive): it is raised again as usual."""
+    """Kept (active) across a reload, or restored (inactive) after a restart:
+    each tracker is handed the notice it owns."""
     entry = _Entry(_data())
     issues = {
-        eveus.battery_low_issue_id(entry): SimpleNamespace(active=active),
-        eveus.clock_drift_issue_id(entry): SimpleNamespace(active=active),
+        eveus.battery_low_issue_id(entry): SimpleNamespace(
+            active=active, translation_key="battery_low", translation_placeholders=None
+        ),
+        eveus.clock_drift_issue_id(entry): SimpleNamespace(
+            active=active,
+            translation_key="clock_drift_timezone",
+            translation_placeholders={"hours": "2"},
+        ),
     }
     run = _finish(monkeypatch, issues=issues)
-    assert run.calls["update_battery_low_issue"][0][3]._active is active
-    assert run.calls["update_clock_drift_issue"][0][3]._active is active
-    assert _finish(monkeypatch).calls["update_battery_low_issue"][0][3]._active is False
+    battery = run.calls["update_battery_low_issue"][0][3]
+    clock = run.calls["update_clock_drift_issue"][0][3]
+    assert (battery._active, battery._restored) == (active, not active)
+    assert (clock._active, clock._restored) == (active, not active)
+    assert clock.published == (("timezone", 2) if active else None)
+    fresh = _finish(monkeypatch).calls["update_battery_low_issue"][0][3]
+    assert (fresh._active, fresh._restored) == (False, False)
 
 
 def test_the_poll_followers_run_again_after_every_poll(monkeypatch) -> None:
