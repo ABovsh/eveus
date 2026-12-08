@@ -3071,6 +3071,13 @@ test('size: the temperature counts against Large only where the charger reports 
   const two=setupAll({sections:['session'],hide:['session.time','session.rate','session.cost','session.voltage'],size:{session:'large'},over:liveTemp}).html();
   assert.match(two,/class="sl session big"/);assert.match(two,/>23<small>°C/);
 });
+test('size: REVE before 1.0.6 has the session extremes unavailable, so Large still fits',()=>{
+  const older={session_min_voltage:['sensor.smin','unavailable'],session_max_voltage:['sensor.smax','unavailable'],session_max_box_temperature:['sensor.stemp','unavailable']};
+  const x=setupAll({sections:['session'],hide:['session.time','session.rate'],size:{session:'large'},over:older}).html();
+  assert.match(x,/class="sl session big"/);
+  const between=setupAll({sections:['session'],hide:['session.time','session.rate'],size:{session:'large'},over:{...older,session_max_box_temperature:['sensor.stemp','unknown']}}).html();
+  assert.doesNotMatch(between,/ big"/,'on 1.0.6 between sessions the layout keeps counting it');
+});
 
 test('whole energy and cost readouts keep the original measurements for More Info',()=>{
   for (const language of ['en','uk']) {

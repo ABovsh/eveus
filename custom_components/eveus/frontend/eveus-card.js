@@ -2137,9 +2137,10 @@ class EveusCard extends HTMLElement {
     return {key: low !== null ? lowKey : highKey, range: volts.length === 2 && volts[0] !== volts[1] ? `${volts[0]}–${volts[1]}` : String(volts[0])};
   }
   // What the charger reports of the running session's extremes (REVE 1.0.6): the live row may draw them.
+  // Older REVE has these sensors too, unavailable: they must not cost it Large.
   get _liveReported() {
-    const ids = this._ids || {};
-    return new Set([...(ids.session_min_voltage || ids.session_max_voltage ? ['voltage'] : []), ...(ids.session_max_box_temperature ? ['temp'] : [])]);
+    const reported = (...keys) => keys.some((key) => { const s = this._state(key)?.state; return s !== undefined && s !== 'unavailable'; });
+    return new Set([...(reported('session_min_voltage', 'session_max_voltage') ? ['voltage'] : []), ...(reported('session_max_box_temperature') ? ['temp'] : [])]);
   }
   // A whole-degree temperature tile, or '' when unknown or hidden.
   _tempItem(key, title, fit) {
