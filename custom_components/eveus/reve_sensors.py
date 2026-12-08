@@ -40,12 +40,18 @@ _MEMORY: tuple[tuple[str, str, str], ...] = (
 
 
 _STARTED_NAME = "REVE Started"
+# (name, key in the updater's reve_station_system, icon), REVE_PLUS 1.0.6.
+_SESSION_VOLTAGE: tuple[tuple[str, str, str], ...] = (
+    ("Session Min Voltage", "session_min_voltage", "mdi:flash-triangle-outline"),
+    ("Session Max Voltage", "session_max_voltage", "mdi:flash-triangle"),
+)
 # Every name these sensors take, for the translation check.
 STATION_SENSOR_NAMES: tuple[str, ...] = (
     *(name for name, _key, _icon in _MEMORY),
     _STARTED_NAME,
     "Last Session Min Voltage",
     "Last Session Max Voltage",
+    *(name for name, _key, _icon in _SESSION_VOLTAGE),
 )
 
 
@@ -92,6 +98,39 @@ class ReveStartedSensor(_ReveStationSensor):
     def _get_sensor_value(self) -> datetime | None:
         value = self._reading()
         return None if value is None else datetime.fromtimestamp(value, tz=timezone.utc)
+
+
+class ReveSessionVoltageSensor(_ReveStationSensor):
+    """Lowest or highest mains voltage of the running session, as the station
+    measures it (REVE_PLUS 1.0.6; phase A, REVE is one-phase).
+
+    A session reading, like Session Energy: enabled by default and not a
+    diagnostic. Whole volts that move only when the session sets a new
+    extreme, so a charge writes a handful of rows; no ``state_class``, the
+    Last Session sensors keep each session's figures. Unknown while the
+    station has no reading (0: no session yet); unavailable on firmware that
+    does not report it or while ``/main`` serves the polls.
+    """
+
+    _attr_entity_category = None
+    _attr_entity_registry_enabled_default = True
+    _attr_device_class = SensorDeviceClass.VOLTAGE
+    _attr_native_unit_of_measurement = UnitOfElectricPotential.VOLT
+    _attr_suggested_display_precision = 0
+
+    @property
+    def available(self) -> bool:
+        return super(_ReveStationSensor, self).available and self._key in self._updater.reve_station_system
+
+    def _get_sensor_value(self) -> int | None:
+        return self._reading()
+
+
+def create_reve_session_voltage_sensors(updater, device_number: int = 1) -> list[ReveSessionVoltageSensor]:
+    return [
+        ReveSessionVoltageSensor(updater, name, key, icon, device_number)
+        for name, key, icon in _SESSION_VOLTAGE
+    ]
 
 
 # Seconds to wait before each read of the station's session record. After a

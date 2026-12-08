@@ -303,6 +303,12 @@
       "last_session_max_voltage": {
         "name": "Макс. напруга останньої сесії"
       },
+      "session_min_voltage": {
+        "name": "Мін. напруга сесії"
+      },
+      "session_max_voltage": {
+        "name": "Макс. напруга сесії"
+      },
       "reve_free_memory": {
         "name": "REVE: вільна пам'ять"
       },

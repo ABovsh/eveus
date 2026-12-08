@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### ✨ New
+
+- **REVE: Session Min Voltage and Session Max Voltage.** The lowest and highest mains voltage of the running session, as the station measures it, on REVE_PLUS 1.0.6 and later. Unknown until the station has a reading; enabled by default.
+- **Card: the session shows its voltage range while the connector is in** (`223–230 V`), beside energy, cost and time, on REVE_PLUS 1.0.6 and later. With the connector pulled out, the last session's range shows as before; `session.voltage` under `hide:` hides both.
+- **REVE: Leakage Current also on REVE_PLUS 1.0.6rc** with controller GRM070A-R3.05.7.
+
 ### 🐛 Fixed
 
 - **An ignored "Ground is missing" notice came back after the charger read ground as present for a while**, as some chargers without protective earth do while a car is plugged in. Once ignored, it now stays ignored until you unignore it in **Repairs**; a notice you have not ignored still clears when ground returns.

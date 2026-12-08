@@ -234,6 +234,13 @@ _UPTIME: Final = "stationUptimeMs"
 # on REVE_PLUS 1.0.5 (2026-12-04) began with this turning false while Wi-Fi and
 # the local API were still fine; memory ran out during the reconnect.
 _SERVER_CONNECTED: Final = "isServerConnected"
+# What REVE_PLUS 1.0.6 adds to stationData.session: the running session's
+# lowest and highest mains voltage, as each session record keeps them (phase
+# A; REVE is one-phase). Older firmware answers them with nothing.
+_SESSION_VOLTAGE: Final[tuple[tuple[str, str], ...]] = (
+    ("minVoltageA", "session_min_voltage"),
+    ("maxVoltageA", "session_max_voltage"),
+)
 _STATION_SYSTEM_FIELDS: Final = (
     _MANUAL_CONTROL, *(field for field, _key in _STATION_SYSTEM), _UPTIME, _SERVER_CONNECTED
 )
@@ -277,7 +284,9 @@ _MEASUREMENT_FIELDS: Final = """
                 sessionCost
                 energyLimit
                 costLimit
-                timeLimit
+                timeLimit""" + "".join(
+    f"\n                {field}" for field, _key in _SESSION_VOLTAGE
+) + """
             }
             ocpp {
                 ocppEnabled
@@ -350,10 +359,14 @@ MEASUREMENTS_AND_SETTINGS_QUERY: Final = _station_query(
 # GRM070A-R3.05.7 the processed (slow, RMS) leakage word the classic Eveus
 # display prints as ``word / 100`` mA is served as serviceData's
 # adc_plug_temperature (firmware trace 2026-11-24). Other versions may lay that
-# word out differently, so only this pair asks for it, through a second root in
+# word out differently, so only these pairs ask for it, through a second root in
 # the same request. It is shown as the display would show it; no warning or
 # colour is derived from it, the charger's own leakage trip stays the alarm.
-_LEAKAGE_PAIR: Final = ("REVE_PLUS_1.0.5", "GRM070A-R3.05.7")
+# REVE_PLUS_1.0.6rc serves the same word (its responder is instruction for
+# instruction 1.0.5's, image checked 2026-12-08).
+_LEAKAGE_PAIRS: Final[frozenset[tuple[str, str]]] = frozenset(
+    {("REVE_PLUS_1.0.5", "GRM070A-R3.05.7"), ("REVE_PLUS_1.0.6rc", "GRM070A-R3.05.7")}
+)
 LEAKAGE_KEY: Final = "leakValue"
 _LEAKAGE_ROOT: Final = """
         serviceData {
@@ -383,7 +396,7 @@ def leakage_pair(station: Mapping[str, Any]) -> bool:
     return (
         isinstance(wifi, str)
         and isinstance(main, str)
-        and (wifi.strip(), main.strip()) == _LEAKAGE_PAIR
+        and (wifi.strip(), main.strip()) in _LEAKAGE_PAIRS
     )
 
 
@@ -805,7 +818,21 @@ def _station_system(station: Mapping[str, Any]) -> dict[str, Any]:
     server = station.get(_SERVER_CONNECTED)
     if isinstance(server, bool):
         system["server_connected"] = server
+    system.update(_session_voltage(station))
     return system
+
+
+def _session_voltage(station: Mapping[str, Any]) -> dict[str, int | None]:
+    """REVE_PLUS 1.0.6's running-session voltages, by key, for the fields the
+    station reported; None where it has no reading yet (0) or a placeholder."""
+    session = station.get("session")
+    if not isinstance(session, Mapping):
+        return {}
+    volts = {key: _plausible_volts(session[field]) for field, key in _SESSION_VOLTAGE if field in session}
+    low, high = volts.get("session_min_voltage"), volts.get("session_max_voltage")
+    if low is not None and high is not None and low > high:
+        volts = dict.fromkeys(volts)
+    return volts
 
 
 # The station's own record of its newest finished session: when it ended and
@@ -1197,7 +1224,7 @@ class ReveApi:
         self.manual_mode = ManualMode()
         self._station_system: dict[str, Any] = {}
         self._started_at: int | None = None
-        # Leakage (see _LEAKAGE_PAIR): whether the last good read came from the
+        # Leakage (see _LEAKAGE_PAIRS): whether the last good read came from the
         # known pair, when its root may be asked for again, and this poll's mA.
         self._leakage_pair = False  # pragma: no mutate - read only for truthiness, and every read sets it first
         self._leakage_retry_at = 0.0  # pragma: no mutate - any start below the monotonic clock is equivalent

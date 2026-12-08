@@ -3010,6 +3010,40 @@ test('the voltage tile belongs to the last session: not shown while charging',()
   assert.doesNotMatch(live.html(),/last_session_min_voltage/);
 });
 
+// ---- REVE 1.0.6: the running session's lowest and highest voltage, one tile in the live row.
+const liveVolts={session_min_voltage:['sensor.smin',223,{unit_of_measurement:'V'}],
+  session_max_voltage:['sensor.smax',230,{unit_of_measurement:'V'}]};
+test('the live session shows its voltage range after energy, cost and time',()=>{
+  for (const charging of [true,false]) {
+    const x=setupAll({sections:['session'],charging,over:liveVolts}).html();
+    assert.match(x,/data-more-info="session_time"[^]*data-more-info="session_min_voltage"[^>]*>[^]*>223–230<small>V<\/small>/);
+    assert.match(x,/title="Session: lowest–highest voltage — /);
+  }
+  const uk=setupAll({sections:['session'],language:'uk',over:liveVolts}).html();
+  assert.match(uk,/title="Сесія: мін.–макс. напруга — /);
+});
+test('the live voltage tile: one value, none, hidden, offline',()=>{
+  const one=setupAll({sections:['session'],over:{...liveVolts,session_min_voltage:['sensor.smin','unknown']}}).html();
+  assert.match(one,/data-more-info="session_max_voltage"[^]*>230<small>V<\/small>/);
+  const none=setupAll({sections:['session'],over:{session_min_voltage:['sensor.smin','unknown'],session_max_voltage:['sensor.smax','unknown']}}).html();
+  assert.doesNotMatch(none,/session_m(in|ax)_voltage/);
+  assert.doesNotMatch(setupAll({sections:['session']}).html(),/session_m(in|ax)_voltage/);
+  assert.doesNotMatch(setupAll({sections:['session'],hide:['session.voltage'],over:liveVolts}).html(),/session_m(in|ax)_voltage/);
+  const off=setupAll({sections:['session'],over:{...liveVolts,state:['sensor.state','unavailable'],session_min_voltage:['sensor.smin','unavailable'],session_max_voltage:['sensor.smax','unavailable']}}).html();
+  assert.doesNotMatch(off,/data-more-info="session_m(in|ax)_voltage"/);
+});
+test('unplugged, the last session keeps its own range and the live one is not drawn',()=>{
+  const x=setupAll({sections:['session'],charging:false,over:{...unplugged,...voltages,...liveVolts}}).html();
+  assert.match(x,/>221–231<small>V<\/small>/);
+  assert.doesNotMatch(x,/data-more-info="session_m(in|ax)_voltage"/);
+});
+test('size: with a live voltage range, Large counts it as an item',()=>{
+  const three=setupAll({sections:['session'],hide:['session.time','session.rate'],size:{session:'large'},over:liveVolts}).html();
+  assert.doesNotMatch(three,/ big"/);
+  const two=setupAll({sections:['session'],hide:['session.time','session.rate','session.cost'],size:{session:'large'},over:liveVolts}).html();
+  assert.match(two,/class="sl session big"/);assert.match(two,/>223–230<small>V/);
+});
+
 test('whole energy and cost readouts keep the original measurements for More Info',()=>{
   for (const language of ['en','uk']) {
     const live=setupAll({sections:['session','advanced_info'],language,over:{

@@ -83,7 +83,7 @@ const UNIT_FACTORS = [
 const TO_CELSIUS = {'°C': (v) => v, '°F': (v) => (v - 32) * 5 / 9, K: (v) => v - 273.15};
 const NATIVE_UNITS = {
   box_temperature: '°C', plug_temperature: '°C', leakage_current: 'mA',
-  voltage: 'V', last_session_min_voltage: 'V', last_session_max_voltage: 'V',
+  voltage: 'V', last_session_min_voltage: 'V', last_session_max_voltage: 'V', session_min_voltage: 'V', session_max_voltage: 'V',
   power: 'W', current: 'A', charging_current: 'A', adaptive_current_limit: 'A',
   schedule_1_current_limit: 'A', schedule_2_current_limit: 'A',
   session_energy: 'kWh', total_energy: 'kWh', counter_a_energy: 'kWh', counter_b_energy: 'kWh',
@@ -189,7 +189,7 @@ const I18N = {
     capCurrent: 'current limit', capEnergy: 'energy limit',
     zone: 'Time zone', clock: 'Charger clock', drift: 'Clock drift: charger clock minus Home Assistant', sync: 'Sync', synced: 'Sent',
     syncTitle: 'Sync time: set the charger clock from Home Assistant', units: {s: 's', min: 'min', h: 'h'},
-    lastSession: 'Last session', lastSessionVoltage: 'Last session: lowest–highest voltage', rateNames: {'Primary Rate': 'Primary rate'},
+    lastSession: 'Last session', lastSessionVoltage: 'Last session: lowest–highest voltage', sessionVoltage: 'Session: lowest–highest voltage', rateNames: {'Primary Rate': 'Primary rate'},
     faultLabels: {plug_temperature: 'plug', box_temperature: 'box', voltage: 'mains', leakage_current: 'leakage', current: 'current'},
     faultLimit: 'limit',
     faultHints: {cool: 'wait for it to cool', voltage: 'wait for the mains voltage to return to normal',
@@ -261,7 +261,7 @@ const I18N = {
     capCurrent: 'ліміт струму', capEnergy: 'ліміт енергії',
     zone: 'Часовий пояс', clock: 'Годинник станції', drift: 'Зміщення часу: годинник станції мінус Home Assistant', sync: 'Синхр.', synced: 'Надіслано',
     syncTitle: 'Синхронізувати час: виставити годинник станції за Home Assistant', units: {s: 'с', min: 'хв', h: 'год'},
-    lastSession: 'Остання сесія', lastSessionVoltage: 'Остання сесія: мін.–макс. напруга', rateNames: {'Primary Rate': 'Основний тариф', 'Rate 2': 'Тариф 2', 'Rate 3': 'Тариф 3'},
+    lastSession: 'Остання сесія', lastSessionVoltage: 'Остання сесія: мін.–макс. напруга', sessionVoltage: 'Сесія: мін.–макс. напруга', rateNames: {'Primary Rate': 'Основний тариф', 'Rate 2': 'Тариф 2', 'Rate 3': 'Тариф 3'},
     faultLabels: {plug_temperature: 'конектор', box_temperature: 'корпус', voltage: 'мережа', leakage_current: 'витік', current: 'струм'},
     faultLimit: 'поріг',
     faultHints: {cool: 'зачекайте, поки охолоне', voltage: 'зачекайте, поки напруга мережі повернеться в норму',
@@ -341,9 +341,10 @@ const moved = (node) => node.nodeType === 1 && [...node.querySelectorAll('input,
   el.tagName === 'SELECT' ? [...el.options].some((o) => o.selected !== o.defaultSelected) : el.value !== el.defaultValue);
 const sectionsOf = (config) => config.sections ?? LEGACY_LAYOUTS[config.layout] ?? SECTIONS;
 const sizesOf = (section) => [...(FOLDABLE.includes(section) ? ['small'] : []), 'normal', ...(LARGE.has(section) ? ['large'] : [])];
-// Items only the last-session row has: Large is about the live row, so they do not count against it.
-const LAST_SESSION_ONLY = new Set(['session.voltage']);
-const largeFits = (config, section) => (ITEMS[section] || []).filter((i) => !LAST_SESSION_ONLY.has(`${section}.${i}`) && !config.hide?.includes(`${section}.${i}`)).length <= LARGE_MAX_ITEMS;
+// Items the live row draws only where the charger reports them (REVE 1.0.6 session voltages):
+// Large is about the live row, so they count against it only when drawn there.
+const LIVE_WHEN_REPORTED = new Set(['session.voltage']);
+const largeFits = (config, section, reported = false) => (ITEMS[section] || []).filter((i) => (reported || !LIVE_WHEN_REPORTED.has(`${section}.${i}`)) && !config.hide?.includes(`${section}.${i}`)).length <= LARGE_MAX_ITEMS;
 // Editor words: what each section shows, in words a first-time user recognises.
 const EDITOR_I18N = {
   en: {
@@ -1189,10 +1190,12 @@ class EveusCard extends HTMLElement {
     const raw = on ? this._state('session_time')?.state : null;
     const time = typeof raw === 'string' && /\d/.test(raw) ? t.sessionDuration(raw.replace(/\s+/g, ' ').trim()) : null;
     const shows = (item) => this._shows('session', item);
+    const volts = on ? this._voltRange('session_min_voltage', 'session_max_voltage') : null;
     const items = [
       !shows('energy') ? '' : this._infoItem('session_energy', 'mdi:lightning-bolt', e === null ? '—' : `${this._int(e)}<small>kWh</small>`, '', t.sessionEnergy, true),
       this._ids.session_cost && shows('cost') ? this._infoItem('session_cost', 'mdi:cash', c === null ? '—' : money(this._int(c), this._state('session_cost')?.attributes?.unit_of_measurement), '', t.sessionCost, true) : '',
       this._ids.session_time && shows('time') ? this._infoItem('session_time', 'mdi:timer-outline', time ?? '—', '', t.sessionTime, true) : '',
+      volts && shows('voltage') ? this._infoItem(volts.key, 'mdi:sine-wave', `${volts.range}<small>V</small>`, '', t.sessionVoltage, true) : '',
     ].join('');
     return `<section class="${['sl', 'session', on ? '' : 'off'].filter(Boolean).join(' ')}" aria-label="${t.aria.session}">
       <ha-icon icon="mdi:counter"></ha-icon><span class="label session-label">${label}</span><div class="info-row session-row">${items}</div>
@@ -2057,7 +2060,7 @@ class EveusCard extends HTMLElement {
     const size = this._config.size?.[section];
     if (!FOLDABLE.includes(section) || (size ? size !== 'small' : !this._folding)) {
       const html = this[`_${section}Section`]();
-      return size === 'large' && largeFits(this._config, section) ? this._large(html) : html;
+      return size === 'large' && largeFits(this._config, section, section === 'session' && this._liveVoltage) ? this._large(html) : html;
     }
     const open = this._open.has(section) || (section === 'history' && !!this._resetAsk);
     // Limits and Adaptive already have a head row: it is the fold's head too.
@@ -2123,6 +2126,16 @@ class EveusCard extends HTMLElement {
     if (car === 'on' || car === 'off') return car === 'off';
     return this._state('state')?.state === 'Standby';
   }
+  // REVE records the lowest and highest mains voltage of a session: one tile, "221–231 V",
+  // that opens the minimum (the maximum when only that is known); null without either.
+  _voltRange(lowKey, highKey) {
+    const [low, high] = [lowKey, highKey].map((key) => (this._ids?.[key] ? this._num(key) : null));
+    const volts = [low, high].filter((v) => v !== null).map((v) => Math.round(v));
+    if (!volts.length) return null;
+    return {key: low !== null ? lowKey : highKey, range: volts.length === 2 && volts[0] !== volts[1] ? `${volts[0]}–${volts[1]}` : String(volts[0])};
+  }
+  // The charger reports the running session's voltages (REVE 1.0.6): the live row may draw them.
+  get _liveVoltage() { return !!(this._ids?.session_min_voltage || this._ids?.session_max_voltage); }
   _lastSession() {
     const t = this._t;
     const e = this._ids.last_session_energy ? this._num('last_session_energy') : null;
@@ -2131,15 +2144,12 @@ class EveusCard extends HTMLElement {
     const at = this._state('last_session_energy')?.attributes?.finished_at;
     const when = at && !Number.isNaN(Date.parse(at)) ? this._stamp(new Date(at)).text : '';
     const shows = (item) => this._shows('session', item);
-    // REVE records the lowest and highest mains voltage of each session: one tile, "221–231 V".
-    const lows = ['last_session_min_voltage', 'last_session_max_voltage'].map((key) => (this._ids[key] ? this._num(key) : null));
-    const volts = lows.filter((v) => v !== null).map((v) => Math.round(v));
-    const range = volts.length === 2 && volts[0] !== volts[1] ? `${volts[0]}–${volts[1]}` : volts.length ? String(volts[0]) : null;
+    const volts = this._voltRange('last_session_min_voltage', 'last_session_max_voltage');
     const items = [
       shows('energy') ? this._infoItem('last_session_energy', 'mdi:lightning-bolt', `${this._int(e)}<small>kWh</small>`, '', t.lastSession, LAST_SESSION_FIT) : '',
       this._ids.last_session_cost && shows('cost') ? this._infoItem('last_session_cost', 'mdi:cash', c === null ? '—' : money(this._int(c), this._state('last_session_cost')?.attributes?.unit_of_measurement), '', t.lastSession, LAST_SESSION_FIT) : '',
       this._ids.last_session_duration && shows('time') ? this._infoItem('last_session_duration', 'mdi:timer-outline', s === null ? '—' : t.sessionDuration(hms(s)), '', t.lastSession, LAST_SESSION_FIT) : '',
-      range !== null && shows('voltage') ? this._infoItem(this._ids.last_session_min_voltage && lows[0] !== null ? 'last_session_min_voltage' : 'last_session_max_voltage', 'mdi:sine-wave', `${range}<small>V</small>`, '', t.lastSessionVoltage, LAST_SESSION_FIT) : '',
+      volts && shows('voltage') ? this._infoItem(volts.key, 'mdi:sine-wave', `${volts.range}<small>V</small>`, '', t.lastSessionVoltage, LAST_SESSION_FIT) : '',
     ].join('');
     return `<section class="sl session last" aria-label="${t.lastSession}">
       <ha-icon icon="mdi:history"></ha-icon><span class="label session-label">${t.lastSession}${when ? `<small>${when}</small>` : ''}</span><div class="info-row session-row">${items}</div>

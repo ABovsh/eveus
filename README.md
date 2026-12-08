@@ -169,7 +169,7 @@ browser or reset the app's frontend cache.
 | **Meter** | Voltage, power and current; with nothing flowing, a slim voltage row |
 | **Current slider** | Charging current |
 | **Adaptive charging** | Adaptive Mode, its voltage threshold and current cap |
-| **Session** | Session energy, cost and time; with the car unplugged, the last session |
+| **Session** | Session energy, cost and time, and on REVE_PLUS 1.0.6 and later its voltage range; with the car unplugged, the last session |
 | **Limits** | Energy, time, cost and SOC limits, **Disable all** (not on REVE) |
 | **Schedules** | Schedule 1 and Schedule 2, one row each: on/off, start → stop, current limit and, on Eveus firmware, energy limit. On REVE also their days of the week, which you can change, and the other schedules and the tariffs set in the charger's app, read-only |
 | **Charger clock** | Time Zone (its list starts with **Auto: follow Home Assistant**, the **Follow HA Time Zone** switch), the charger's time (Time Drift instead when the clock is more than 10 minutes off) and **Sync Time** |
@@ -603,7 +603,7 @@ version of each line; on older versions it may work only partly.
 REVE is a newer firmware for Eveus chargers; the device page shows it as `REVE_PLUS`. The
 integration recognizes it by itself; no setup change is needed. Everything
 above works the same, except as described here. This section describes
-REVE_PLUS 1.0.3 and later (checked on 1.0.5); for earlier versions see
+REVE_PLUS 1.0.3 and later (checked on 1.0.5 and 1.0.6rc); for earlier versions see
 [Older REVE versions](#older-reve-versions).
 
 #### Manual mode
@@ -644,7 +644,8 @@ The **Manual Mode** sensor shows the mode the charger reports, and the card show
 - **REVE Cloud** (diagnostic, disabled by default) shows whether the charger is connected to its cloud server. Its history helps diagnose connection problems. It is unavailable while readings come from `/main`.
 - During such an outage the session readings are the last ones read, for up to five minutes, and then left out; after an unplug and replug they are left out at once. Readings held this way never fill **Initial SOC** from the car or trigger the SOC limit.
 - REVE schedules have no energy limit, so **Schedule 1 Energy limit**, **Schedule 2 Energy limit** and their switches are not created.
-- **Leakage Current** on REVE_PLUS 1.0.5 with controller GRM070A-R3.05.7 shows the leakage in whole mA, as the charger's display shows it. It is for information only: no notice or colour comes from it, and the charger's own leakage protection stays the alarm. On other REVE versions it stays unavailable. **Leakage Current Peak** and **OCPP Connected** stay unavailable on REVE.
+- **Leakage Current** on REVE_PLUS 1.0.5 and 1.0.6rc with controller GRM070A-R3.05.7 shows the leakage in whole mA, as the charger's display shows it. It is for information only: no notice or colour comes from it, and the charger's own leakage protection stays the alarm. On other REVE versions it stays unavailable. **Leakage Current Peak** and **OCPP Connected** stay unavailable on REVE.
+- **Session Min Voltage** and **Session Max Voltage** (REVE_PLUS 1.0.6 and later) show the lowest and highest mains voltage of the running session, as the station measures it. They are unknown until the station has a reading. The card shows them as one range in the session row. After the connector is pulled out of the car, **Last Session Min Voltage** and **Last Session Max Voltage** show that session.
 - Four diagnostic sensors, disabled by default: **REVE Free Memory**, **REVE Min Free Memory**, **REVE Largest Free Block** and **REVE Started** (when the charger last started). Most users do not need them; enable them on the device page when you need data on why the charger hangs or restarts.
 
 #### Older REVE versions
@@ -795,6 +796,8 @@ no long-term statistics.
 | `sensor.eveus_ev_charger_counter_a_energy` | kWh | Resettable energy counter A |
 | `sensor.eveus_ev_charger_counter_b_energy` | kWh | Resettable energy counter B |
 | `sensor.eveus_ev_charger_session_cost` | UAH | Current session cost from the charger |
+| `sensor.eveus_ev_charger_session_min_voltage` | V | REVE_PLUS 1.0.6 and later: the lowest mains voltage of the current session, as the station measures it |
+| `sensor.eveus_ev_charger_session_max_voltage` | V | REVE_PLUS 1.0.6 and later: the highest mains voltage of the current session |
 | `sensor.eveus_ev_charger_counter_a_cost` | UAH | Cost accumulated on counter A |
 | `sensor.eveus_ev_charger_counter_b_cost` | UAH | Cost accumulated on counter B |
 | `sensor.eveus_ev_charger_primary_rate_cost` | ₴/kWh | Primary tariff |
