@@ -5,7 +5,9 @@
 ### ✨ New
 
 - **REVE: Session Min Voltage and Session Max Voltage.** The lowest and highest mains voltage of the running session, as the station measures it, on REVE_PLUS 1.0.6 and later. Unknown until the station has a reading; enabled by default.
+- **REVE: Session Max Box Temperature and Last Session Max Box Temperature** (diagnostic, enabled by default). The highest box temperature of the running session, on REVE_PLUS 1.0.6 and later, and of the last finished session, as the station recorded it.
 - **Card: the session shows its voltage range while the connector is in** (`223–230 V`), beside energy, cost and time, on REVE_PLUS 1.0.6 and later. With the connector pulled out, the last session's range shows as before; `session.voltage` under `hide:` hides both.
+- **Card: the session shows its highest box temperature** after the voltage range, live and for the last session; hide it with `session.temp`.
 - **REVE: Leakage Current also on REVE_PLUS 1.0.6rc** with controller GRM070A-R3.05.7.
 
 ### 🐛 Fixed

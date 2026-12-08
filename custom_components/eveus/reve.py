@@ -64,8 +64,10 @@ from .const import (
     DEVICE_STATE_COMPLETE,
     DEVICE_STATE_STANDBY,
     MAX_RATE_HUNDREDTHS,
-    MAX_VOLTAGE_V,
     MAX_VALID_SYSTEM_TIME,
+    MAX_VALID_TEMPERATURE_C,
+    MAX_VOLTAGE_V,
+    MIN_VALID_TEMPERATURE_C,
     PLUG_UNKNOWN_STATES,
     SESSION_ACTIVE_STATES,
 )
@@ -241,6 +243,10 @@ _SESSION_VOLTAGE: Final[tuple[tuple[str, str], ...]] = (
     ("minVoltageA", "session_min_voltage"),
     ("maxVoltageA", "session_max_voltage"),
 )
+# And its highest box temperature: the station calls it the relay's, and it is
+# Box Temperature's sensor (temperature1; both recorded sessions of 2026-12-04/06
+# matched it exactly).
+_SESSION_MAX_TEMP: Final = ("maxRelayTemp", "session_max_box_temperature")
 _STATION_SYSTEM_FIELDS: Final = (
     _MANUAL_CONTROL, *(field for field, _key in _STATION_SYSTEM), _UPTIME, _SERVER_CONNECTED
 )
@@ -285,7 +291,7 @@ _MEASUREMENT_FIELDS: Final = """
                 energyLimit
                 costLimit
                 timeLimit""" + "".join(
-    f"\n                {field}" for field, _key in _SESSION_VOLTAGE
+    f"\n                {field}" for field, _key in (*_SESSION_VOLTAGE, _SESSION_MAX_TEMP)
 ) + """
             }
             ocpp {
@@ -818,13 +824,18 @@ def _station_system(station: Mapping[str, Any]) -> dict[str, Any]:
     server = station.get(_SERVER_CONNECTED)
     if isinstance(server, bool):
         system["server_connected"] = server
-    system.update(_session_voltage(station))
+    system.update(_session_extremes(station))
     return system
 
 
-def _session_voltage(station: Mapping[str, Any]) -> dict[str, int | None]:
-    """REVE_PLUS 1.0.6's running-session voltages, by key, for the fields the
-    station reported; None where it has no reading yet (0) or a placeholder."""
+def _session_extremes(station: Mapping[str, Any]) -> dict[str, int | None]:
+    """REVE_PLUS 1.0.6's running-session voltages and highest box temperature,
+    by key, for the fields the station reported; None where it has no reading
+    yet or a placeholder.
+
+    A voltage of 0 is "not measured yet". 0 °C is a real reading, so the
+    temperature counts only once the station has a voltage for the session.
+    """
     session = station.get("session")
     if not isinstance(session, Mapping):
         return {}
@@ -832,6 +843,10 @@ def _session_voltage(station: Mapping[str, Any]) -> dict[str, int | None]:
     low, high = volts.get("session_min_voltage"), volts.get("session_max_voltage")
     if low is not None and high is not None and low > high:
         volts = dict.fromkeys(volts)
+    field, key = _SESSION_MAX_TEMP
+    if field in session:
+        measured = _plausible_volts(session.get("minVoltageA")) or _plausible_volts(session.get("maxVoltageA"))
+        volts[key] = _plausible_celsius(session[field]) if measured else None
     return volts
 
 
@@ -840,12 +855,12 @@ def _session_voltage(station: Mapping[str, Any]) -> dict[str, int | None]:
 # hold 999/0 placeholders). A fixed document, like every other one here.
 LAST_SESSION_QUERY: Final = """query ListSessions($limit: Int, $offset: Int) {
         listSessions(limit: $limit, offset: $offset) {
-            items { stopAt minVoltageA maxVoltageA }
+            items { stopAt minVoltageA maxVoltageA maxRelayTemp }
         }
     }"""
 
 
-NO_SESSION: Final[dict[str, Any]] = {"min": None, "max": None, "stop_at": None}
+NO_SESSION: Final[dict[str, Any]] = {"min": None, "max": None, "max_temp": None, "stop_at": None}
 
 
 def _plausible_volts(value: Any) -> int | None:
@@ -853,6 +868,15 @@ def _plausible_volts(value: Any) -> int | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     if not 0 < value <= MAX_VOLTAGE_V:
+        return None
+    return round(value)
+
+
+def _plausible_celsius(value: Any) -> int | None:
+    """A whole-degree temperature, or None for junk or one out of range."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not MIN_VALID_TEMPERATURE_C <= value <= MAX_VALID_TEMPERATURE_C:
         return None
     return round(value)
 
@@ -871,7 +895,7 @@ def parse_last_session_voltage(items: Any) -> dict[str, Any] | None:
     high = _plausible_volts(item.get("maxVoltageA"))
     if low is not None and high is not None and low > high:
         low = high = None
-    return {"min": low, "max": high, "stop_at": stop_at}
+    return {"min": low, "max": high, "max_temp": _plausible_celsius(item.get("maxRelayTemp")), "stop_at": stop_at}
 
 
 def _is_no_sensor_reading(value: Any) -> bool:

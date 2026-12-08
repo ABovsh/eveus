@@ -84,6 +84,7 @@ const TO_CELSIUS = {'°C': (v) => v, '°F': (v) => (v - 32) * 5 / 9, K: (v) => v
 const NATIVE_UNITS = {
   box_temperature: '°C', plug_temperature: '°C', leakage_current: 'mA',
   voltage: 'V', last_session_min_voltage: 'V', last_session_max_voltage: 'V', session_min_voltage: 'V', session_max_voltage: 'V',
+  session_max_box_temperature: '°C', last_session_max_box_temperature: '°C',
   power: 'W', current: 'A', charging_current: 'A', adaptive_current_limit: 'A',
   schedule_1_current_limit: 'A', schedule_2_current_limit: 'A',
   session_energy: 'kWh', total_energy: 'kWh', counter_a_energy: 'kWh', counter_b_energy: 'kWh',
@@ -189,7 +190,7 @@ const I18N = {
     capCurrent: 'current limit', capEnergy: 'energy limit',
     zone: 'Time zone', clock: 'Charger clock', drift: 'Clock drift: charger clock minus Home Assistant', sync: 'Sync', synced: 'Sent',
     syncTitle: 'Sync time: set the charger clock from Home Assistant', units: {s: 's', min: 'min', h: 'h'},
-    lastSession: 'Last session', lastSessionVoltage: 'Last session: lowest–highest voltage', sessionVoltage: 'Session: lowest–highest voltage', rateNames: {'Primary Rate': 'Primary rate'},
+    lastSession: 'Last session', lastSessionVoltage: 'Last session: lowest–highest voltage', sessionVoltage: 'Session: lowest–highest voltage', sessionMaxTemp: 'Session: highest box temperature', lastSessionMaxTemp: 'Last session: highest box temperature', rateNames: {'Primary Rate': 'Primary rate'},
     faultLabels: {plug_temperature: 'plug', box_temperature: 'box', voltage: 'mains', leakage_current: 'leakage', current: 'current'},
     faultLimit: 'limit',
     faultHints: {cool: 'wait for it to cool', voltage: 'wait for the mains voltage to return to normal',
@@ -261,7 +262,7 @@ const I18N = {
     capCurrent: 'ліміт струму', capEnergy: 'ліміт енергії',
     zone: 'Часовий пояс', clock: 'Годинник станції', drift: 'Зміщення часу: годинник станції мінус Home Assistant', sync: 'Синхр.', synced: 'Надіслано',
     syncTitle: 'Синхронізувати час: виставити годинник станції за Home Assistant', units: {s: 'с', min: 'хв', h: 'год'},
-    lastSession: 'Остання сесія', lastSessionVoltage: 'Остання сесія: мін.–макс. напруга', sessionVoltage: 'Сесія: мін.–макс. напруга', rateNames: {'Primary Rate': 'Основний тариф', 'Rate 2': 'Тариф 2', 'Rate 3': 'Тариф 3'},
+    lastSession: 'Остання сесія', lastSessionVoltage: 'Остання сесія: мін.–макс. напруга', sessionVoltage: 'Сесія: мін.–макс. напруга', sessionMaxTemp: 'Сесія: макс. температура корпусу', lastSessionMaxTemp: 'Остання сесія: макс. температура корпусу', rateNames: {'Primary Rate': 'Основний тариф', 'Rate 2': 'Тариф 2', 'Rate 3': 'Тариф 3'},
     faultLabels: {plug_temperature: 'конектор', box_temperature: 'корпус', voltage: 'мережа', leakage_current: 'витік', current: 'струм'},
     faultLimit: 'поріг',
     faultHints: {cool: 'зачекайте, поки охолоне', voltage: 'зачекайте, поки напруга мережі повернеться в норму',
@@ -322,7 +323,7 @@ const LEGACY_LAYOUTS = {
 // What each section is made of. `hide: [section.item]` drops an item; the ids are part of saved configs.
 const ITEMS = {
   status: ['power'], actions: ['ocpp', 'one_charge', 'stop'], advanced_controls: ['initial', 'target', 'capacity', 'loss'],
-  basic_info: ['voltage', 'power', 'current'], session: ['energy', 'cost', 'time', 'rate', 'voltage'], limits: ['soc', 'energy', 'time', 'cost'],
+  basic_info: ['voltage', 'power', 'current'], session: ['energy', 'cost', 'time', 'rate', 'voltage', 'temp'], limits: ['soc', 'energy', 'time', 'cost'],
   schedules: ['schedule_1', 'schedule_2', 'days', 'more', 'rates'], time: ['zone', 'drift', 'sync'], history: ['month', 'total', 'counter_a', 'counter_b'],
   safety: ['box', 'plug', 'ground', 'leak', 'connection', 'socket'],
 };
@@ -341,10 +342,10 @@ const moved = (node) => node.nodeType === 1 && [...node.querySelectorAll('input,
   el.tagName === 'SELECT' ? [...el.options].some((o) => o.selected !== o.defaultSelected) : el.value !== el.defaultValue);
 const sectionsOf = (config) => config.sections ?? LEGACY_LAYOUTS[config.layout] ?? SECTIONS;
 const sizesOf = (section) => [...(FOLDABLE.includes(section) ? ['small'] : []), 'normal', ...(LARGE.has(section) ? ['large'] : [])];
-// Items the live row draws only where the charger reports them (REVE 1.0.6 session voltages):
-// Large is about the live row, so they count against it only when drawn there.
-const LIVE_WHEN_REPORTED = new Set(['session.voltage']);
-const largeFits = (config, section, reported = false) => (ITEMS[section] || []).filter((i) => (reported || !LIVE_WHEN_REPORTED.has(`${section}.${i}`)) && !config.hide?.includes(`${section}.${i}`)).length <= LARGE_MAX_ITEMS;
+// Items the live row draws only where the charger reports them (REVE 1.0.6 session voltages
+// and temperature): Large is about the live row, so they count against it only when drawn there.
+const LIVE_WHEN_REPORTED = new Set(['session.voltage', 'session.temp']);
+const largeFits = (config, section, reported = new Set()) => (ITEMS[section] || []).filter((i) => (reported.has(i) || !LIVE_WHEN_REPORTED.has(`${section}.${i}`)) && !config.hide?.includes(`${section}.${i}`)).length <= LARGE_MAX_ITEMS;
 // Editor words: what each section shows, in words a first-time user recognises.
 const EDITOR_I18N = {
   en: {
@@ -360,7 +361,7 @@ const EDITOR_I18N = {
       status: {power: 'Power · current'}, actions: {ocpp: 'OCPP', one_charge: 'One charge', stop: 'Stop'},
       advanced_controls: {initial: 'Initial', target: 'Target', capacity: 'Capacity', loss: 'Loss'},
       basic_info: {voltage: 'Voltage', power: 'Power', current: 'Current'},
-      session: {energy: 'Energy', cost: 'Cost', time: 'Time', rate: 'Rate', voltage: 'Voltage range (REVE)'}, limits: {soc: 'SOC', energy: 'Energy', time: 'Time', cost: 'Cost'},
+      session: {energy: 'Energy', cost: 'Cost', time: 'Time', rate: 'Rate', voltage: 'Voltage range (REVE)', temp: 'Max box temperature (REVE)'}, limits: {soc: 'SOC', energy: 'Energy', time: 'Time', cost: 'Cost'},
       schedules: {schedule_1: 'Schedule 1', schedule_2: 'Schedule 2', days: 'Days (REVE)', more: 'Schedules 3–8 (REVE)', rates: 'Tariffs (REVE)'}, time: {zone: 'Time zone', drift: 'Clock or drift', sync: 'Sync'},
       history: {month: 'This month', total: 'Total', counter_a: 'Counter A', counter_b: 'Counter B'},
       safety: {box: 'Box', plug: 'Plug', ground: 'Ground', leak: 'Leakage', connection: 'Connection', socket: 'Socket 16 A'},
@@ -386,7 +387,7 @@ const EDITOR_I18N = {
       status: {power: 'Потужність · струм'}, actions: {ocpp: 'OCPP', one_charge: 'Один заряд', stop: 'Стоп'},
       advanced_controls: {initial: 'Початковий', target: 'Ціль', capacity: 'Ємність', loss: 'Втрати'},
       basic_info: {voltage: 'Напруга', power: 'Потужність', current: 'Струм'},
-      session: {energy: 'Енергія', cost: 'Вартість', time: 'Час', rate: 'Тариф', voltage: 'Діапазон напруги (REVE)'}, limits: {soc: 'SOC', energy: 'Енергія', time: 'Час', cost: 'Вартість'},
+      session: {energy: 'Енергія', cost: 'Вартість', time: 'Час', rate: 'Тариф', voltage: 'Діапазон напруги (REVE)', temp: 'Макс. температура корпусу (REVE)'}, limits: {soc: 'SOC', energy: 'Енергія', time: 'Час', cost: 'Вартість'},
       schedules: {schedule_1: 'Розклад 1', schedule_2: 'Розклад 2', days: 'Дні (REVE)', more: 'Розклади 3–8 (REVE)', rates: 'Тарифи (REVE)'}, time: {zone: 'Часовий пояс', drift: 'Час або зміщення', sync: 'Синхронізація'},
       history: {month: 'Цей місяць', total: 'Загалом', counter_a: 'Лічильник A', counter_b: 'Лічильник B'},
       safety: {box: 'Корпус', plug: 'Конектор', ground: 'Заземлення', leak: 'Витік', connection: "Зв'язок", socket: 'Розетка 16 А'},
@@ -1196,6 +1197,7 @@ class EveusCard extends HTMLElement {
       this._ids.session_cost && shows('cost') ? this._infoItem('session_cost', 'mdi:cash', c === null ? '—' : money(this._int(c), this._state('session_cost')?.attributes?.unit_of_measurement), '', t.sessionCost, true) : '',
       this._ids.session_time && shows('time') ? this._infoItem('session_time', 'mdi:timer-outline', time ?? '—', '', t.sessionTime, true) : '',
       volts && shows('voltage') ? this._infoItem(volts.key, 'mdi:sine-wave', `${volts.range}<small>V</small>`, '', t.sessionVoltage, true) : '',
+      on ? this._tempItem('session_max_box_temperature', t.sessionMaxTemp, true) : '',
     ].join('');
     return `<section class="${['sl', 'session', on ? '' : 'off'].filter(Boolean).join(' ')}" aria-label="${t.aria.session}">
       <ha-icon icon="mdi:counter"></ha-icon><span class="label session-label">${label}</span><div class="info-row session-row">${items}</div>
@@ -2060,7 +2062,7 @@ class EveusCard extends HTMLElement {
     const size = this._config.size?.[section];
     if (!FOLDABLE.includes(section) || (size ? size !== 'small' : !this._folding)) {
       const html = this[`_${section}Section`]();
-      return size === 'large' && largeFits(this._config, section, section === 'session' && this._liveVoltage) ? this._large(html) : html;
+      return size === 'large' && largeFits(this._config, section, section === 'session' ? this._liveReported : undefined) ? this._large(html) : html;
     }
     const open = this._open.has(section) || (section === 'history' && !!this._resetAsk);
     // Limits and Adaptive already have a head row: it is the fold's head too.
@@ -2134,8 +2136,16 @@ class EveusCard extends HTMLElement {
     if (!volts.length) return null;
     return {key: low !== null ? lowKey : highKey, range: volts.length === 2 && volts[0] !== volts[1] ? `${volts[0]}–${volts[1]}` : String(volts[0])};
   }
-  // The charger reports the running session's voltages (REVE 1.0.6): the live row may draw them.
-  get _liveVoltage() { return !!(this._ids?.session_min_voltage || this._ids?.session_max_voltage); }
+  // What the charger reports of the running session's extremes (REVE 1.0.6): the live row may draw them.
+  get _liveReported() {
+    const ids = this._ids || {};
+    return new Set([...(ids.session_min_voltage || ids.session_max_voltage ? ['voltage'] : []), ...(ids.session_max_box_temperature ? ['temp'] : [])]);
+  }
+  // A whole-degree temperature tile, or '' when unknown or hidden.
+  _tempItem(key, title, fit) {
+    const v = this._ids?.[key] && this._shows('session', 'temp') ? this._num(key) : null;
+    return v === null ? '' : this._infoItem(key, 'mdi:thermometer-high', `${Math.round(v)}<small>°C</small>`, '', title, fit);
+  }
   _lastSession() {
     const t = this._t;
     const e = this._ids.last_session_energy ? this._num('last_session_energy') : null;
@@ -2150,6 +2160,7 @@ class EveusCard extends HTMLElement {
       this._ids.last_session_cost && shows('cost') ? this._infoItem('last_session_cost', 'mdi:cash', c === null ? '—' : money(this._int(c), this._state('last_session_cost')?.attributes?.unit_of_measurement), '', t.lastSession, LAST_SESSION_FIT) : '',
       this._ids.last_session_duration && shows('time') ? this._infoItem('last_session_duration', 'mdi:timer-outline', s === null ? '—' : t.sessionDuration(hms(s)), '', t.lastSession, LAST_SESSION_FIT) : '',
       volts && shows('voltage') ? this._infoItem(volts.key, 'mdi:sine-wave', `${volts.range}<small>V</small>`, '', t.lastSessionVoltage, LAST_SESSION_FIT) : '',
+      this._tempItem('last_session_max_box_temperature', t.lastSessionMaxTemp, LAST_SESSION_FIT),
     ].join('');
     return `<section class="sl session last" aria-label="${t.lastSession}">
       <ha-icon icon="mdi:history"></ha-icon><span class="label session-label">${t.lastSession}${when ? `<small>${when}</small>` : ''}</span><div class="info-row session-row">${items}</div>

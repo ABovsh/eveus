@@ -3044,6 +3044,34 @@ test('size: with a live voltage range, Large counts it as an item',()=>{
   assert.match(two,/class="sl session big"/);assert.match(two,/>223–230<small>V/);
 });
 
+// ---- REVE: the session's highest box temperature, one tile after the voltage range.
+const liveTemp={session_max_box_temperature:['sensor.stemp',23,{unit_of_measurement:'°C'}]};
+const lastTemp={last_session_max_box_temperature:['sensor.ltemp',20,{unit_of_measurement:'°C'}]};
+test('the live session shows its highest box temperature after the voltage range',()=>{
+  const x=setupAll({sections:['session'],over:{...liveVolts,...liveTemp}}).html();
+  assert.match(x,/data-more-info="session_min_voltage"[^]*data-more-info="session_max_box_temperature"[^>]*title="Session: highest box temperature — [^]*>23<small>°C<\/small>/);
+  const uk=setupAll({sections:['session'],language:'uk',over:liveTemp}).html();
+  assert.match(uk,/title="Сесія: макс. температура корпусу — /);
+  const zero=setupAll({sections:['session'],over:{session_max_box_temperature:['sensor.stemp',0,{unit_of_measurement:'°C'}]}}).html();
+  assert.match(zero,/>0<small>°C<\/small>/,'0 °C is a reading');
+});
+test('the temperature tile: unknown, hidden, unplugged',()=>{
+  assert.doesNotMatch(setupAll({sections:['session'],over:{session_max_box_temperature:['sensor.stemp','unknown']}}).html(),/session_max_box_temperature/);
+  assert.doesNotMatch(setupAll({sections:['session'],hide:['session.temp'],over:liveTemp}).html(),/session_max_box_temperature/);
+  const out=setupAll({sections:['session'],charging:false,over:{...unplugged,...voltages,...lastTemp,...liveTemp}}).html();
+  assert.match(out,/data-more-info="last_session_min_voltage"[^]*data-more-info="last_session_max_box_temperature"[^>]*title="Last session: highest box temperature — [^]*>20<small>°C<\/small>/);
+  assert.doesNotMatch(out,/data-more-info="session_max_box_temperature"/);
+  assert.doesNotMatch(setupAll({sections:['session'],charging:false,hide:['session.temp'],over:{...unplugged,...lastTemp}}).html(),/last_session_max_box_temperature/);
+});
+test('size: the temperature counts against Large only where the charger reports it live',()=>{
+  const classic=setupAll({sections:['session'],hide:['session.time','session.rate'],size:{session:'large'}}).html();
+  assert.match(classic,/class="sl session big"/);
+  const three=setupAll({sections:['session'],hide:['session.time','session.rate','session.voltage'],size:{session:'large'},over:liveTemp}).html();
+  assert.doesNotMatch(three,/ big"/);
+  const two=setupAll({sections:['session'],hide:['session.time','session.rate','session.cost','session.voltage'],size:{session:'large'},over:liveTemp}).html();
+  assert.match(two,/class="sl session big"/);assert.match(two,/>23<small>°C/);
+});
+
 test('whole energy and cost readouts keep the original measurements for More Info',()=>{
   for (const language of ['en','uk']) {
     const live=setupAll({sections:['session','advanced_info'],language,over:{

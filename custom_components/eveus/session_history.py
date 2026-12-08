@@ -52,6 +52,8 @@ class _LastSessionSensorBase(EveusSensorBase):
     # restored value outside [0, _max_value] is corrupt and must not latch into
     # this sensor's persistent state.
     _max_value: float = 0.0
+    # Lower bound of the same check; below zero only for a temperature.
+    _min_value: float = 0.0
     # Converts a restored state from the unit it was shown in; None when the
     # unit cannot be changed (cost).
     _converter: type[BaseUnitConverter] | None = None
@@ -91,7 +93,7 @@ class _LastSessionSensorBase(EveusSensorBase):
             return
         # float("inf")/"nan" parse without raising; bound like the event path so
         # a corrupt stored state can't resurrect an out-of-domain value.
-        if not math.isfinite(restored) or not 0 <= restored <= self._max_value:
+        if not math.isfinite(restored) or not self._min_value <= restored <= self._max_value:
             return
         self._attr_native_value = restored
         for attr in ("reason", "finished_at"):

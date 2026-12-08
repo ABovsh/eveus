@@ -169,7 +169,7 @@ browser or reset the app's frontend cache.
 | **Meter** | Voltage, power and current; with nothing flowing, a slim voltage row |
 | **Current slider** | Charging current |
 | **Adaptive charging** | Adaptive Mode, its voltage threshold and current cap |
-| **Session** | Session energy, cost and time, and on REVE_PLUS 1.0.6 and later its voltage range; with the car unplugged, the last session |
+| **Session** | Session energy, cost and time, and on REVE its voltage range and highest box temperature; with the car unplugged, the last session |
 | **Limits** | Energy, time, cost and SOC limits, **Disable all** (not on REVE) |
 | **Schedules** | Schedule 1 and Schedule 2, one row each: on/off, start → stop, current limit and, on Eveus firmware, energy limit. On REVE also their days of the week, which you can change, and the other schedules and the tariffs set in the charger's app, read-only |
 | **Charger clock** | Time Zone (its list starts with **Auto: follow Home Assistant**, the **Follow HA Time Zone** switch), the charger's time (Time Drift instead when the clock is more than 10 minutes off) and **Sync Time** |
@@ -646,6 +646,7 @@ The **Manual Mode** sensor shows the mode the charger reports, and the card show
 - REVE schedules have no energy limit, so **Schedule 1 Energy limit**, **Schedule 2 Energy limit** and their switches are not created.
 - **Leakage Current** on REVE_PLUS 1.0.5 and 1.0.6rc with controller GRM070A-R3.05.7 shows the leakage in whole mA, as the charger's display shows it. It is for information only: no notice or colour comes from it, and the charger's own leakage protection stays the alarm. On other REVE versions it stays unavailable. **Leakage Current Peak** and **OCPP Connected** stay unavailable on REVE.
 - **Session Min Voltage** and **Session Max Voltage** (REVE_PLUS 1.0.6 and later) show the lowest and highest mains voltage of the running session, as the station measures it. They are unknown until the station has a reading. The card shows them as one range in the session row. After the connector is pulled out of the car, **Last Session Min Voltage** and **Last Session Max Voltage** show that session.
+- **Session Max Box Temperature** (REVE_PLUS 1.0.6 and later) and **Last Session Max Box Temperature** (diagnostic) show the highest box temperature of the running session and of the last finished one, as the station measures it. The card shows them after the voltage range.
 - Four diagnostic sensors, disabled by default: **REVE Free Memory**, **REVE Min Free Memory**, **REVE Largest Free Block** and **REVE Started** (when the charger last started). Most users do not need them; enable them on the device page when you need data on why the charger hangs or restarts.
 
 #### Older REVE versions
@@ -798,6 +799,7 @@ no long-term statistics.
 | `sensor.eveus_ev_charger_session_cost` | UAH | Current session cost from the charger |
 | `sensor.eveus_ev_charger_session_min_voltage` | V | REVE_PLUS 1.0.6 and later: the lowest mains voltage of the current session, as the station measures it |
 | `sensor.eveus_ev_charger_session_max_voltage` | V | REVE_PLUS 1.0.6 and later: the highest mains voltage of the current session |
+| `sensor.eveus_ev_charger_session_max_box_temperature` | °C | REVE_PLUS 1.0.6 and later: the highest box temperature of the current session |
 | `sensor.eveus_ev_charger_counter_a_cost` | UAH | Cost accumulated on counter A |
 | `sensor.eveus_ev_charger_counter_b_cost` | UAH | Cost accumulated on counter B |
 | `sensor.eveus_ev_charger_primary_rate_cost` | ₴/kWh | Primary tariff |
@@ -811,6 +813,7 @@ no long-term statistics.
 | `sensor.eveus_ev_charger_last_session_duration` | s | Duration of the most recently finished session. Home Assistant's own cards show seconds as a number; set the entity's unit to hours (h) in its settings to see `1h 36m`. The Eveus card reads any unit |
 | `sensor.eveus_ev_charger_last_session_min_voltage` | V | REVE only: the lowest mains voltage of the most recently finished session, as the station recorded it |
 | `sensor.eveus_ev_charger_last_session_max_voltage` | V | REVE only: the highest mains voltage of that session |
+| `sensor.eveus_ev_charger_last_session_max_box_temperature` | °C | REVE only: the highest box temperature of that session |
 
 Each Last Session sensor is populated when a session finishes and carries `reason` and `finished_at` attributes. The two voltage sensors are read from the REVE station itself when the integration starts and after each session ends, and carry `finished_at` only.
 
