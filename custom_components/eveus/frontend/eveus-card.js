@@ -2968,10 +2968,10 @@ const ADVANCED_SECTIONS = ['advanced_info', 'advanced_controls'];
 class EveusCardEditor extends HTMLElement {
   setConfig(config) {
     this._config = {...config, sections: [...sectionsOf(config)]};
-    this._resolve();
+    void this._resolve();
     this._render();
   }
-  set hass(hass) { this._hass = hass; this._resolve(); this._render(); }
+  set hass(hass) { this._hass = hass; void this._resolve(); this._render(); }
 
   async _resolve() {
     const deviceId = this._config?.device_id || null;
@@ -3153,7 +3153,7 @@ class EveusCardEditor extends HTMLElement {
         // On by default: only Off is written.
         if (adapt === false) next.adapt = false; else delete next.adapt;
         this._config = next;
-        this._resolve();
+        void this._resolve();
         this._render();
         this.dispatchEvent(new CustomEvent('config-changed', {detail: {config: next}, bubbles: true, composed: true}));
       });
