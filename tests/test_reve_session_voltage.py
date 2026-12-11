@@ -156,3 +156,11 @@ def test_their_names_are_checked_for_translations() -> None:
     from custom_components.eveus import reve_sensors
 
     assert {"Session Min Voltage", "Session Max Voltage"} <= set(reve_sensors.STATION_SENSOR_NAMES)
+
+
+def test_equal_extremes_are_a_reading(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The first sample of a session is both its lowest and its highest."""
+    charger, updater = _known(monkeypatch)
+    sensors = _session_sensors(updater)
+    _poll(updater, charger, sensors, minVoltageA=225, maxVoltageA=225)
+    assert [e.native_value for e in sensors.values()] == [225, 225]

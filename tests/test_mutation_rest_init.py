@@ -51,8 +51,11 @@ def _finish(
     monkeypatch.setattr(
         eveus.ir,
         "async_get",
-        lambda hass: SimpleNamespace(
+        # Only this hass and this integration's domain own the notices.
+        lambda seen: SimpleNamespace(
             async_get_issue=lambda domain, issue_id: (issues or {}).get(issue_id)
+            if seen is hass and domain == eveus.DOMAIN
+            else None
         ),
     )
 

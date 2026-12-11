@@ -196,3 +196,23 @@ def test_the_names_are_checked_for_translations() -> None:
     assert {"Session Max Box Temperature", "Last Session Max Box Temperature"} <= set(
         reve_sensors.STATION_SENSOR_NAMES
     )
+
+
+@pytest.mark.parametrize("volts", [{"minVoltageA": 223, "maxVoltageA": 0}, {"minVoltageA": 0, "maxVoltageA": 230}])
+def test_either_voltage_alone_says_the_session_is_measured(
+    monkeypatch: pytest.MonkeyPatch, volts: dict[str, int]
+) -> None:
+    charger, updater = _known(monkeypatch)
+    sensors = _live(updater)
+    _poll(updater, charger, sensors, maxRelayTemp=23, **volts)
+    assert sensors["session_max_box_temperature"].native_value == 23
+
+
+def test_every_session_sensor_belongs_to_its_charger(monkeypatch: pytest.MonkeyPatch) -> None:
+    from custom_components.eveus import reve_sensors
+
+    _, updater = _known(monkeypatch)
+    second = reve_sensors.create_reve_session_sensors(updater, 2)
+    assert [e.unique_id.startswith("eveus2_") for e in second] == [True] * len(second)
+    alone = reve_sensors.ReveSessionTemperatureSensor(updater)
+    assert alone.unique_id == "eveus_session_max_box_temperature"

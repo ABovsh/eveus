@@ -10,6 +10,8 @@ from copy import deepcopy
 
 import pytest
 from homeassistant.helpers import issue_registry as ir
+from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMockResponse
+from yarl import URL
 
 from custom_components.eveus import issues, reve
 from custom_components.eveus.const import CLOCK_DRIFT_TRIGGER_POLLS, CLOCK_DRIFT_CLEAR_POLLS, DOMAIN
@@ -72,7 +74,10 @@ async def test_an_ignored_reve_fields_notice_stays_ignored_across_a_reload(hass,
     if main_answers:
         aioclient_mock.clear_requests()
         aioclient_mock.post(f"http://{HOST}/main", json=REVE_MAIN)
-        response = aioclient_mock.request("post", f"http://{HOST}/graphql", json=_graphql_missing("RSSI"))
+        # Built here, not taken from request(): HA 2025.1's mocker returns None.
+        response = AiohttpClientMockResponse(
+            "post", URL(f"http://{HOST}/graphql"), json=_graphql_missing("RSSI")
+        )
 
         async def timeout_once(method, url, data):
             nonlocal attempts
@@ -81,7 +86,7 @@ async def test_an_ignored_reve_fields_notice_stays_ignored_across_a_reload(hass,
                 raise asyncio.TimeoutError()
             return response
 
-        response.side_effect = timeout_once
+        aioclient_mock.post(f"http://{HOST}/graphql", side_effect=timeout_once)
     else:
         _replies(aioclient_mock)
     assert await hass.config_entries.async_reload(entry.entry_id)

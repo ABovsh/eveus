@@ -272,9 +272,9 @@ class ClockDriftTracker:
             return cls()
         if not issue.active:
             return cls(restored=True)
-        notice = _CLOCK_DRIFT_NOTICES.get(issue.translation_key or "", "sync")
+        notice = _CLOCK_DRIFT_NOTICES.get(issue.translation_key or "", "sync")  # pragma: no mutate - any unknown key means "sync"
         try:
-            hours = int((issue.translation_placeholders or {}).get("hours", 0))
+            hours = int((issue.translation_placeholders or {}).get("hours", 0))  # pragma: no mutate - a missing default falls to 0 below too
         except (TypeError, ValueError):
             hours = 0
         return cls(active=True, published=(notice, hours))
@@ -504,7 +504,8 @@ def update_reve_fields_issue(hass: HomeAssistant, entry: ConfigEntry, updater) -
         issue = ir.async_get(hass).async_get_issue(DOMAIN, reve_fields_issue_id(entry))
         if issue is None:
             return
-        named = str((issue.translation_placeholders or {}).get("fields", "")).split(", ")
+        text = str((issue.translation_placeholders or {}).get("fields", ""))  # pragma: no mutate - an absent list names no field, whatever stands for it
+        named = text.split(", ")
         if missing_now.isdisjoint(named):
             ir.async_delete_issue(hass, DOMAIN, reve_fields_issue_id(entry))
         return

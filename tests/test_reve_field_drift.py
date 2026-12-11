@@ -213,6 +213,17 @@ def test_a_named_field_missing_for_fewer_reads_than_the_debounce_leaves_the_noti
     assert not created and not deleted
 
 
+def test_the_first_of_several_named_fields_still_missing_leaves_the_notice(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    created, deleted = _registry(monkeypatch, "RSSI, measurements.powerMeasurement")
+    entry = type("E", (), {"entry_id": "abc"})()
+
+    update_reve_fields_issue(object(), entry, _Updater((), missing_now=frozenset({"RSSI"})))
+
+    assert not created and not deleted
+
+
 def test_only_another_field_missing_clears_the_notice(monkeypatch: pytest.MonkeyPatch) -> None:
     """Its own notice, once debounced, must not inherit the old Ignore."""
     created, deleted = _registry(monkeypatch, "RSSI")
