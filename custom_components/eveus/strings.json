@@ -303,6 +303,18 @@
       "last_session_max_voltage": {
         "name": "Last Session Max Voltage"
       },
+      "session_min_voltage": {
+        "name": "Session Min Voltage"
+      },
+      "session_max_voltage": {
+        "name": "Session Max Voltage"
+      },
+      "session_max_box_temperature": {
+        "name": "Session Max Box Temperature"
+      },
+      "last_session_max_box_temperature": {
+        "name": "Last Session Max Box Temperature"
+      },
       "reve_free_memory": {
         "name": "REVE Free Memory"
       },

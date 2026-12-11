@@ -22,7 +22,7 @@ from .conftest import _entry, _setup
 
 pytestmark = pytest.mark.usefixtures("enable_custom_integrations")
 
-HOST = "192.168.1.62"  # NOSONAR(python:S1313) - RFC 1918 test fixture
+HOST = "10.0.0.62"  # NOSONAR(python:S1313) - RFC 1918 test fixture
 _FIXTURES = Path(__file__).parent.parent / "tests" / "fixtures"
 REVE_MAIN = json.loads((_FIXTURES / "reve_main_response.json").read_text(encoding="utf-8"))
 REVE_EXTRAS = json.loads((_FIXTURES / "reve_graphql_extras.json").read_text(encoding="utf-8"))

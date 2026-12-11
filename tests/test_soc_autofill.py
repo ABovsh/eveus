@@ -402,11 +402,11 @@ def test_reconfigure_keeps_the_chosen_car_sensor() -> None:
     from custom_components.eveus.config_flow import _merge_entry_data
 
     existing = {
-        "host": "192.168.1.50",
+        "host": "10.0.0.50",
         "username": "eveus",
         CONF_EXTERNAL_SOC_ENTITY: CAR_SOC,
     }
-    incoming = {"host": "192.168.1.77", "username": "eveus", "password": "pw"}
+    incoming = {"host": "10.0.0.77", "username": "eveus", "password": "pw"}
 
     merged = _merge_entry_data(existing, incoming)
 

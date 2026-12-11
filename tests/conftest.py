@@ -11,8 +11,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-TEST_HOST = "192.168.1.50"  # NOSONAR(python:S1313) - RFC 1918 LAN address, test fixture only
-TEST_HOST_ALT = "192.168.1.55"  # NOSONAR(python:S1313) - RFC 1918 LAN address, test fixture only
+TEST_HOST = "10.0.0.50"  # NOSONAR(python:S1313) - RFC 1918 LAN address, test fixture only
+TEST_HOST_ALT = "10.0.0.55"  # NOSONAR(python:S1313) - RFC 1918 LAN address, test fixture only
 TEST_BASE_URL = f"http://{TEST_HOST}"  # NOSONAR(python:S5332) - HTTP required by charger firmware; test fixture only
 TEST_BASE_URL_ALT = f"http://{TEST_HOST_ALT}"  # NOSONAR(python:S5332) - HTTP required by charger firmware; test fixture only
 TEST_USERNAME = "test_user"  # NOSONAR(python:S2068) - test fixture, not a real credential

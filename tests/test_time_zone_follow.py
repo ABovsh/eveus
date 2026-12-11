@@ -197,7 +197,7 @@ class _Entry:
 
 
 class _Updater(OutageClock):
-    host = "192.168.3.39"
+    host = "10.0.0.39"
 
     def __init__(self, charger_zone: int | None, *, available: bool = True, send=None) -> None:
         self.available = available
@@ -423,7 +423,7 @@ class _ConfigEntries:
 def _switch(*, follow: bool = False, available: bool = True):
     updater = _Updater(2, available=available)
     entry = _Entry(follow=follow)
-    entry.data["host"] = "192.168.3.39"
+    entry.data["host"] = "10.0.0.39"
     hass = SimpleNamespace(config_entries=_ConfigEntries())
     switch = EveusFollowTimeZoneSwitch(updater, entry, 1)
     switch.hass = hass
@@ -486,7 +486,7 @@ def test_turning_on_stores_the_choice_without_reloading() -> None:
     asyncio.run(switch.async_turn_on())
 
     assert entry.data[CONF_FOLLOW_HA_TIME_ZONE] is True
-    assert entry.data["host"] == "192.168.3.39"
+    assert entry.data["host"] == "10.0.0.39"
     assert switch.is_on is True
     assert hass.config_entries.reloads == []
 
@@ -497,7 +497,7 @@ def test_turning_off_removes_the_key_and_keeps_the_rest() -> None:
     asyncio.run(switch.async_turn_off())
 
     assert CONF_FOLLOW_HA_TIME_ZONE not in entry.data
-    assert entry.data["host"] == "192.168.3.39"
+    assert entry.data["host"] == "10.0.0.39"
     assert switch.is_on is False
     assert hass.config_entries.reloads == []
 
@@ -505,11 +505,11 @@ def test_turning_off_removes_the_key_and_keeps_the_rest() -> None:
 def test_toggling_rebases_on_the_live_entry_data() -> None:
     """A reconfigure finishing meanwhile must not be rolled back."""
     switch, entry, _ = _switch()
-    entry.data = {**entry.data, "host": "192.168.3.99"}
+    entry.data = {**entry.data, "host": "10.0.0.99"}
 
     asyncio.run(switch.async_turn_on())
 
-    assert entry.data["host"] == "192.168.3.99"
+    assert entry.data["host"] == "10.0.0.99"
 
 
 def test_the_switch_publishes_its_new_state() -> None:
@@ -528,7 +528,7 @@ def test_the_switch_publishes_its_new_state() -> None:
 def _select(*, follow: bool):
     updater = _Updater(3)
     updater.config_entry = None
-    updater.host = "192.168.3.39"
+    updater.host = "10.0.0.39"
     updater.snapshot = _poll(3)
     updater.async_add_listener = lambda *a, **k: (lambda: None)
     select = select_module.EveusTimeZoneSelect(updater, 1, _Entry(follow=follow))

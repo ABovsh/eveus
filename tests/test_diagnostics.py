@@ -728,7 +728,7 @@ def test_a_known_main_field_with_a_nested_value_reports_only_its_type() -> None:
 
 @pytest.mark.parametrize(
     "name",
-    ["192.168.1.77", "SN20240912345", "home wifi", "x" * 80, "wifiSSID", "a/b"],
+    ["10.0.0.77", "SN20240912345", "home wifi", "x" * 80, "wifiSSID", "a/b"],
 )
 def test_an_identifying_unknown_field_name_is_not_echoed(name) -> None:
     diagnostics = _diag_with_main({name: 1})
@@ -778,7 +778,7 @@ def test_every_documented_entry_field_is_known_and_unsafe_entry_names_are_counte
         CONF_FIRMWARE_FAMILY: "reve", CONF_FOLLOW_HA_TIME_ZONE: True,
     }
     diagnostics = _diag_with_main(
-        {}, entry_data={**known, "192.168.1.77": 1, "SN20240912345": 2}
+        {}, entry_data={**known, "10.0.0.77": 1, "SN20240912345": 2}
     )
 
     entry = diagnostics["entry"]

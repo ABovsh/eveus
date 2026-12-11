@@ -58,7 +58,7 @@ def test_connection_attrs_isolates_wifi_rssi_failure():
     assert "wifi_rssi" not in attrs
 
 def _updater(data: dict[str, object]) -> SimpleNamespace:
-    return PayloadUpdater(data, host="192.168.1.50")
+    return PayloadUpdater(data, host="10.0.0.50")
 
 
 def _spec(key: str, phases: int = 1) -> sd.EveusSensorEntityDescription:
@@ -115,7 +115,7 @@ def _updater_09_05(data: dict[str, object], **extra) -> SimpleNamespace:
     fields: dict[str, object] = {
         "available": True,
         "connection_quality": {},
-        "host": "192.168.1.50",
+        "host": "10.0.0.50",
     }
     fields.update(extra)
     return PayloadUpdater(data, **fields)

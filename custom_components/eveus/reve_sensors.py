@@ -18,12 +18,22 @@ from datetime import datetime, timezone
 from typing import Any
 
 from homeassistant.components.sensor import SensorDeviceClass
-from homeassistant.const import EntityCategory, UnitOfElectricPotential, UnitOfInformation
+from homeassistant.const import (
+    EntityCategory,
+    UnitOfElectricPotential,
+    UnitOfInformation,
+    UnitOfTemperature,
+)
 from homeassistant.core import Event, callback
-from homeassistant.util.unit_conversion import ElectricPotentialConverter
+from homeassistant.util.unit_conversion import ElectricPotentialConverter, TemperatureConverter
 
 from .common_base import EveusSensorBase
-from .const import EVENT_CAR_DISCONNECTED, MAX_VOLTAGE_V
+from .const import (
+    EVENT_CAR_DISCONNECTED,
+    MAX_VALID_TEMPERATURE_C,
+    MAX_VOLTAGE_V,
+    MIN_VALID_TEMPERATURE_C,
+)
 from .session_history import _LastSessionSensorBase
 
 _FREE_MEMORY_KEY = "heap_free"
@@ -40,12 +50,23 @@ _MEMORY: tuple[tuple[str, str, str], ...] = (
 
 
 _STARTED_NAME = "REVE Started"
+# (name, key in the updater's reve_station_system, icon), REVE_PLUS 1.0.6.
+_SESSION_VOLTAGE: tuple[tuple[str, str, str], ...] = (
+    ("Session Min Voltage", "session_min_voltage", "mdi:flash-triangle-outline"),
+    ("Session Max Voltage", "session_max_voltage", "mdi:flash-triangle"),
+)
+_SESSION_MAX_TEMP_NAME = "Session Max Box Temperature"
+_LAST_SESSION_MAX_TEMP_NAME = "Last Session Max Box Temperature"
+_MAX_TEMP_ICON = "mdi:thermometer-high"
 # Every name these sensors take, for the translation check.
 STATION_SENSOR_NAMES: tuple[str, ...] = (
     *(name for name, _key, _icon in _MEMORY),
     _STARTED_NAME,
     "Last Session Min Voltage",
     "Last Session Max Voltage",
+    *(name for name, _key, _icon in _SESSION_VOLTAGE),
+    _SESSION_MAX_TEMP_NAME,
+    _LAST_SESSION_MAX_TEMP_NAME,
 )
 
 
@@ -94,6 +115,75 @@ class ReveStartedSensor(_ReveStationSensor):
         return None if value is None else datetime.fromtimestamp(value, tz=timezone.utc)
 
 
+class ReveSessionVoltageSensor(_ReveStationSensor):
+    """Lowest or highest mains voltage of the running session, as the station
+    measures it (REVE_PLUS 1.0.6; phase A, REVE is one-phase).
+
+    A session reading, like Session Energy: enabled by default and not a
+    diagnostic. Whole volts that move only when the session sets a new
+    extreme, so a charge writes a handful of rows; no ``state_class``, the
+    Last Session sensors keep each session's figures. Unknown while the
+    station has no reading (0: no session yet); unavailable on firmware that
+    does not report it or while ``/main`` serves the polls.
+    """
+
+    _attr_entity_category = None
+    _attr_entity_registry_enabled_default = True
+    _attr_device_class = SensorDeviceClass.VOLTAGE
+    _attr_native_unit_of_measurement = UnitOfElectricPotential.VOLT
+    _attr_suggested_display_precision = 0
+
+    @property
+    def available(self) -> bool:
+        return super(_ReveStationSensor, self).available and self._key in self._updater.reve_station_system
+
+    def _get_sensor_value(self) -> int | None:
+        return self._reading()
+
+
+class ReveSessionTemperatureSensor(_ReveStationSensor):
+    """Highest box temperature of the running session, as the station measures
+    it (REVE_PLUS 1.0.6; the station's "relay" sensor is Box Temperature's).
+
+    A temperature, so a diagnostic like Box Temperature; enabled by default.
+    Whole degrees that move only when the session sets a new high, no
+    ``state_class``. Unknown until the station measures the session (0 °C is
+    a real reading, so its voltages say when that is).
+    """
+
+    _attr_entity_registry_enabled_default = True
+    _attr_device_class = SensorDeviceClass.TEMPERATURE
+    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+    _attr_suggested_display_precision = 0
+
+    def __init__(self, updater, device_number: int = 1) -> None:
+        super().__init__(
+            updater, _SESSION_MAX_TEMP_NAME, "session_max_box_temperature", _MAX_TEMP_ICON, device_number
+        )
+
+    @property
+    def available(self) -> bool:
+        return super(_ReveStationSensor, self).available and self._key in self._updater.reve_station_system
+
+    def _get_sensor_value(self) -> int | None:
+        return self._reading()
+
+
+def create_reve_session_voltage_sensors(updater, device_number: int = 1) -> list[ReveSessionVoltageSensor]:
+    return [
+        ReveSessionVoltageSensor(updater, name, key, icon, device_number)
+        for name, key, icon in _SESSION_VOLTAGE
+    ]
+
+
+def create_reve_session_sensors(updater, device_number: int = 1) -> list[_ReveStationSensor]:
+    """The running session's extremes (REVE_PLUS 1.0.6)."""
+    return [
+        *create_reve_session_voltage_sensors(updater, device_number),
+        ReveSessionTemperatureSensor(updater, device_number),
+    ]
+
+
 # Seconds to wait before each read of the station's session record. After a
 # finish the station may not have stored the session yet; a read that finds
 # only the one already shown is tried again.
@@ -104,9 +194,8 @@ _AT_START_DELAYS: tuple[float, ...] = (0.0, 30.0, 60.0)
 _OWED_RETRY_SECONDS = 300.0
 
 
-class _ReveLastSessionVoltageSensor(_LastSessionSensorBase):
-    """Lowest or highest mains voltage of the last finished session, as the
-    station recorded it (phase A; REVE is one-phase).
+class _ReveLastSessionRecordSensor(_LastSessionSensorBase):
+    """One figure of the last finished session, as the station recorded it.
 
     Read from the station when this entry starts, after each finish and when
     the car is unplugged, never polled: the record is written once a session
@@ -121,10 +210,6 @@ class _ReveLastSessionVoltageSensor(_LastSessionSensorBase):
     record other than the one shown is the session that just ended.
     """
 
-    _max_value = float(MAX_VOLTAGE_V)
-    _converter = ElectricPotentialConverter
-    _attr_device_class = SensorDeviceClass.VOLTAGE
-    _attr_native_unit_of_measurement = UnitOfElectricPotential.VOLT
     _attr_suggested_display_precision = 0
     _key = ""
 
@@ -198,7 +283,7 @@ class _ReveLastSessionVoltageSensor(_LastSessionSensorBase):
         # not hold up Home Assistant's startup. Cancelled on removal/unload.
         self._read_task = self.hass.async_create_background_task(
             self._read_until_taken(delays, shown),
-            name=f"eveus last session {self._key} voltage",
+            name=f"eveus last session {self._key}",
         )
 
     async def _read_until_taken(self, delays: tuple[float, ...], shown: int | None) -> None:
@@ -244,13 +329,38 @@ class _ReveLastSessionVoltageSensor(_LastSessionSensorBase):
         return True
 
 
-def create_reve_last_session_sensors(updater, device_number: int = 1) -> list[_ReveLastSessionVoltageSensor]:
+class _ReveLastSessionVoltageSensor(_ReveLastSessionRecordSensor):
+    """Lowest or highest mains voltage of the last finished session (phase A;
+    REVE is one-phase)."""
+
+    _max_value = float(MAX_VOLTAGE_V)
+    _converter = ElectricPotentialConverter
+    _attr_device_class = SensorDeviceClass.VOLTAGE
+    _attr_native_unit_of_measurement = UnitOfElectricPotential.VOLT
+
+
+class _ReveLastSessionTemperatureSensor(_ReveLastSessionRecordSensor):
+    """Highest box temperature of the last finished session (the record's
+    ``maxRelayTemp``); a diagnostic like Box Temperature."""
+
+    _min_value = MIN_VALID_TEMPERATURE_C
+    _max_value = MAX_VALID_TEMPERATURE_C
+    _converter = TemperatureConverter
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_device_class = SensorDeviceClass.TEMPERATURE
+    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+
+
+def create_reve_last_session_sensors(updater, device_number: int = 1) -> list[_ReveLastSessionRecordSensor]:
     return [
         _ReveLastSessionVoltageSensor(
             updater, "Last Session Min Voltage", "min", "mdi:flash-triangle-outline", device_number
         ),
         _ReveLastSessionVoltageSensor(
             updater, "Last Session Max Voltage", "max", "mdi:flash-triangle", device_number
+        ),
+        _ReveLastSessionTemperatureSensor(
+            updater, _LAST_SESSION_MAX_TEMP_NAME, "max_temp", _MAX_TEMP_ICON, device_number
         ),
     ]
 

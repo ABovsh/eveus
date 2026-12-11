@@ -62,8 +62,8 @@ from .conftest import _entry, _mock_charger, _setup
 
 pytestmark = pytest.mark.usefixtures("enable_custom_integrations")
 
-HOST_A = "192.168.1.60"  # NOSONAR(python:S1313) - RFC 1918 test fixture
-HOST_B = "192.168.1.61"  # NOSONAR(python:S1313) - RFC 1918 test fixture
+HOST_A = "10.0.0.60"  # NOSONAR(python:S1313) - RFC 1918 test fixture
+HOST_B = "10.0.0.61"  # NOSONAR(python:S1313) - RFC 1918 test fixture
 
 STATE_SENSOR = "sensor.eveus_ev_charger_state"
 VOLTAGE = "sensor.eveus_ev_charger_voltage"
@@ -753,3 +753,30 @@ async def test_fw133_minimum_voltage(hass, aioclient_mock, monkeypatch, hass_sto
     assert hass.states.get(entity_id).state == "175"
     assert hass.states.get(entity_id).attributes["assumed_state"] is True
     assert len(_calls(aioclient_mock, HOST_A, "/pageEvent")) == request_count
+
+
+async def test_an_ignored_notice_survives_a_reload_and_still_clears(
+    hass, aioclient_mock, monkeypatch
+) -> None:
+    """Ignore → reload (an options change) keeps the Ignore; recovery still clears it."""
+    from custom_components.eveus.issues import battery_low_issue_id
+
+    entry = _entry(hass, HOST_A)
+    _mock_charger(aioclient_mock, HOST_A, json={**REAL_MAIN, "vBat": 1.5})
+    await _setup(hass, entry)
+    scenario = Scenario(hass, aioclient_mock, monkeypatch, HOST_A, entry)
+    for _ in range(3):
+        await scenario.poll(vBat=1.5)
+    registry = ir.async_get(hass)
+    issue_id = battery_low_issue_id(entry)
+    assert registry.async_get_issue(DOMAIN, issue_id) is not None
+    ir.async_ignore_issue(hass, DOMAIN, issue_id, True)
+
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    await scenario.poll(vBat=1.5)
+    issue = registry.async_get_issue(DOMAIN, issue_id)
+    assert issue is not None and issue.dismissed_version is not None
+
+    await scenario.poll(vBat=3.0)
+    assert registry.async_get_issue(DOMAIN, issue_id) is None

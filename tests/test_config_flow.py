@@ -56,7 +56,7 @@ from custom_components.eveus.const import (
 @pytest.mark.parametrize(
     ("host", "ok"),
     [
-        ("192.168.1.50", True),
+        ("10.0.0.50", True),
         ("eveus.local", True),
         ("charger-1.lan", True),
         ("", False),
@@ -1660,8 +1660,8 @@ def test_split_host_lowercases_dns_hostname():
 
 def test_split_host_preserves_ipv4_case_irrelevant():
     from custom_components.eveus.config_flow import _split_host_and_scheme
-    host, _ = _split_host_and_scheme("192.168.1.10")
-    assert host == "192.168.1.10"
+    host, _ = _split_host_and_scheme("10.0.0.10")
+    assert host == "10.0.0.10"
 
 
 @pytest.mark.parametrize("raw", [
@@ -2664,7 +2664,7 @@ def test_every_flow_step_lets_abort_flow_through(monkeypatch: pytest.MonkeyPatch
         ("Application/JSON", "application/json"),
         (None, "unknown"),
         ("", "unknown"),
-        ("http://192.168.1.77/login", "unknown"),
+        ("http://10.0.0.77/login", "unknown"),
         ("text/html charset=SN20240912345", "unknown"),
     ],
 )

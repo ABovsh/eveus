@@ -69,7 +69,7 @@
             "isRelayTestDisabled": true,
             "isDiodeControlDisabled": false,
             "apiVersion": "2.1",
-            "STA_IP_Addres": "192.168.3.39",
+            "STA_IP_Addres": "10.0.0.39",
             "ocpp": {
                 "ocppEnabled": 0,
                 "stationId": "EVS-1M00000K3897"

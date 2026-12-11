@@ -64,8 +64,10 @@ from .const import (
     DEVICE_STATE_COMPLETE,
     DEVICE_STATE_STANDBY,
     MAX_RATE_HUNDREDTHS,
-    MAX_VOLTAGE_V,
     MAX_VALID_SYSTEM_TIME,
+    MAX_VALID_TEMPERATURE_C,
+    MAX_VOLTAGE_V,
+    MIN_VALID_TEMPERATURE_C,
     PLUG_UNKNOWN_STATES,
     SESSION_ACTIVE_STATES,
 )
@@ -234,6 +236,17 @@ _UPTIME: Final = "stationUptimeMs"
 # on REVE_PLUS 1.0.5 (2026-12-04) began with this turning false while Wi-Fi and
 # the local API were still fine; memory ran out during the reconnect.
 _SERVER_CONNECTED: Final = "isServerConnected"
+# What REVE_PLUS 1.0.6 adds to stationData.session: the running session's
+# lowest and highest mains voltage, as each session record keeps them (phase
+# A; REVE is one-phase). Older firmware answers them with nothing.
+_SESSION_VOLTAGE: Final[tuple[tuple[str, str], ...]] = (
+    ("minVoltageA", "session_min_voltage"),
+    ("maxVoltageA", "session_max_voltage"),
+)
+# And its highest box temperature: the station calls it the relay's, and it is
+# Box Temperature's sensor (temperature1; both recorded sessions of 2026-12-04/06
+# matched it exactly).
+_SESSION_MAX_TEMP: Final = ("maxRelayTemp", "session_max_box_temperature")
 _STATION_SYSTEM_FIELDS: Final = (
     _MANUAL_CONTROL, *(field for field, _key in _STATION_SYSTEM), _UPTIME, _SERVER_CONNECTED
 )
@@ -277,7 +290,9 @@ _MEASUREMENT_FIELDS: Final = """
                 sessionCost
                 energyLimit
                 costLimit
-                timeLimit
+                timeLimit""" + "".join(
+    f"\n                {field}" for field, _key in (*_SESSION_VOLTAGE, _SESSION_MAX_TEMP)
+) + """
             }
             ocpp {
                 ocppEnabled
@@ -350,10 +365,14 @@ MEASUREMENTS_AND_SETTINGS_QUERY: Final = _station_query(
 # GRM070A-R3.05.7 the processed (slow, RMS) leakage word the classic Eveus
 # display prints as ``word / 100`` mA is served as serviceData's
 # adc_plug_temperature (firmware trace 2026-11-24). Other versions may lay that
-# word out differently, so only this pair asks for it, through a second root in
+# word out differently, so only these pairs ask for it, through a second root in
 # the same request. It is shown as the display would show it; no warning or
 # colour is derived from it, the charger's own leakage trip stays the alarm.
-_LEAKAGE_PAIR: Final = ("REVE_PLUS_1.0.5", "GRM070A-R3.05.7")
+# REVE_PLUS_1.0.6rc serves the same word (its responder is instruction for
+# instruction 1.0.5's, image checked 2026-12-08).
+_LEAKAGE_PAIRS: Final[frozenset[tuple[str, str]]] = frozenset(
+    {("REVE_PLUS_1.0.5", "GRM070A-R3.05.7"), ("REVE_PLUS_1.0.6rc", "GRM070A-R3.05.7")}
+)
 LEAKAGE_KEY: Final = "leakValue"
 _LEAKAGE_ROOT: Final = """
         serviceData {
@@ -383,7 +402,7 @@ def leakage_pair(station: Mapping[str, Any]) -> bool:
     return (
         isinstance(wifi, str)
         and isinstance(main, str)
-        and (wifi.strip(), main.strip()) == _LEAKAGE_PAIR
+        and (wifi.strip(), main.strip()) in _LEAKAGE_PAIRS
     )
 
 
@@ -805,7 +824,30 @@ def _station_system(station: Mapping[str, Any]) -> dict[str, Any]:
     server = station.get(_SERVER_CONNECTED)
     if isinstance(server, bool):
         system["server_connected"] = server
+    system.update(_session_extremes(station))
     return system
+
+
+def _session_extremes(station: Mapping[str, Any]) -> dict[str, int | None]:
+    """REVE_PLUS 1.0.6's running-session voltages and highest box temperature,
+    by key, for the fields the station reported; None where it has no reading
+    yet or a placeholder.
+
+    A voltage of 0 is "not measured yet". 0 °C is a real reading, so the
+    temperature counts only once the station has a voltage for the session.
+    """
+    session = station.get("session")
+    if not isinstance(session, Mapping):
+        return {}
+    volts = {key: _plausible_volts(session[field]) for field, key in _SESSION_VOLTAGE if field in session}
+    low, high = volts.get("session_min_voltage"), volts.get("session_max_voltage")
+    if low is not None and high is not None and low > high:
+        volts = dict.fromkeys(volts)
+    field, key = _SESSION_MAX_TEMP
+    if field in session:
+        measured = _plausible_volts(session.get("minVoltageA")) or _plausible_volts(session.get("maxVoltageA"))
+        volts[key] = _plausible_celsius(session[field]) if measured else None
+    return volts
 
 
 # The station's own record of its newest finished session: when it ended and
@@ -813,12 +855,12 @@ def _station_system(station: Mapping[str, Any]) -> dict[str, Any]:
 # hold 999/0 placeholders). A fixed document, like every other one here.
 LAST_SESSION_QUERY: Final = """query ListSessions($limit: Int, $offset: Int) {
         listSessions(limit: $limit, offset: $offset) {
-            items { stopAt minVoltageA maxVoltageA }
+            items { stopAt minVoltageA maxVoltageA maxRelayTemp }
         }
     }"""
 
 
-NO_SESSION: Final[dict[str, Any]] = {"min": None, "max": None, "stop_at": None}
+NO_SESSION: Final[dict[str, Any]] = {"min": None, "max": None, "max_temp": None, "stop_at": None}
 
 
 def _plausible_volts(value: Any) -> int | None:
@@ -826,6 +868,15 @@ def _plausible_volts(value: Any) -> int | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     if not 0 < value <= MAX_VOLTAGE_V:
+        return None
+    return round(value)
+
+
+def _plausible_celsius(value: Any) -> int | None:
+    """A whole-degree temperature, or None for junk or one out of range."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not MIN_VALID_TEMPERATURE_C <= value <= MAX_VALID_TEMPERATURE_C:
         return None
     return round(value)
 
@@ -844,7 +895,7 @@ def parse_last_session_voltage(items: Any) -> dict[str, Any] | None:
     high = _plausible_volts(item.get("maxVoltageA"))
     if low is not None and high is not None and low > high:
         low = high = None
-    return {"min": low, "max": high, "stop_at": stop_at}
+    return {"min": low, "max": high, "max_temp": _plausible_celsius(item.get("maxRelayTemp")), "stop_at": stop_at}
 
 
 def _is_no_sensor_reading(value: Any) -> bool:
@@ -1104,7 +1155,7 @@ def limit_refusal(
 
     REVE ignores a limit in manual mode and drops it when the connector is
     pulled out, so a limit is touched only outside manual mode while the car
-    is charging or a limit has stopped the charge (Anton's rule, 2026-10-18).
+    is charging or a limit has stopped the charge (2026-10-18).
     A limit stop is no manual mode: raising the limit resumes the charge.
     ``limit_reached`` also covers the 5/9 hold after such a raise, until the
     car takes current again.
@@ -1197,7 +1248,7 @@ class ReveApi:
         self.manual_mode = ManualMode()
         self._station_system: dict[str, Any] = {}
         self._started_at: int | None = None
-        # Leakage (see _LEAKAGE_PAIR): whether the last good read came from the
+        # Leakage (see _LEAKAGE_PAIRS): whether the last good read came from the
         # known pair, when its root may be asked for again, and this poll's mA.
         self._leakage_pair = False  # pragma: no mutate - read only for truthiness, and every read sets it first
         self._leakage_retry_at = 0.0  # pragma: no mutate - any start below the monotonic clock is equivalent
@@ -1401,6 +1452,14 @@ class ReveApi:
             if not _reported(station, path)
             for name in (".".join(path),)
         }
+
+    @property
+    def missing_now(self) -> frozenset[str] | None:
+        """Tracked fields the last measurements read lacked; ``None`` before
+        the first read."""
+        if not self._measurement_reads:
+            return None
+        return frozenset(self._missing_streaks)
 
     @property
     def missing_fields(self) -> tuple[str, ...]:
@@ -1794,7 +1853,7 @@ class ReveApi:
 
     async def _leave_manual_mode(self) -> None:
         """With Stop and One Charge both off, back to the schedules and limits
-        without unplugging, as on Eveus firmware (Anton, 2026-10-23). Only
+        without unplugging, as on Eveus firmware (2026-10-23). Only
         REVE_PLUS 1.0.3 can be told to; older REVE stays in manual mode until
         the car is unplugged. Never done on a read alone: the app's Pause then
         Resume also leaves both off, and its user expects the charge to go on.

@@ -971,7 +971,7 @@ def _real_stack(monkeypatch, session):
     from custom_components.eveus.common_network import EveusUpdater
 
     monkeypatch.setattr(common_network, "async_get_clientsession", lambda hass: session)
-    updater = EveusUpdater("192.168.1.50", "u", "p", MagicMock(loop=None))  # NOSONAR(python:S1313) - RFC 1918 test fixture
+    updater = EveusUpdater("10.0.0.50", "u", "p", MagicMock(loop=None))  # NOSONAR(python:S1313) - RFC 1918 test fixture
     updater._device_available = True
     updater.last_update_success = True
     updater._schedule_post_command_refresh = lambda: None

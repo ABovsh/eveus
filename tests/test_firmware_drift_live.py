@@ -21,7 +21,7 @@ different field set (and its GraphQL schedules and rates are read with the
 exact query the integration sends).
 
 Run it with:
-    EVEUS_LIVE_HOST=192.168.3.39 .venv/bin/pytest tests/test_firmware_drift_live.py -v -m live
+    EVEUS_LIVE_HOST=10.0.0.39 .venv/bin/pytest tests/test_firmware_drift_live.py -v -m live
 """
 from __future__ import annotations
 

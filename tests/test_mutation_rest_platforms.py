@@ -91,7 +91,7 @@ def test_the_soc_sensors_share_the_entrys_calculator_and_phases() -> None:
 def test_a_remembered_reve_gets_its_last_session_voltages_for_this_device() -> None:
     calls, _ = _setup_sensors(device_number=2, data={CONF_FIRMWARE_FAMILY: FAMILY_REVE})
     voltages = calls[1][0]
-    assert [sensor._device_number for sensor in voltages] == [2, 2]
+    assert [sensor._device_number for sensor in voltages] == [2, 2, 2]
 
 
 # ---------------------------------------------------------------------------

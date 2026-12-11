@@ -1,7 +1,7 @@
 # Eveus EV Charger for Home Assistant
 
 [![HACS Default](https://img.shields.io/badge/HACS-Default-41BDF5.svg?style=for-the-badge)](https://github.com/hacs/default)
-![Version](https://img.shields.io/badge/version-4.33.0-blue?style=for-the-badge)
+![Version](https://img.shields.io/badge/version-4.34.0-blue?style=for-the-badge)
 ![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2025.1%2B-41BDF5?style=for-the-badge&logo=home-assistant)
 [![Chargers](https://img.shields.io/badge/chargers-gen%201%E2%80%933%20%C2%B7%20Eveus%20%2B%20REVE%20firmware-41BDF5?style=for-the-badge)](#supported-chargers)
 [![Downloads](https://img.shields.io/github/downloads/ABovsh/eveus/total?style=for-the-badge&color=41BDF5&label=downloads)](https://github.com/ABovsh/eveus/releases)
@@ -169,7 +169,7 @@ browser or reset the app's frontend cache.
 | **Meter** | Voltage, power and current; with nothing flowing, a slim voltage row |
 | **Current slider** | Charging current |
 | **Adaptive charging** | Adaptive Mode, its voltage threshold and current cap |
-| **Session** | Session energy, cost and time; with the car unplugged, the last session |
+| **Session** | Session energy, cost and time, and on REVE its voltage range and highest box temperature; with the car unplugged, the last session |
 | **Limits** | Energy, time, cost and SOC limits, **Disable all** (not on REVE) |
 | **Schedules** | Schedule 1 and Schedule 2, one row each: on/off, start → stop, current limit and, on Eveus firmware, energy limit. On REVE also their days of the week, which you can change, and the other schedules and the tariffs set in the charger's app, read-only |
 | **Charger clock** | Time Zone (its list starts with **Auto: follow Home Assistant**, the **Follow HA Time Zone** switch), the charger's time (Time Drift instead when the clock is more than 10 minutes off) and **Sync Time** |
@@ -185,7 +185,7 @@ A reading the charger's firmware does not report is not shown.
 - **Compact readings:** energy and cost totals show whole kWh and whole currency amounts; session values share one font size that fits the row. On narrow cards, the readings move below the session label when needed, and **Charger clock** keeps the time zone whole by first hiding its icons, its label and the **Sync** text.
 - **Folding:** a card with six or more sections shows SOC settings, Adaptive charging, Limits, Schedules and Counters as one-line rows; tap a row to open it. A section's size **Small** always folds it, **Normal** keeps it open, **Large** shows bigger readings in a section with two items or fewer.
 - **Hints:** a fault shows the reading behind it and what to do. **Status** says why the charge runs below the set current. While **One charge** is on, Schedules and Limits say it ignores them, with a **Turn off** button. The SOC limit stays on: Home Assistant stops the charge at Target SOC even then. On REVE, while **Stop** is on they say Stop ignores them, also with **Turn off**, and manual mode started in the charger's app shows a manual-mode note with **Turn off**; before REVE_PLUS 1.0.3 see [Older REVE versions](#older-reve-versions).
-- **Taps:** tap a reading to open its entity. Long-press the battery tile to set Initial SOC, the target tile for Target SOC. Stopping a charge, raising the current, resetting a counter, turning off ground protection or a limit ask you to confirm. A refused change shows a message for 30 seconds.
+- **Taps:** tap a reading to open its entity. Long-press the battery tile to set Initial SOC, the target tile for Target SOC. Stopping a charge, raising the current, resetting a counter, turning off ground protection or a limit ask you to confirm. A refused change shows a message for 30 seconds. Target SOC and **Limit: SOC enabled** can be changed while the charger is off: Home Assistant keeps them.
 
 ### Card in YAML
 
@@ -559,7 +559,9 @@ known charger fault codes raise one at once.
 | Charger error with unknown cause | Check the charger's display or app; include the error in a support request if it persists |
 | Charger backup battery is low | Replace the internal CR2032 cell |
 
-Ground notices clear after recovery. Serious fault notices also need
+Ground notices clear after recovery. An ignored **Ground is missing** notice
+stays ignored even when ground reads present again, until you choose
+**Show ignored repairs** and **Unignore**. Serious fault notices also need
 **Ignore**; a new incident after recovery notifies you again.
 
 ### Configuration notices
@@ -571,6 +573,8 @@ Ground notices clear after recovery. Serious fault notices also need
 | Charger clock is off by more than 10 minutes | Turn on **Follow HA Time Zone**, or set **Time Zone** by hand; press **Sync Time** if a small drift remains |
 | REVE firmware stopped reporting some readings | Update the integration when a new version is out; if the notice stays, open a GitHub issue with the diagnostics |
 | Update SOC cards and automations | Replace `input_number.ev_*` with the integration's SOC entities; see [migration](#battery-level-soc) |
+
+An ignored notice stays ignored when the integration reloads, for example after you change its options. When the problem goes away, the notice is removed, also after a Home Assistant restart, so the next problem shows again.
 
 ## Charger firmware
 
@@ -599,7 +603,7 @@ version of each line; on older versions it may work only partly.
 REVE is a newer firmware for Eveus chargers; the device page shows it as `REVE_PLUS`. The
 integration recognizes it by itself; no setup change is needed. Everything
 above works the same, except as described here. This section describes
-REVE_PLUS 1.0.3 and later (checked on 1.0.5); for earlier versions see
+REVE_PLUS 1.0.3 and later (checked on 1.0.5 and 1.0.6rc); for earlier versions see
 [Older REVE versions](#older-reve-versions).
 
 #### Manual mode
@@ -640,7 +644,9 @@ The **Manual Mode** sensor shows the mode the charger reports, and the card show
 - **REVE Cloud** (diagnostic, disabled by default) shows whether the charger is connected to its cloud server. Its history helps diagnose connection problems. It is unavailable while readings come from `/main`.
 - During such an outage the session readings are the last ones read, for up to five minutes, and then left out; after an unplug and replug they are left out at once. Readings held this way never fill **Initial SOC** from the car or trigger the SOC limit.
 - REVE schedules have no energy limit, so **Schedule 1 Energy limit**, **Schedule 2 Energy limit** and their switches are not created.
-- **Leakage Current** on REVE_PLUS 1.0.5 with controller GRM070A-R3.05.7 shows the leakage in whole mA, as the charger's display shows it. It is for information only: no notice or colour comes from it, and the charger's own leakage protection stays the alarm. On other REVE versions it stays unavailable. **Leakage Current Peak** and **OCPP Connected** stay unavailable on REVE.
+- **Leakage Current** on REVE_PLUS 1.0.5 and 1.0.6rc with controller GRM070A-R3.05.7 shows the leakage in whole mA, as the charger's display shows it. It is for information only: no notice or colour comes from it, and the charger's own leakage protection stays the alarm. On other REVE versions it stays unavailable. **Leakage Current Peak** and **OCPP Connected** stay unavailable on REVE.
+- **Session Min Voltage** and **Session Max Voltage** (REVE_PLUS 1.0.6 and later) show the lowest and highest mains voltage of the running session, as the station measures it. They are unknown until the station has a reading. The card shows them as one range in the session row. After the connector is pulled out of the car, **Last Session Min Voltage** and **Last Session Max Voltage** show that session.
+- **Session Max Box Temperature** (REVE_PLUS 1.0.6 and later) and **Last Session Max Box Temperature** (diagnostic) show the highest box temperature of the running session and of the last finished one, as the station measures it. The card shows them after the voltage range.
 - Four diagnostic sensors, disabled by default: **REVE Free Memory**, **REVE Min Free Memory**, **REVE Largest Free Block** and **REVE Started** (when the charger last started). Most users do not need them; enable them on the device page when you need data on why the charger hangs or restarts.
 
 #### Older REVE versions
@@ -655,7 +661,7 @@ Update the charger to the latest REVE_PLUS where you can. Before 1.0.3:
 
 ##### Wi-Fi drops about every 15 minutes
 
-The charger did not lower its packet size on a link with an MTU below 1500. When it reached the internet through a VPN or tunnel with a smaller MTU, its connection to the maker's cloud hung and it restarted its Wi-Fi. REVE_PLUS 1.0.3 fixes this. On earlier versions, set the maximum segment size (MSS) of that tunnel on the router, e.g. 1284 for an MTU of 1324 (Keenetic: `ip tcp adjust-mss 1284` on the tunnel interface), or let the charger reach the internet outside the tunnel.
+The charger did not lower its packet size on a link with an MTU below 1500. When it reached the internet through a VPN or tunnel with a smaller MTU, its connection to the maker's cloud hung and it restarted its Wi-Fi. REVE_PLUS 1.0.3 fixes this. On earlier versions, set the maximum segment size (MSS) of that tunnel on the router, e.g. 1284 for an MTU of 1324, or let the charger reach the internet outside the tunnel.
 
 ### Older charger firmware
 
@@ -791,6 +797,9 @@ no long-term statistics.
 | `sensor.eveus_ev_charger_counter_a_energy` | kWh | Resettable energy counter A |
 | `sensor.eveus_ev_charger_counter_b_energy` | kWh | Resettable energy counter B |
 | `sensor.eveus_ev_charger_session_cost` | UAH | Current session cost from the charger |
+| `sensor.eveus_ev_charger_session_min_voltage` | V | REVE_PLUS 1.0.6 and later: the lowest mains voltage of the current session, as the station measures it |
+| `sensor.eveus_ev_charger_session_max_voltage` | V | REVE_PLUS 1.0.6 and later: the highest mains voltage of the current session |
+| `sensor.eveus_ev_charger_session_max_box_temperature` | °C | REVE_PLUS 1.0.6 and later: the highest box temperature of the current session |
 | `sensor.eveus_ev_charger_counter_a_cost` | UAH | Cost accumulated on counter A |
 | `sensor.eveus_ev_charger_counter_b_cost` | UAH | Cost accumulated on counter B |
 | `sensor.eveus_ev_charger_primary_rate_cost` | ₴/kWh | Primary tariff |
@@ -804,6 +813,7 @@ no long-term statistics.
 | `sensor.eveus_ev_charger_last_session_duration` | s | Duration of the most recently finished session. Home Assistant's own cards show seconds as a number; set the entity's unit to hours (h) in its settings to see `1h 36m`. The Eveus card reads any unit |
 | `sensor.eveus_ev_charger_last_session_min_voltage` | V | REVE only: the lowest mains voltage of the most recently finished session, as the station recorded it |
 | `sensor.eveus_ev_charger_last_session_max_voltage` | V | REVE only: the highest mains voltage of that session |
+| `sensor.eveus_ev_charger_last_session_max_box_temperature` | °C | REVE only: the highest box temperature of that session |
 
 Each Last Session sensor is populated when a session finishes and carries `reason` and `finished_at` attributes. The two voltage sensors are read from the REVE station itself when the integration starts and after each session ends, and carry `finished_at` only.
 

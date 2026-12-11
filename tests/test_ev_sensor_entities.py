@@ -1402,7 +1402,7 @@ def test_soc_percent_sensor_reports_how_it_was_anchored() -> None:
 # Tariff windows during the charge. The charger's clock is local-encoded epoch
 # seconds, so the minute of day is read straight off it. 22:19 on the charger:
 _CLOCK_22_19 = 1790208000 + 22 * 3600 + 19 * 60
-# Anton's charger, 2026-09-25: primary 4.32, rate 2 = 2.16 from 23:00 to 07:00.
+# A live charger, 2026-09-25: primary 4.32, rate 2 = 2.16 from 23:00 to 07:00.
 _NIGHT_RATE = {
     "timeZone": 3,
     "tarif": 432,

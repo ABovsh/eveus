@@ -2,7 +2,7 @@
 
 Without a charge running, the estimate priced every kWh at the tariff in effect
 now, so at 19:00 a car that Schedule 1 will charge 23:00-07:00 showed the day
-rate (54.5 kWh x 4.32 = 235 on Anton's charger, 2026-10-18) for a charge billed
+rate (54.5 kWh x 4.32 = 235 on a live charger, 2026-10-18) for a charge billed
 at the night rate. While a schedule is on, the charger draws only inside the
 schedule windows, so the energy is placed there, at each schedule's current
 (the charging current, or the schedule's current limit when lower), and priced
@@ -79,8 +79,8 @@ def test_untrusted_models_return_none(active, windows, schedules) -> None:
 # ---------------------------------------------------------------------------
 
 _DAY = 1790208000  # a charger-clock midnight
-_ANTON = {
-    # Anton's charger, 2026-10-18: 4.32 by day, 2.16 from 23:00 to 07:00.
+_TWO_RATES = {
+    # A live charger, 2026-10-18: 4.32 by day, 2.16 from 23:00 to 07:00.
     "timeZone": 3, "tarif": 432, "activeTarif": 0,
     "tarifAEnable": 1, "tarifAValue": 216, "tarifAStart": 1380, "tarifAStop": 420,
     "tarifBEnable": 1, "tarifBValue": 432, "tarifBStart": 420, "tarifBStop": 1380,
@@ -116,12 +116,12 @@ def _cost(
 
 
 def test_at_19_00_a_night_schedule_is_priced_at_the_night_rate() -> None:
-    assert _cost(_ANTON) == pytest.approx(_REMAINING * 2.16, abs=0.02)
+    assert _cost(_TWO_RATES) == pytest.approx(_REMAINING * 2.16, abs=0.02)
 
 
 def test_two_schedules_put_what_the_night_cannot_take_into_the_day() -> None:
     night_kwh = 16 * 230 / 1000 * 8
-    fields = {**_ANTON, "sh2Enabled": 1}
+    fields = {**_TWO_RATES, "sh2Enabled": 1}
     assert _cost(fields) == pytest.approx(night_kwh * 2.16 + (_REMAINING - night_kwh) * 4.32, abs=0.02)
 
 
@@ -129,13 +129,13 @@ def test_a_schedule_current_limit_slows_the_charge() -> None:
     # 10 A: 18.4 kWh the first night; Schedule 2 (no limit, 16 A) takes 33.12
     # by day, and the second night the last 1.81.
     night_kwh, day_kwh = 10 * 230 / 1000 * 8, 16 * 230 / 1000 * 9
-    fields = {**_ANTON, "sh1CurrentValue": 10, "sh2Enabled": 1}
+    fields = {**_TWO_RATES, "sh1CurrentValue": 10, "sh2Enabled": 1}
     expected = night_kwh * 2.16 + day_kwh * 4.32 + (_REMAINING - night_kwh - day_kwh) * 2.16
     assert _cost(fields) == pytest.approx(expected, abs=0.02)
 
 
 def test_three_phases_charge_three_times_as_fast() -> None:
-    fields = {**_ANTON, "sh2Enabled": 1}
+    fields = {**_TWO_RATES, "sh2Enabled": 1}
     assert _cost(fields, phases=3) == pytest.approx(_REMAINING * 2.16, abs=0.02)
 
 
@@ -149,7 +149,7 @@ def test_three_phases_charge_three_times_as_fast() -> None:
     ],
 )
 def test_without_a_schedule_to_wait_for_the_rate_now_applies(override, manual) -> None:
-    assert _cost({**_ANTON, **override}, manual=manual) == pytest.approx(_REMAINING * 4.32, abs=0.02)
+    assert _cost({**_TWO_RATES, **override}, manual=manual) == pytest.approx(_REMAINING * 4.32, abs=0.02)
 
 
 def test_the_start_is_read_on_a_quarter_hour_grid(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -163,7 +163,7 @@ def test_the_start_is_read_on_a_quarter_hour_grid(monkeypatch: pytest.MonkeyPatc
         lambda energy, minute, *rest: starts.append(minute) or 0.0,
     )
     for hm in ((16, 1), (16, 14), (16, 15), (16, 29)):
-        _cost({**_ANTON, "sh2Enabled": 1}, hm)
+        _cost({**_TWO_RATES, "sh2Enabled": 1}, hm)
     assert starts == [960, 960, 975, 975]
 
 
@@ -197,37 +197,37 @@ def _slot(enabled: bool, weekdays: list[int]) -> dict:
 
 def test_schedules_on_every_day_keep_the_scheduled_price() -> None:
     schedules = (_slot(True, _EVERY_DAY), _slot(False, _EVERY_DAY))
-    assert _cost(_ANTON, reve_schedules=schedules) == pytest.approx(_REMAINING * 2.16, abs=0.02)
+    assert _cost(_TWO_RATES, reve_schedules=schedules) == pytest.approx(_REMAINING * 2.16, abs=0.02)
 
 
 def test_a_schedule_on_some_days_only_stays_at_the_rate_now() -> None:
     """Schedule 1 on weekdays only: on a Saturday evening the charge waits for
     Monday, which the window model cannot say, so the flat price stands."""
     schedules = (_slot(True, [1, 2, 3, 4, 5]), _slot(False, _EVERY_DAY))
-    assert _cost(_ANTON, reve_schedules=schedules) == pytest.approx(_REMAINING * 4.32, abs=0.02)
+    assert _cost(_TWO_RATES, reve_schedules=schedules) == pytest.approx(_REMAINING * 4.32, abs=0.02)
 
 
 def test_a_disabled_schedule_on_some_days_does_not_matter() -> None:
     schedules = (_slot(True, _EVERY_DAY), _slot(False, [6]))
-    assert _cost(_ANTON, reve_schedules=schedules) == pytest.approx(_REMAINING * 2.16, abs=0.02)
+    assert _cost(_TWO_RATES, reve_schedules=schedules) == pytest.approx(_REMAINING * 2.16, abs=0.02)
 
 
 def test_an_enabled_schedule_beyond_the_second_stays_at_the_rate_now() -> None:
     """Schedules 3-8 have no fields here, yet the charger obeys them."""
     schedules = (_slot(True, _EVERY_DAY), _slot(False, _EVERY_DAY), _slot(True, _EVERY_DAY))
-    assert _cost(_ANTON, reve_schedules=schedules) == pytest.approx(_REMAINING * 4.32, abs=0.02)
+    assert _cost(_TWO_RATES, reve_schedules=schedules) == pytest.approx(_REMAINING * 4.32, abs=0.02)
 
 
 def test_a_disabled_schedule_beyond_the_second_does_not_matter() -> None:
     schedules = (_slot(True, _EVERY_DAY), _slot(False, _EVERY_DAY), _slot(False, [1]))
-    assert _cost(_ANTON, reve_schedules=schedules) == pytest.approx(_REMAINING * 2.16, abs=0.02)
+    assert _cost(_TWO_RATES, reve_schedules=schedules) == pytest.approx(_REMAINING * 2.16, abs=0.02)
 
 
 # ---------------------------------------------------------------------------
 # The sensor's reading of the charger's schedule fields
 # ---------------------------------------------------------------------------
 
-_TWO = {**_ANTON, "sh2Enabled": 1}
+_TWO = {**_TWO_RATES, "sh2Enabled": 1}
 
 
 def _without(fields: dict, *keys: str) -> dict:
@@ -235,7 +235,7 @@ def _without(fields: dict, *keys: str) -> dict:
 
 
 def test_tariff_windows_that_cannot_be_read_keep_the_flat_price() -> None:
-    assert _cost(_without(_ANTON, "tarifAStart")) == pytest.approx(_REMAINING * 4.32, abs=0.02)
+    assert _cost(_without(_TWO_RATES, "tarifAStart")) == pytest.approx(_REMAINING * 4.32, abs=0.02)
 
 
 def test_without_a_voltage_reading_the_charge_is_sized_at_230_v() -> None:
@@ -245,13 +245,13 @@ def test_without_a_voltage_reading_the_charge_is_sized_at_230_v() -> None:
 
 def test_a_disabled_first_schedule_leaves_the_second_in_the_model() -> None:
     # Schedule 2 runs at night here; Schedule 1 is off.
-    fields = {**_ANTON, "sh1Enabled": 0, "sh2Enabled": 1, "sh2Start": 1380, "sh2Stop": 420}
+    fields = {**_TWO_RATES, "sh1Enabled": 0, "sh2Enabled": 1, "sh2Start": 1380, "sh2Stop": 420}
     assert _cost(fields) == pytest.approx(_REMAINING * 2.16, abs=0.02)
 
 
 @pytest.mark.parametrize("missing", ["sh1Start", "sh1Stop"])
 def test_an_enabled_schedule_with_one_edge_unread_keeps_the_flat_price(missing: str) -> None:
-    assert _cost(_without(_ANTON, missing)) == pytest.approx(_REMAINING * 4.32, abs=0.02)
+    assert _cost(_without(_TWO_RATES, missing)) == pytest.approx(_REMAINING * 4.32, abs=0.02)
 
 
 def test_a_current_limit_that_is_off_does_not_slow_the_charge() -> None:
@@ -262,7 +262,7 @@ def test_a_current_limit_that_is_off_does_not_slow_the_charge() -> None:
 def test_a_night_rate_on_the_second_tariff_alone_is_still_priced() -> None:
     """Rate 2 off, rate 3 the night one: a disabled first window must not end the search."""
     fields = {
-        **_ANTON, "tarifAEnable": 0, "tarifBEnable": 1,
+        **_TWO_RATES, "tarifAEnable": 0, "tarifBEnable": 1,
         "tarifBValue": 216, "tarifBStart": 1380, "tarifBStop": 420,
     }
     assert _cost(fields) == pytest.approx(_REMAINING * 2.16, abs=0.02)
@@ -278,5 +278,5 @@ def test_schedule_suspension_prices_charge_as_if_no_window(monkeypatch, legacy, 
         EveusTestUpdater, "snapshot",
         property(lambda self: replace(original(self), legacy_firmware=legacy)),
     )
-    fields = {**_ANTON, "suspendSchedules": suspended, "suspendErrors": errors_only}
+    fields = {**_TWO_RATES, "suspendSchedules": suspended, "suspendErrors": errors_only}
     assert _cost(fields) == pytest.approx(_REMAINING * rate, abs=0.02)

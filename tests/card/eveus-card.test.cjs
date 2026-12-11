@@ -1796,7 +1796,7 @@ test('REVE has no Disable all: an unavailable switch shows no button', () => {
   assert.match(setupAll({sections:['limits'], over:{limit_energy_enabled:['switch.lee','on']}}).html(), /data-limit-toggle="limit_disable_all"/, 'classic keeps it');
 });
 test('the confirmation opens in the top layer, above the cards below this one', async()=>{
-  // Anton, 18.10: fixed at the screen bottom, it sat under the next dashboard card, which took the taps.
+  // 18.10: fixed at the screen bottom, it sat under the next dashboard card, which took the taps.
   const x=setupLimits();x.states['switch.guard']={state:'off',attributes:{}};x.card._ids.limit_disable_all='switch.guard';
   let shown=0;
   const ask={matches:()=>false,showPopover:()=>{shown++;},focus(){},select:undefined};
@@ -2096,7 +2096,7 @@ test('Manual mode notice: only when it is on, a schedule is on, and the charger 
   assert.doesNotMatch(setupAll({sections:['schedules'], over:{...SCHED}}).html(), /class="override"/, 'a charger without the sensor says nothing');
 });
 test('REVE One charge: the manual-mode notice, no Turn off (turning it off keeps manual mode)', () => {
-  // Anton, 18.10: on REVE One charge is manual mode; its Turn off brought neither schedules nor limits back.
+  // 18.10: on REVE One charge is manual mode; its Turn off brought neither schedules nor limits back.
   const h = setupAll({sections:['schedules', 'limits'], over:{...SCHED, ...ONE('on'), ...MANUAL('on'), limit_energy_enabled:['switch.lee','on']}}).html();
   assert.match(h, /REVE manual mode ignores the schedules until the connector is replugged/);
   assert.match(h, /REVE manual mode ignores the limits until the connector is replugged/);
@@ -2740,7 +2740,7 @@ test('the time reads in Ukrainian',()=>{
   assert.match(atNow(()=>setupSince({language:'uk',state:'Charge Complete',reason:'Charge Complete',since:'2026-10-21T00:15:00+00:00'}).html()),/status-since">о 03:15</);
 });
 
-// ---- REVE_PLUS 1.0.3: manual mode can be turned off without replugging (Anton, 23.10) ----
+// ---- REVE_PLUS 1.0.3: manual mode can be turned off without replugging (23.10) ----
 // The notes read as on Eveus firmware, each with Turn off: One charge and Stop turn their own
 // switch off; manual mode from the app turns Stop off, which also takes the station out of it.
 const LEAVABLE = (state) => ({manual_mode:['binary_sensor.manual', state, {can_turn_off:true}]});
@@ -2829,7 +2829,7 @@ test('two-line status: the note spans the row under the state, without the divid
 
 // ---- Battery SOC: "to go" leaves when the numbers need its room ----
 // "21.3kWh · 92₴ залишилось" was one unbreakable line: at the 11 px floor it still ran 16-23 px
-// past the tile at 320 px and 2.7 px at 360 (live, 2026-10-30). Anton: no second line, drop the word.
+// past the tile at 320 px and 2.7 px at 360 (live, 2026-10-30). No second line: drop the word.
 function fitNote({text,box,note=true}) {
   const x=setupStatus({sections:['status']});
   const word={hidden:false};
@@ -3009,6 +3009,131 @@ test('the voltage tile belongs to the last session: not shown while charging',()
   const live=setupAll({sections:['session'],charging:true,over:voltages});
   assert.doesNotMatch(live.html(),/last_session_min_voltage/);
 });
+
+// ---- REVE 1.0.6: the running session's lowest and highest voltage, one tile in the live row.
+const liveVolts={session_min_voltage:['sensor.smin',223,{unit_of_measurement:'V'}],
+  session_max_voltage:['sensor.smax',230,{unit_of_measurement:'V'}]};
+test('the live session shows its voltage range after energy, cost and time',()=>{
+  for (const charging of [true,false]) {
+    const x=setupAll({sections:['session'],charging,over:liveVolts}).html();
+    assert.match(x,/data-more-info="session_time"[^]*data-more-info="session_min_voltage"[^>]*>[^]*>223–230<small>V<\/small>/);
+    assert.match(x,/title="Session: lowest–highest voltage — /);
+  }
+  const uk=setupAll({sections:['session'],language:'uk',over:liveVolts}).html();
+  assert.match(uk,/title="Сесія: мін.–макс. напруга — /);
+});
+test('the live voltage tile: one value, none, hidden, offline',()=>{
+  const one=setupAll({sections:['session'],over:{...liveVolts,session_min_voltage:['sensor.smin','unknown']}}).html();
+  assert.match(one,/data-more-info="session_max_voltage"[^]*>230<small>V<\/small>/);
+  const none=setupAll({sections:['session'],over:{session_min_voltage:['sensor.smin','unknown'],session_max_voltage:['sensor.smax','unknown']}}).html();
+  assert.doesNotMatch(none,/session_m(in|ax)_voltage/);
+  assert.doesNotMatch(setupAll({sections:['session']}).html(),/session_m(in|ax)_voltage/);
+  assert.doesNotMatch(setupAll({sections:['session'],hide:['session.voltage'],over:liveVolts}).html(),/session_m(in|ax)_voltage/);
+  const off=setupAll({sections:['session'],over:{...liveVolts,state:['sensor.state','unavailable'],session_min_voltage:['sensor.smin','unavailable'],session_max_voltage:['sensor.smax','unavailable']}}).html();
+  assert.doesNotMatch(off,/data-more-info="session_m(in|ax)_voltage"/);
+});
+test('unplugged, the last session keeps its own range and the live one is not drawn',()=>{
+  const x=setupAll({sections:['session'],charging:false,over:{...unplugged,...voltages,...liveVolts}}).html();
+  assert.match(x,/>221–231<small>V<\/small>/);
+  assert.doesNotMatch(x,/data-more-info="session_m(in|ax)_voltage"/);
+});
+test('size: with a live voltage range, Large counts it as an item',()=>{
+  const three=setupAll({sections:['session'],hide:['session.time','session.rate'],size:{session:'large'},over:liveVolts}).html();
+  assert.doesNotMatch(three,/ big"/);
+  const two=setupAll({sections:['session'],hide:['session.time','session.rate','session.cost'],size:{session:'large'},over:liveVolts}).html();
+  assert.match(two,/class="sl session big"/);assert.match(two,/>223–230<small>V/);
+});
+
+// ---- REVE: the session's highest box temperature, one tile after the voltage range.
+const liveTemp={session_max_box_temperature:['sensor.stemp',23,{unit_of_measurement:'°C'}]};
+const lastTemp={last_session_max_box_temperature:['sensor.ltemp',20,{unit_of_measurement:'°C'}]};
+test('the live session shows its highest box temperature after the voltage range',()=>{
+  const x=setupAll({sections:['session'],over:{...liveVolts,...liveTemp}}).html();
+  assert.match(x,/data-more-info="session_min_voltage"[^]*data-more-info="session_max_box_temperature"[^>]*title="Session: highest box temperature — [^]*>23<small>°C<\/small>/);
+  const uk=setupAll({sections:['session'],language:'uk',over:liveTemp}).html();
+  assert.match(uk,/title="Сесія: макс. температура корпусу — /);
+  const zero=setupAll({sections:['session'],over:{session_max_box_temperature:['sensor.stemp',0,{unit_of_measurement:'°C'}]}}).html();
+  assert.match(zero,/>0<small>°C<\/small>/,'0 °C is a reading');
+});
+test('the temperature tile: unknown, hidden, unplugged',()=>{
+  assert.doesNotMatch(setupAll({sections:['session'],over:{session_max_box_temperature:['sensor.stemp','unknown']}}).html(),/session_max_box_temperature/);
+  assert.doesNotMatch(setupAll({sections:['session'],hide:['session.temp'],over:liveTemp}).html(),/session_max_box_temperature/);
+  const out=setupAll({sections:['session'],charging:false,over:{...unplugged,...voltages,...lastTemp,...liveTemp}}).html();
+  assert.match(out,/data-more-info="last_session_min_voltage"[^]*data-more-info="last_session_max_box_temperature"[^>]*title="Last session: highest box temperature — [^]*>20<small>°C<\/small>/);
+  assert.doesNotMatch(out,/data-more-info="session_max_box_temperature"/);
+  assert.doesNotMatch(setupAll({sections:['session'],charging:false,hide:['session.temp'],over:{...unplugged,...lastTemp}}).html(),/last_session_max_box_temperature/);
+});
+test('size: the temperature counts against Large only where the charger reports it live',()=>{
+  const classic=setupAll({sections:['session'],hide:['session.time','session.rate'],size:{session:'large'}}).html();
+  assert.match(classic,/class="sl session big"/);
+  const three=setupAll({sections:['session'],hide:['session.time','session.rate','session.voltage'],size:{session:'large'},over:liveTemp}).html();
+  assert.doesNotMatch(three,/ big"/);
+  const two=setupAll({sections:['session'],hide:['session.time','session.rate','session.cost','session.voltage'],size:{session:'large'},over:liveTemp}).html();
+  assert.match(two,/class="sl session big"/);assert.match(two,/>23<small>°C/);
+});
+test('size: REVE before 1.0.6 has the session extremes unavailable, so Large still fits',()=>{
+  const older={session_min_voltage:['sensor.smin','unavailable'],session_max_voltage:['sensor.smax','unavailable'],session_max_box_temperature:['sensor.stemp','unavailable']};
+  const x=setupAll({sections:['session'],hide:['session.time','session.rate'],size:{session:'large'},over:older}).html();
+  assert.match(x,/class="sl session big"/);
+  const between=setupAll({sections:['session'],hide:['session.time','session.rate'],size:{session:'large'},over:{...older,session_max_box_temperature:['sensor.stemp','unknown']}}).html();
+  assert.doesNotMatch(between,/ big"/,'on 1.0.6 between sessions the layout keeps counting it');
+});
+
+for (const fits of [false, true]) {
+  const firmware = fits ? 'older REVE' : 'REVE 1.0.6';
+  test(`editor and card agree on Session Large for ${firmware}`, async () => {
+    const config = {sections:['session'], device_id:'selected-reve', ...(fits ? {} : {mode:'advanced'})};
+    const extremes = {...liveVolts, ...liveTemp};
+    const over = fits ? Object.fromEntries(Object.entries(extremes).map(([key, [id]]) => [key, [id, 'unavailable']])) : extremes;
+    const {card, hass, html} = setupAll({...config, over});
+    const selected = await hass.callWS();
+    const other = setupAll({over:fits ? {session_max_box_temperature:['sensor.other_reve_temp', 31]} : {}});
+    const otherMapping = await other.hass.callWS();
+    Object.assign(hass.states, {'sensor.other_reve_temp': other.states['sensor.other_reve_temp']});
+    hass.callWS = async (msg) => {
+      assert.equal(msg.type, 'eveus/card_entities');
+      return msg.device_id === config.device_id ? selected : otherMapping;
+    };
+    const {editor, events, last} = setupEditor(config);
+    editor.hass = hass;
+    await new Promise((resolve) => setImmediate(resolve));
+    editor._expand('session');
+    editor._toggleItem('session.time');
+    editor._toggleItem('session.rate');
+
+    const largeSession = /class="sl session big"/;
+    const disabledLarge = /data-size="session.large" disabled/;
+    card.setConfig({...last(), size:{session:'large'}});
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.match(html(), /class="sl session(?: big)?"/);
+    assert.equal(largeSession.test(html()), fits);
+    assert.equal(disabledLarge.test(editor._sectionsHtml()), !fits, 'the editor must match the rendered size');
+
+    const edits = events.length;
+    editor._setSize('session', 'large');
+    if (fits) {
+      assert.equal(last().size.session, 'large');
+      card.setConfig(last());
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.match(html(), largeSession);
+    } else {
+      assert.equal(events.length, edits, 'an oversized selection must not be saved');
+      editor._toggleItem('session.cost');
+      editor._toggleItem('session.temp');
+      editor._setSize('session', 'large');
+      assert.equal(last().size.session, 'large', 'energy and voltage fit');
+      card.setConfig(last());
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.match(html(), largeSession);
+
+      editor._toggleItem('session.temp');
+      assert.equal(last().size, undefined, 'showing a third reported item restores Normal');
+      card.setConfig(last());
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.match(html(), /class="sl session"/);
+    }
+  });
+}
 
 test('whole energy and cost readouts keep the original measurements for More Info',()=>{
   for (const language of ['en','uk']) {
@@ -3536,6 +3661,19 @@ test('F037: Target SOC can be stepped and edited while the charger is offline; c
   assert.equal(card._editingLimit, null);
   await card._commitLimitEdit('target_soc', '90');
   assert.equal(calls.at(-1)[2].value, 90);
+});
+
+test('the SOC limit toggle works while the charger is offline, like Target SOC; charger limits do not', async () => {
+  const {card, calls} = setupLimits({online:false});
+  const html = card.shadowRoot.innerHTML;
+  assert.doesNotMatch(html, /data-limit-toggle="limit_soc_enabled"[^>]*disabled/);
+  assert.match(html, /data-limit-toggle="limit_energy_enabled"[^>]*disabled/);
+  await card._toggleLimit('limit_soc_enabled');
+  assert.equal(calls.length, 0, 'turning a limit off still asks first');
+  await card._confirmGuard();
+  assert.deepEqual(calls.map((c) => [c[0], c[1], c[2].entity_id]), [['switch', 'turn_off', 'switch.soc']]);
+  await card._toggleLimit('limit_energy_enabled', true);
+  assert.equal(calls.length, 1);
 });
 
 // ---------- F011: the next start is looked for over the whole week and in every enabled schedule ----------

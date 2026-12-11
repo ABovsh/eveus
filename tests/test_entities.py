@@ -1622,10 +1622,10 @@ def test_device_info_is_built_once_per_snapshot_not_once_per_entity(monkeypatch)
     other = _Updater()  # a second charger never shares the first one's metadata
     other.data = dict(updater.data)
     other.scheme = "http"
-    other.host = "192.168.1.51"  # NOSONAR(python:S1313) - RFC 1918 test fixture
+    other.host = "10.0.0.51"  # NOSONAR(python:S1313) - RFC 1918 test fixture
     probe = Probe(other)
     probe._maybe_finalize_device_info()
-    assert probe._attr_device_info["configuration_url"].endswith("192.168.1.51")
+    assert probe._attr_device_info["configuration_url"].endswith("10.0.0.51")
 
 
 def test_device_info_snapshot_picks_up_a_late_init_firmware_fallback() -> None:

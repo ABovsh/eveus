@@ -83,7 +83,8 @@ const UNIT_FACTORS = [
 const TO_CELSIUS = {'°C': (v) => v, '°F': (v) => (v - 32) * 5 / 9, K: (v) => v - 273.15};
 const NATIVE_UNITS = {
   box_temperature: '°C', plug_temperature: '°C', leakage_current: 'mA',
-  voltage: 'V', last_session_min_voltage: 'V', last_session_max_voltage: 'V',
+  voltage: 'V', last_session_min_voltage: 'V', last_session_max_voltage: 'V', session_min_voltage: 'V', session_max_voltage: 'V',
+  session_max_box_temperature: '°C', last_session_max_box_temperature: '°C',
   power: 'W', current: 'A', charging_current: 'A', adaptive_current_limit: 'A',
   schedule_1_current_limit: 'A', schedule_2_current_limit: 'A',
   session_energy: 'kWh', total_energy: 'kWh', counter_a_energy: 'kWh', counter_b_energy: 'kWh',
@@ -189,7 +190,7 @@ const I18N = {
     capCurrent: 'current limit', capEnergy: 'energy limit',
     zone: 'Time zone', clock: 'Charger clock', drift: 'Clock drift: charger clock minus Home Assistant', sync: 'Sync', synced: 'Sent',
     syncTitle: 'Sync time: set the charger clock from Home Assistant', units: {s: 's', min: 'min', h: 'h'},
-    lastSession: 'Last session', lastSessionVoltage: 'Last session: lowest–highest voltage', rateNames: {'Primary Rate': 'Primary rate'},
+    lastSession: 'Last session', lastSessionVoltage: 'Last session: lowest–highest voltage', sessionVoltage: 'Session: lowest–highest voltage', sessionMaxTemp: 'Session: highest box temperature', lastSessionMaxTemp: 'Last session: highest box temperature', rateNames: {'Primary Rate': 'Primary rate'},
     faultLabels: {plug_temperature: 'plug', box_temperature: 'box', voltage: 'mains', leakage_current: 'leakage', current: 'current'},
     faultLimit: 'limit',
     faultHints: {cool: 'wait for it to cool', voltage: 'wait for the mains voltage to return to normal',
@@ -261,7 +262,7 @@ const I18N = {
     capCurrent: 'ліміт струму', capEnergy: 'ліміт енергії',
     zone: 'Часовий пояс', clock: 'Годинник станції', drift: 'Зміщення часу: годинник станції мінус Home Assistant', sync: 'Синхр.', synced: 'Надіслано',
     syncTitle: 'Синхронізувати час: виставити годинник станції за Home Assistant', units: {s: 'с', min: 'хв', h: 'год'},
-    lastSession: 'Остання сесія', lastSessionVoltage: 'Остання сесія: мін.–макс. напруга', rateNames: {'Primary Rate': 'Основний тариф', 'Rate 2': 'Тариф 2', 'Rate 3': 'Тариф 3'},
+    lastSession: 'Остання сесія', lastSessionVoltage: 'Остання сесія: мін.–макс. напруга', sessionVoltage: 'Сесія: мін.–макс. напруга', sessionMaxTemp: 'Сесія: макс. температура корпусу', lastSessionMaxTemp: 'Остання сесія: макс. температура корпусу', rateNames: {'Primary Rate': 'Основний тариф', 'Rate 2': 'Тариф 2', 'Rate 3': 'Тариф 3'},
     faultLabels: {plug_temperature: 'конектор', box_temperature: 'корпус', voltage: 'мережа', leakage_current: 'витік', current: 'струм'},
     faultLimit: 'поріг',
     faultHints: {cool: 'зачекайте, поки охолоне', voltage: 'зачекайте, поки напруга мережі повернеться в норму',
@@ -322,7 +323,7 @@ const LEGACY_LAYOUTS = {
 // What each section is made of. `hide: [section.item]` drops an item; the ids are part of saved configs.
 const ITEMS = {
   status: ['power'], actions: ['ocpp', 'one_charge', 'stop'], advanced_controls: ['initial', 'target', 'capacity', 'loss'],
-  basic_info: ['voltage', 'power', 'current'], session: ['energy', 'cost', 'time', 'rate', 'voltage'], limits: ['soc', 'energy', 'time', 'cost'],
+  basic_info: ['voltage', 'power', 'current'], session: ['energy', 'cost', 'time', 'rate', 'voltage', 'temp'], limits: ['soc', 'energy', 'time', 'cost'],
   schedules: ['schedule_1', 'schedule_2', 'days', 'more', 'rates'], time: ['zone', 'drift', 'sync'], history: ['month', 'total', 'counter_a', 'counter_b'],
   safety: ['box', 'plug', 'ground', 'leak', 'connection', 'socket'],
 };
@@ -341,9 +342,25 @@ const moved = (node) => node.nodeType === 1 && [...node.querySelectorAll('input,
   el.tagName === 'SELECT' ? [...el.options].some((o) => o.selected !== o.defaultSelected) : el.value !== el.defaultValue);
 const sectionsOf = (config) => config.sections ?? LEGACY_LAYOUTS[config.layout] ?? SECTIONS;
 const sizesOf = (section) => [...(FOLDABLE.includes(section) ? ['small'] : []), 'normal', ...(LARGE.has(section) ? ['large'] : [])];
-// Items only the last-session row has: Large is about the live row, so they do not count against it.
-const LAST_SESSION_ONLY = new Set(['session.voltage']);
-const largeFits = (config, section) => (ITEMS[section] || []).filter((i) => !LAST_SESSION_ONLY.has(`${section}.${i}`) && !config.hide?.includes(`${section}.${i}`)).length <= LARGE_MAX_ITEMS;
+function cardEntities(hass, deviceId) {
+  const msg = {type: 'eveus/card_entities'};
+  if (deviceId) msg.device_id = deviceId;
+  return hass.callWS(msg);
+}
+// Items the live row draws only where the charger reports them (REVE 1.0.6 session voltages
+// and temperature): Large is about the live row, so they count against it only when drawn there.
+const LIVE_WHEN_REPORTED = new Set(['session.voltage', 'session.temp']);
+function liveSessionReported(stateOf) {
+  const reported = (key) => {
+    const state = stateOf(key)?.state;
+    return state !== undefined && state !== 'unavailable';
+  };
+  const items = new Set();
+  if (reported('session_min_voltage') || reported('session_max_voltage')) items.add('voltage');
+  if (reported('session_max_box_temperature')) items.add('temp');
+  return items;
+}
+const largeFits = (config, section, reported = new Set()) => (ITEMS[section] || []).filter((i) => (reported.has(i) || !LIVE_WHEN_REPORTED.has(`${section}.${i}`)) && !config.hide?.includes(`${section}.${i}`)).length <= LARGE_MAX_ITEMS;
 // Editor words: what each section shows, in words a first-time user recognises.
 const EDITOR_I18N = {
   en: {
@@ -359,7 +376,7 @@ const EDITOR_I18N = {
       status: {power: 'Power · current'}, actions: {ocpp: 'OCPP', one_charge: 'One charge', stop: 'Stop'},
       advanced_controls: {initial: 'Initial', target: 'Target', capacity: 'Capacity', loss: 'Loss'},
       basic_info: {voltage: 'Voltage', power: 'Power', current: 'Current'},
-      session: {energy: 'Energy', cost: 'Cost', time: 'Time', rate: 'Rate', voltage: 'Voltage range (REVE)'}, limits: {soc: 'SOC', energy: 'Energy', time: 'Time', cost: 'Cost'},
+      session: {energy: 'Energy', cost: 'Cost', time: 'Time', rate: 'Rate', voltage: 'Voltage range (REVE)', temp: 'Max box temperature (REVE)'}, limits: {soc: 'SOC', energy: 'Energy', time: 'Time', cost: 'Cost'},
       schedules: {schedule_1: 'Schedule 1', schedule_2: 'Schedule 2', days: 'Days (REVE)', more: 'Schedules 3–8 (REVE)', rates: 'Tariffs (REVE)'}, time: {zone: 'Time zone', drift: 'Clock or drift', sync: 'Sync'},
       history: {month: 'This month', total: 'Total', counter_a: 'Counter A', counter_b: 'Counter B'},
       safety: {box: 'Box', plug: 'Plug', ground: 'Ground', leak: 'Leakage', connection: 'Connection', socket: 'Socket 16 A'},
@@ -385,7 +402,7 @@ const EDITOR_I18N = {
       status: {power: 'Потужність · струм'}, actions: {ocpp: 'OCPP', one_charge: 'Один заряд', stop: 'Стоп'},
       advanced_controls: {initial: 'Початковий', target: 'Ціль', capacity: 'Ємність', loss: 'Втрати'},
       basic_info: {voltage: 'Напруга', power: 'Потужність', current: 'Струм'},
-      session: {energy: 'Енергія', cost: 'Вартість', time: 'Час', rate: 'Тариф', voltage: 'Діапазон напруги (REVE)'}, limits: {soc: 'SOC', energy: 'Енергія', time: 'Час', cost: 'Вартість'},
+      session: {energy: 'Енергія', cost: 'Вартість', time: 'Час', rate: 'Тариф', voltage: 'Діапазон напруги (REVE)', temp: 'Макс. температура корпусу (REVE)'}, limits: {soc: 'SOC', energy: 'Енергія', time: 'Час', cost: 'Вартість'},
       schedules: {schedule_1: 'Розклад 1', schedule_2: 'Розклад 2', days: 'Дні (REVE)', more: 'Розклади 3–8 (REVE)', rates: 'Тарифи (REVE)'}, time: {zone: 'Часовий пояс', drift: 'Час або зміщення', sync: 'Синхронізація'},
       history: {month: 'Цей місяць', total: 'Загалом', counter_a: 'Лічильник A', counter_b: 'Лічильник B'},
       safety: {box: 'Корпус', plug: 'Конектор', ground: 'Заземлення', leak: 'Витік', connection: "Зв'язок", socket: 'Розетка 16 А'},
@@ -677,10 +694,8 @@ class EveusCard extends HTMLElement {
   async _resolve() {
     const generation = this._generation;
     this._resolving = true;
-    const msg = {type: 'eveus/card_entities'};
-    if (this._config.device_id) msg.device_id = this._config.device_id;
     try {
-      const result = await this._hass.callWS(msg);
+      const result = await cardEntities(this._hass, this._config.device_id);
       if (generation !== this._generation) return;
       this._ids = result.entities;
       this._deviceId = result.device_id;
@@ -894,7 +909,7 @@ class EveusCard extends HTMLElement {
   // for `id` and does nothing if the switch is already there or the card now points at another entity.
   async _toggleLimit(key, confirmed = false, want, id = this._ids?.[key]) {
     const entity = this._state(key);
-    if (!this._online || !entity || (!['on', 'off'].includes(entity.state) && !this._assumedUnknown(key))) return;
+    if (!this._editable(key) || !entity || (!['on', 'off'].includes(entity.state) && !this._assumedUnknown(key))) return;
     if (id !== this._ids?.[key]) return;
     const value = typeof want === 'boolean' ? want : !this._limitOn(key);
     if (value === this._limitOn(key)) return;
@@ -915,8 +930,8 @@ class EveusCard extends HTMLElement {
       this._rejectLimitPending(key, timer);
     }
   }
-  // Target SOC is the integration's own number, available whether or not the charger answers.
-  _editable(key) { return this._online || key === 'target_soc'; }
+  // Target SOC and its switch are the integration's own, available whether or not the charger answers.
+  _editable(key) { return this._online || key === 'target_soc' || key === 'limit_soc_enabled'; }
   async _stepLimit(key, direction) {
     const entity = this._state(key), attrs = entity?.attributes;
     const value = this._limitValue(key);
@@ -999,7 +1014,7 @@ class EveusCard extends HTMLElement {
     const belowMin = target !== null && target < SOC_LIMIT_MIN_TARGET;
     const unit = belowMin ? `≥${SOC_LIMIT_MIN_TARGET} %` : this._unit(key, fallbackUnit);
     return `<div class="${cls}">
-      <button class="limit-toggle" data-limit-toggle="${toggle}" role="switch" aria-checked="${enabled}" aria-label="${label}: ${this._t.limit}" ${belowMin ? `title="${this._t.socFloor(SOC_LIMIT_MIN_TARGET)}" ` : ''}${!this._online || locked || belowMin ? 'disabled' : ''}>
+      <button class="limit-toggle" data-limit-toggle="${toggle}" role="switch" aria-checked="${enabled}" aria-label="${label}: ${this._t.limit}" ${belowMin ? `title="${this._t.socFloor(SOC_LIMIT_MIN_TARGET)}" ` : ''}${!this._editable(toggle) || locked || belowMin ? 'disabled' : ''}>
         <span data-fit="10.5">${label}<small class="tile-unit">${unit}</small></span><i></i>
       </button>
       ${this._numberValue({key, label, fallbackUnit, readonly, unit: false, scope: 'limits'}, locked)}
@@ -1189,10 +1204,13 @@ class EveusCard extends HTMLElement {
     const raw = on ? this._state('session_time')?.state : null;
     const time = typeof raw === 'string' && /\d/.test(raw) ? t.sessionDuration(raw.replace(/\s+/g, ' ').trim()) : null;
     const shows = (item) => this._shows('session', item);
+    const volts = on ? this._voltRange('session_min_voltage', 'session_max_voltage') : null;
     const items = [
       !shows('energy') ? '' : this._infoItem('session_energy', 'mdi:lightning-bolt', e === null ? '—' : `${this._int(e)}<small>kWh</small>`, '', t.sessionEnergy, true),
       this._ids.session_cost && shows('cost') ? this._infoItem('session_cost', 'mdi:cash', c === null ? '—' : money(this._int(c), this._state('session_cost')?.attributes?.unit_of_measurement), '', t.sessionCost, true) : '',
       this._ids.session_time && shows('time') ? this._infoItem('session_time', 'mdi:timer-outline', time ?? '—', '', t.sessionTime, true) : '',
+      volts && shows('voltage') ? this._infoItem(volts.key, 'mdi:sine-wave', `${volts.range}<small>V</small>`, '', t.sessionVoltage, true) : '',
+      on ? this._tempItem('session_max_box_temperature', t.sessionMaxTemp, true) : '',
     ].join('');
     return `<section class="${['sl', 'session', on ? '' : 'off'].filter(Boolean).join(' ')}" aria-label="${t.aria.session}">
       <ha-icon icon="mdi:counter"></ha-icon><span class="label session-label">${label}</span><div class="info-row session-row">${items}</div>
@@ -2057,7 +2075,8 @@ class EveusCard extends HTMLElement {
     const size = this._config.size?.[section];
     if (!FOLDABLE.includes(section) || (size ? size !== 'small' : !this._folding)) {
       const html = this[`_${section}Section`]();
-      return size === 'large' && largeFits(this._config, section) ? this._large(html) : html;
+      const reported = size === 'large' && section === 'session' ? liveSessionReported((key) => this._state(key)) : undefined;
+      return size === 'large' && largeFits(this._config, section, reported) ? this._large(html) : html;
     }
     const open = this._open.has(section) || (section === 'history' && !!this._resetAsk);
     // Limits and Adaptive already have a head row: it is the fold's head too.
@@ -2123,6 +2142,19 @@ class EveusCard extends HTMLElement {
     if (car === 'on' || car === 'off') return car === 'off';
     return this._state('state')?.state === 'Standby';
   }
+  // REVE records the lowest and highest mains voltage of a session: one tile, "221–231 V",
+  // that opens the minimum (the maximum when only that is known); null without either.
+  _voltRange(lowKey, highKey) {
+    const [low, high] = [lowKey, highKey].map((key) => (this._ids?.[key] ? this._num(key) : null));
+    const volts = [low, high].filter((v) => v !== null).map((v) => Math.round(v));
+    if (!volts.length) return null;
+    return {key: low !== null ? lowKey : highKey, range: volts.length === 2 && volts[0] !== volts[1] ? `${volts[0]}–${volts[1]}` : String(volts[0])};
+  }
+  // A whole-degree temperature tile, or '' when unknown or hidden.
+  _tempItem(key, title, fit) {
+    const v = this._ids?.[key] && this._shows('session', 'temp') ? this._num(key) : null;
+    return v === null ? '' : this._infoItem(key, 'mdi:thermometer-high', `${Math.round(v)}<small>°C</small>`, '', title, fit);
+  }
   _lastSession() {
     const t = this._t;
     const e = this._ids.last_session_energy ? this._num('last_session_energy') : null;
@@ -2131,15 +2163,13 @@ class EveusCard extends HTMLElement {
     const at = this._state('last_session_energy')?.attributes?.finished_at;
     const when = at && !Number.isNaN(Date.parse(at)) ? this._stamp(new Date(at)).text : '';
     const shows = (item) => this._shows('session', item);
-    // REVE records the lowest and highest mains voltage of each session: one tile, "221–231 V".
-    const lows = ['last_session_min_voltage', 'last_session_max_voltage'].map((key) => (this._ids[key] ? this._num(key) : null));
-    const volts = lows.filter((v) => v !== null).map((v) => Math.round(v));
-    const range = volts.length === 2 && volts[0] !== volts[1] ? `${volts[0]}–${volts[1]}` : volts.length ? String(volts[0]) : null;
+    const volts = this._voltRange('last_session_min_voltage', 'last_session_max_voltage');
     const items = [
       shows('energy') ? this._infoItem('last_session_energy', 'mdi:lightning-bolt', `${this._int(e)}<small>kWh</small>`, '', t.lastSession, LAST_SESSION_FIT) : '',
       this._ids.last_session_cost && shows('cost') ? this._infoItem('last_session_cost', 'mdi:cash', c === null ? '—' : money(this._int(c), this._state('last_session_cost')?.attributes?.unit_of_measurement), '', t.lastSession, LAST_SESSION_FIT) : '',
       this._ids.last_session_duration && shows('time') ? this._infoItem('last_session_duration', 'mdi:timer-outline', s === null ? '—' : t.sessionDuration(hms(s)), '', t.lastSession, LAST_SESSION_FIT) : '',
-      range !== null && shows('voltage') ? this._infoItem(this._ids.last_session_min_voltage && lows[0] !== null ? 'last_session_min_voltage' : 'last_session_max_voltage', 'mdi:sine-wave', `${range}<small>V</small>`, '', t.lastSessionVoltage, LAST_SESSION_FIT) : '',
+      volts && shows('voltage') ? this._infoItem(volts.key, 'mdi:sine-wave', `${volts.range}<small>V</small>`, '', t.lastSessionVoltage, LAST_SESSION_FIT) : '',
+      this._tempItem('last_session_max_box_temperature', t.lastSessionMaxTemp, LAST_SESSION_FIT),
     ].join('');
     return `<section class="sl session last" aria-label="${t.lastSession}">
       <ha-icon icon="mdi:history"></ha-icon><span class="label session-label">${t.lastSession}${when ? `<small>${when}</small>` : ''}</span><div class="info-row session-row">${items}</div>
@@ -2938,27 +2968,33 @@ const ADVANCED_SECTIONS = ['advanced_info', 'advanced_controls'];
 class EveusCardEditor extends HTMLElement {
   setConfig(config) {
     this._config = {...config, sections: [...sectionsOf(config)]};
-    this._resolve();
+    void this._resolve();
     this._render();
   }
-  set hass(hass) { this._hass = hass; this._resolve(); this._render(); }
+  set hass(hass) { this._hass = hass; void this._resolve(); this._render(); }
 
-  // Same rule as the card: an explicit mode wins, otherwise Advanced exactly when the
-  // integration publishes an SOC. Until the lookup answers, nothing is greyed.
-  _resolve() {
-    const want = this._config?.device_id || null;
-    if (!this._hass?.callWS || this._config?.mode || this._socFor === want) return;
-    this._socFor = want;
-    this._hasSoc = undefined;
-    const msg = {type: 'eveus/card_entities'};
-    if (want) msg.device_id = want;
-    // An answer about a device the editor no longer shows is dropped.
-    this._hass.callWS(msg)
-      .then((res) => { if (this._socFor === want) this._hasSoc = !!res?.entities?.soc_percent; })
-      .catch(() => { if (this._socFor === want) this._hasSoc = true; })
-      .finally(() => this._render());
+  async _resolve() {
+    const deviceId = this._config?.device_id || null;
+    if (!this._config || !this._hass?.callWS || this._entityLookup?.deviceId === deviceId) return;
+    const lookup = this._entityLookup = {deviceId};
+    this._ids = undefined;
+    let ids;
+    try {
+      const result = await cardEntities(this._hass, deviceId);
+      ids = result?.entities ?? {};
+    } catch {
+      // Keep the editor usable until entity information is available.
+    }
+    if (this._entityLookup !== lookup) return;
+    this._ids = ids;
+    this._render();
   }
+  get _hasSoc() { return this._ids && !!this._ids.soc_percent; }
   get _basic() { return this._config.mode ? this._config.mode === 'basic' : this._hasSoc === false; }
+  _largeFits(section) {
+    const reported = section === 'session' ? liveSessionReported((key) => this._hass?.states?.[this._ids?.[key]]) : undefined;
+    return largeFits(this._config, section, reported);
+  }
   get _foldDefault() { return this._config.sections.length >= FOLD_MIN_SECTIONS; }
   // Basic mode has no SOC: those rows stay in the config (back on switching to Advanced) but
   // are greyed, last, and out of the ordering.
@@ -2999,7 +3035,7 @@ class EveusCardEditor extends HTMLElement {
       const sizes = sizesOf(key), expandable = shown && ((ITEMS[key]?.length ?? 0) > minItems(key) || sizes.length > 1), open = expandable && this._open?.has(key);
       const expand = expandable ? `<button type="button" data-expand="${key}" class="${open ? 'open' : ''}" title="${l.itemsTitle}" aria-expanded="${!!open}"><ha-icon icon="mdi:tune-variant"></ha-icon></button>` : '';
       const hide = this._config.hide || [], left = (ITEMS[key] || []).filter((i) => !hide.includes(`${key}.${i}`)).length;
-      const size = this._sizeOf(key), fits = largeFits(this._config, key);
+      const size = this._sizeOf(key), fits = this._largeFits(key);
       const sizeRow = this._sizeOptionsHtml(key, sizes, size, fits);
       const items = open ? `<div class="items">${(ITEMS[key] || []).map((i) => {
         const id = `${key}.${i}`, on = !hide.includes(id);
@@ -3037,7 +3073,7 @@ class EveusCardEditor extends HTMLElement {
   _sizeOf(key) { return this._config.size?.[key] ?? this._sizeDefault(key); }
   // Only what differs from the default is written; Large waits until the section shows two items or fewer.
   _setSize(key, value) {
-    if (!sizesOf(key).includes(value) || (value === 'large' && !largeFits(this._config, key))) { this._render(); return; }
+    if (!sizesOf(key).includes(value) || (value === 'large' && !this._largeFits(key))) { this._render(); return; }
     const size = {...this._config.size};
     if (value === this._sizeDefault(key)) delete size[key]; else size[key] = value;
     this._writeSize(size);
@@ -3067,7 +3103,7 @@ class EveusCardEditor extends HTMLElement {
     delete rest.layout;
     this._config = hide.length ? {...rest, hide} : rest;
     // A shown item that makes the section too long for Large returns it to Normal.
-    if (this._config.size?.[section] === 'large' && !largeFits(this._config, section)) {
+    if (this._config.size?.[section] === 'large' && !this._largeFits(section)) {
       const size = {...this._config.size};
       delete size[section];
       // Counters default to Small on a long card. Removing Large alone
@@ -3117,7 +3153,7 @@ class EveusCardEditor extends HTMLElement {
         // On by default: only Off is written.
         if (adapt === false) next.adapt = false; else delete next.adapt;
         this._config = next;
-        this._resolve();
+        void this._resolve();
         this._render();
         this.dispatchEvent(new CustomEvent('config-changed', {detail: {config: next}, bubbles: true, composed: true}));
       });

@@ -265,7 +265,7 @@ def test_setup_rejects_a_username_basic_auth_cannot_encode() -> None:
     hass = _Hass()
 
     result = asyncio.run(
-        _flow(hass).async_step_user(_user_input(**{CONF_USERNAME: "Антон"}))
+        _flow(hass).async_step_user(_user_input(**{CONF_USERNAME: "Олена"}))
     )
 
     assert result["errors"] == {"base": "invalid_input"}

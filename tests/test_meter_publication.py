@@ -15,7 +15,7 @@ def make_meter(monkeypatch, key='total_energy'):
     clock = [120.0]
     monkeypatch.setattr(sd.dt_util, 'utcnow', lambda: datetime.fromtimestamp(clock[0], timezone.utc))
     field = METERS[key]
-    updater = PayloadUpdater({field:10, 'state':4, 'evseEnabled':0, 'sessionTime':100}, available=True, host='192.168.1.50')
+    updater = PayloadUpdater({field:10, 'state':4, 'evseEnabled':0, 'sessionTime':100}, available=True, host='10.0.0.50')
     spec = next(s for s in sd.create_sensor_specifications() if s.key == key)
     entity = sd.create_sensor(spec, updater, 1)
     entity.async_write_ha_state = Mock()
@@ -130,7 +130,7 @@ def make_banded(monkeypatch, key='total_energy'):
     energy = ENERGY_OF.get(key, field)
     updater = PayloadUpdater(
         {energy: 10.0, field: 10.0, 'state': 4, 'evseEnabled': 0, 'sessionTime': 100},
-        available=True, host='192.168.1.50',
+        available=True, host='10.0.0.50',
     )
     spec = next(s for s in sd.create_sensor_specifications() if s.key == key)
     entity = sd.create_sensor(spec, updater, 1)

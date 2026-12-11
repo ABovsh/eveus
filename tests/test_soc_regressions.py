@@ -80,7 +80,7 @@ def test_soc_switch_reenabled_while_suspended_survives_reload() -> None:
 
 
 def test_soc_limit_rearms_for_a_session_begun_between_polls() -> None:
-    """Anton, 2026-10-30: a session clock that starts over proves a new
+    """2026-10-30: a session clock that starts over proves a new
     session even when no idle poll was seen in between (connector replugged or
     charger power-cycled within one poll), so the limit applies to it too."""
     calc = _calc()

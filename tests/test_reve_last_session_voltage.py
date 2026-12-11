@@ -34,7 +34,7 @@ def _station(charger: _Charger, *items: dict[str, Any]) -> None:
 
 def test_parse_takes_phase_a_of_the_newest_session() -> None:
     assert reve.parse_last_session_voltage([_ITEM]) == {
-        "min": 221, "max": 231, "stop_at": 1794132326,
+        "min": 221, "max": 231, "max_temp": None, "stop_at": 1794132326,
     }
 
 
@@ -79,7 +79,7 @@ def test_the_updater_reads_the_last_session_from_the_station(monkeypatch: pytest
     charger, updater = _known(monkeypatch)
     _station(charger, _ITEM)
     got = asyncio.run(updater.async_read_last_session())
-    assert got == {"min": 221, "max": 231, "stop_at": 1794132326}
+    assert got == {"min": 221, "max": 231, "max_temp": None, "stop_at": 1794132326}
     sent = [body for path, body in charger.calls if path == "/graphql"]
     assert len(sent) == 1
     assert sent[0]["operationName"] == "ListSessions"
@@ -94,7 +94,7 @@ def test_two_sensors_asking_together_cost_one_request(monkeypatch: pytest.Monkey
     async def both() -> list[Any]:
         return await asyncio.gather(updater.async_read_last_session(), updater.async_read_last_session())
 
-    assert asyncio.run(both()) == [{"min": 221, "max": 231, "stop_at": 1794132326}] * 2
+    assert asyncio.run(both()) == [{"min": 221, "max": 231, "max_temp": None, "stop_at": 1794132326}] * 2
     assert sum(1 for path, _ in charger.calls if path == "/graphql") == 1
 
 
@@ -405,14 +405,17 @@ def test_the_factory_builds_both_sensors_for_its_charger(monkeypatch: pytest.Mon
     )
 
     _charger, updater = _known(monkeypatch)
-    low, high = create_reve_last_session_sensors(updater, 2)
+    low, high, temp = create_reve_last_session_sensors(updater, 2)
     assert (low.ENTITY_NAME, low._key, low.icon, low._device_number) == (
         "Last Session Min Voltage", "min", "mdi:flash-triangle-outline", 2,
     )
     assert (high.ENTITY_NAME, high._key, high.icon, high._device_number) == (
         "Last Session Max Voltage", "max", "mdi:flash-triangle", 2,
     )
-    assert [s._device_number for s in create_reve_last_session_sensors(updater)] == [1, 1]
+    assert (temp.ENTITY_NAME, temp._key, temp.icon, temp._device_number) == (
+        "Last Session Max Box Temperature", "max_temp", "mdi:thermometer-high", 2,
+    )
+    assert [s._device_number for s in create_reve_last_session_sensors(updater)] == [1, 1, 1]
     assert _ReveLastSessionVoltageSensor(updater, "n", "min", "mdi:x")._device_number == 1
 
 
@@ -512,7 +515,7 @@ def test_a_finish_reads_on_its_delays_and_still_knows_the_session_shown(monkeypa
         assert len(reads) == 4
 
     asyncio.run(scenario())
-    assert names == ["eveus last session min voltage"] * 2
+    assert names == ["eveus last session min"] * 2
 
 
 def test_reads_share_one_answer_for_less_than_ten_seconds(monkeypatch: pytest.MonkeyPatch) -> None:

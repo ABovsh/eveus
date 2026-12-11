@@ -10,6 +10,8 @@ from homeassistant.util import dt as dt_util
 from conftest import snapshot_of
 import custom_components.eveus.sensor_definitions as sd
 from custom_components.eveus.const import (
+    CLOCK_DRIFT_CLEAR_POLLS,
+    CLOCK_DRIFT_TRIGGER_POLLS,
     TIME_DRIFT_QUANTUM_SECONDS,
     TIME_DRIFT_TOLERANCE_SECONDS,
 )
@@ -448,3 +450,81 @@ def test_charger_wall_clock_is_a_snapshot_view() -> None:
         {"timeZone": 3},
     ):
         assert EveusSnapshot.parse(bad, None).charger_wall_clock_s is None
+
+
+# --- a notice already in the registry at setup ---
+
+
+def _issue(active: bool, message: str = "clock_drift", placeholders=None):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        active=active, translation_key=message, translation_placeholders=placeholders
+    )
+
+
+def _poll(tracker, drift_seconds: int, times: int = 1):
+    decisions = [
+        tracker.evaluate(EveusSnapshot.parse(_drift_payload(drift_seconds), None))
+        for _ in range(times)
+    ]
+    return decisions[-1]
+
+
+@pytest.mark.parametrize(
+    ("message", "placeholders", "published"),
+    [
+        ("clock_drift", None, ("sync", 0)),
+        ("clock_drift_timezone", {"hours": "2"}, ("timezone", 2)),
+        ("clock_drift_timezone_following", {"hours": "1"}, ("timezone_following", 1)),
+        ("clock_drift_fractional_timezone", None, ("fractional", 0)),
+        ("clock_drift_timezone", {"hours": "x"}, ("timezone", 0)),
+    ],
+)
+def test_a_notice_kept_across_a_reload_resumes_raised_with_its_message(
+    message, placeholders, published
+) -> None:
+    from custom_components.eveus import ClockDriftTracker
+
+    tracker = ClockDriftTracker.resuming(_issue(True, message, placeholders))
+    assert tracker.published == published
+    assert _poll(tracker, -3600, 5) is None  # already raised: not raised again
+
+
+def test_a_restored_notice_is_raised_again_by_a_drift() -> None:
+    from custom_components.eveus import ClockDriftTracker
+
+    tracker = ClockDriftTracker.resuming(_issue(False))
+    assert tracker.published is None
+    assert _poll(tracker, -3600, CLOCK_DRIFT_TRIGGER_POLLS - 1) is None
+    assert _poll(tracker, -3600) is True
+    # Raised again: from now on it clears like any other.
+    assert _poll(tracker, 0, CLOCK_DRIFT_CLEAR_POLLS - 1) is None
+    assert _poll(tracker, 0) is False
+
+
+def test_a_restored_notice_is_cleared_by_a_recovery() -> None:
+    """Otherwise its Ignore would hide the next, unrelated drift."""
+    from custom_components.eveus import ClockDriftTracker
+
+    tracker = ClockDriftTracker.resuming(_issue(False))
+    assert _poll(tracker, 0, CLOCK_DRIFT_CLEAR_POLLS - 1) is None
+    assert _poll(tracker, 0) is False
+    assert _poll(tracker, 0, 3) is None
+
+
+def test_a_drift_inside_the_dead_band_does_not_clear_a_restored_notice() -> None:
+    from custom_components.eveus import ClockDriftTracker
+
+    tracker = ClockDriftTracker.resuming(_issue(False))
+    assert _poll(tracker, 300, 5) is None
+    assert _poll(tracker, 0, CLOCK_DRIFT_CLEAR_POLLS - 1) is None
+    assert _poll(tracker, 0) is False
+
+
+def test_without_a_notice_in_the_registry_the_tracker_starts_fresh() -> None:
+    from custom_components.eveus import ClockDriftTracker
+
+    tracker = ClockDriftTracker.resuming(None)
+    assert tracker.published is None
+    assert _poll(tracker, 0, 5) is None

@@ -180,7 +180,7 @@ def _leak_guard_expression(name: str) -> str:
     """One of the deny expressions, read from the script that owns it.
 
     The list moved out of the workflow and into `.github/leak-guard.sh` on
-    2026-09-06 (generated from /opt/scripts/git-hooks/leak-guard.sh). Reading it
+    2026-09-06 (a generated copy of the canonical leak-guard.sh). Reading it
     from wherever it lives today is the point: a test anchored to the old
     location stopped checking anything at all when the list moved.
     """
@@ -248,5 +248,5 @@ def test_leak_guard_denies_every_internal_doc_class_gitignore_lists() -> None:
         assert _guard_matches(internal_re, sample), (
             f".gitignore lists {pattern!r} as an internal-doc class but the leak "
             f"guard would let {sample!r} through — add it to INTERNAL_RE in "
-            "/opt/scripts/git-hooks/leak-guard.sh and re-run sync-leak-guard.sh"
+            "the canonical leak-guard.sh and re-run sync-leak-guard.sh"
         )

@@ -47,9 +47,9 @@ class _FakeEntry:
     """
 
     entry_id = "test_entry"
-    unique_id = "192.168.1.50"  # NOSONAR(python:S1313) - LAN test fixture
+    unique_id = "10.0.0.50"  # NOSONAR(python:S1313) - LAN test fixture
     data = {
-        CONF_HOST: "192.168.1.50",  # NOSONAR(python:S1313) - LAN test fixture
+        CONF_HOST: "10.0.0.50",  # NOSONAR(python:S1313) - LAN test fixture
         CONF_SCHEME: "https",
         CONF_USERNAME: "user",  # NOSONAR(python:S2068) - test fixture
         CONF_PASSWORD: "pass",  # NOSONAR(python:S2068) - test fixture

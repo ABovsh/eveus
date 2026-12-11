@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Leak Guard — canonical deny-list + checker for Anton's repos.
+# Leak Guard — canonical deny-list + checker for these repos.
 #
 # ONE source of truth, used by three layers:
 #   * .git/hooks/pre-push          -> pre-push-leak-guard (symlink to this dir)
@@ -30,20 +30,17 @@ ALLOW_RE='/\.gitkeep$|\.(example|sample|template|dist)$|(^|/)(example|sample|tem
 # The INTERNAL list exists for one reason: keeping internal artifacts off the
 # public internet. In the private repos documentation belongs IN git, so there
 # only the SECRET list applies -- otherwise the guard blocks the very docs it
-# is supposed to preserve. Unlisted repos get the full check (fail-safe), so
-# CI on a public repo and any new repo stay strict.
-PRIVATE_REPOS='vault|opt-scripts|ai-plugin|ha-automations'
-
+# is supposed to preserve. A private clone is marked locally with
+# `git config leakguard.scope secrets` (sync-leak-guard.sh sets it), so this
+# public copy names no private repo. Unmarked repos get the full check
+# (fail-safe): CI on a public repo and any new repo stay strict.
 scope() {  # -> "all" | "secrets"
   [ -n "${LEAK_GUARD_SCOPE:-}" ] && { printf '%s\n' "$LEAK_GUARD_SCOPE"; return; }
-  local url name
-  url="$(git remote get-url origin 2>/dev/null)" || url=''
-  name="$(basename "${url%.git}")"
-  case "$name" in
-    ?*) printf '%s\n' "$name" | grep -qxE "$PRIVATE_REPOS" \
-           && echo secrets || echo all ;;
-    *)  echo all ;;
-  esac
+  if [ "$(git config --get leakguard.scope 2>/dev/null)" = secrets ]; then
+    echo secrets
+  else
+    echo all
+  fi
 }
 SCOPE="$(scope)"
 

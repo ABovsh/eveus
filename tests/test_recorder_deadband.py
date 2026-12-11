@@ -40,7 +40,7 @@ def _updater(data: dict[str, object], **extra) -> SimpleNamespace:
     fields: dict[str, object] = {
         "available": True,
         "connection_quality": {},
-        "host": "192.168.1.50",
+        "host": "10.0.0.50",
     }
     fields.update(extra)
     return PayloadUpdater(data, **fields)

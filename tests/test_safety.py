@@ -183,6 +183,7 @@ def test_policy_lifecycles_match_safety_contract() -> None:
     assert by_key["ground_control_disabled"].lifecycle is SafetyLifecycle.AUTO_CLEAR
     for key in set(by_key) - {"ground_missing", "ground_control_disabled"}:
         assert by_key[key].lifecycle is SafetyLifecycle.LATCHED
+    assert safety.IGNORE_IS_FINAL == frozenset({"ground_missing"})
 
 
 def test_safety_policy_is_frozen_and_slotted() -> None:
@@ -486,6 +487,74 @@ def test_ground_missing_auto_clears_after_confirmed_recovery() -> None:
     assert _issue(hass, entry, "ground_missing") is None
 
 
+def _ground_polls(manager, updater, ground: int, polls: int) -> None:
+    updater.data = {"state": 2, "ground": ground}
+    for _ in range(polls):
+        manager.process()
+
+
+def test_ignored_ground_notice_survives_evenings_when_ground_reads_present() -> None:
+    """A charger with no protective earth reads "Connected" for hours while a car
+    is plugged in, then "Not Connected" again in the morning. Ignore must hold
+    through that cycle instead of coming back the next morning."""
+    hass, entry, updater, manager = _manager()
+    issue_id = safety_issue_id(entry, "ground_missing")
+    _ground_polls(manager, updater, 0, GROUND_TRIGGER_POLLS)
+    assert _issue(hass, entry, "ground_missing") is not None
+    ir.async_ignore_issue(hass, DOMAIN, issue_id, True)
+
+    for _night in range(3):
+        _ground_polls(manager, updater, 1, 60)  # evening: car plugged in
+        issue = _issue(hass, entry, "ground_missing")
+        assert issue is not None
+        assert issue.dismissed_version is not None
+        _ground_polls(manager, updater, 0, 60)  # morning: car unplugged
+        issue = _issue(hass, entry, "ground_missing")
+        assert issue is not None
+        assert issue.dismissed_version is not None
+
+
+def test_ignored_ground_notice_survives_a_restart_after_the_evening() -> None:
+    hass, entry, updater, m1 = _manager()
+    issue_id = safety_issue_id(entry, "ground_missing")
+    _ground_polls(m1, updater, 0, GROUND_TRIGGER_POLLS)
+    ir.async_ignore_issue(hass, DOMAIN, issue_id, True)
+    _ground_polls(m1, updater, 1, 10)
+
+    m2 = EveusSafetyManager(hass, entry, updater)
+    # Memory persisted by a release that still closed the incident on recovery.
+    m2._apply_persisted({"ground_missing": {"recovered_since_raised": True}})
+    _ground_polls(m2, updater, 0, GROUND_TRIGGER_POLLS + 5)
+    issue = _issue(hass, entry, "ground_missing")
+    assert issue is not None
+    assert issue.dismissed_version is not None
+
+
+def test_visible_ground_notice_still_clears_when_ground_returns() -> None:
+    hass, entry, updater, manager = _manager()
+    _ground_polls(manager, updater, 0, GROUND_TRIGGER_POLLS)
+    _ground_polls(manager, updater, 1, GROUND_CLEAR_POLLS)
+    assert _issue(hass, entry, "ground_missing") is None
+    _ground_polls(manager, updater, 0, GROUND_TRIGGER_POLLS)
+    issue = _issue(hass, entry, "ground_missing")
+    assert issue is not None
+    assert issue.dismissed_version is None
+
+
+def test_ignored_ground_control_notice_still_closes_when_protection_returns() -> None:
+    """Only the missing-ground notice keeps its Ignore: the protection switch is
+    the user's own setting, and turning it back on closes that notice."""
+    hass, entry, updater, manager = _manager({"state": 2, "groundCtrl": 0})
+    for _ in range(GROUND_CONTROL_TRIGGER_POLLS):
+        manager.process()
+    issue_id = safety_issue_id(entry, "ground_control_disabled")
+    ir.async_ignore_issue(hass, DOMAIN, issue_id, True)
+    updater.data = {"state": 2, "groundCtrl": 1}
+    for _ in range(GROUND_CONTROL_CLEAR_POLLS):
+        manager.process()
+    assert _issue(hass, entry, "ground_control_disabled") is None
+
+
 def test_active_fault_followed_by_unknown_poll_does_not_falsely_auto_clear() -> None:
     # A firmware fault that is still active must not be marked "recovered" just
     # because the VERY NEXT poll happens to be corrupt/unknown -- an actual
@@ -612,7 +681,8 @@ def test_ignoring_a_visible_recurrent_fault_survives_the_next_poll(monkeypatch) 
     updater.data = fault
     manager.process()  # Recurs while the earlier notice is still visible.
     issue = _issue(hass, entry, "relay_fault")
-    assert issue is not None and issue.dismissed_version is None
+    assert issue is not None
+    assert issue.dismissed_version is None
     ir.async_ignore_issue(hass, DOMAIN, safety_issue_id(entry, "relay_fault"), True)
     manager.process()
 

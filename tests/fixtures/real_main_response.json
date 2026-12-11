@@ -61,7 +61,7 @@
     "ocppEnabled": 0,
     "ocppVendor": 0,
     "ocppOfflineAva": 0,
-    "STA_IP_Addres": "192.168.3.39",
+    "STA_IP_Addres": "10.0.0.39",
     "RSSI": -64,
     "model": "EVEUS Pro 1P 2024",
     "manufacturer": "EVEUS",
