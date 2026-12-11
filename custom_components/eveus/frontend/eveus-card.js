@@ -342,9 +342,24 @@ const moved = (node) => node.nodeType === 1 && [...node.querySelectorAll('input,
   el.tagName === 'SELECT' ? [...el.options].some((o) => o.selected !== o.defaultSelected) : el.value !== el.defaultValue);
 const sectionsOf = (config) => config.sections ?? LEGACY_LAYOUTS[config.layout] ?? SECTIONS;
 const sizesOf = (section) => [...(FOLDABLE.includes(section) ? ['small'] : []), 'normal', ...(LARGE.has(section) ? ['large'] : [])];
+function cardEntities(hass, deviceId) {
+  const msg = {type: 'eveus/card_entities'};
+  if (deviceId) msg.device_id = deviceId;
+  return hass.callWS(msg);
+}
 // Items the live row draws only where the charger reports them (REVE 1.0.6 session voltages
 // and temperature): Large is about the live row, so they count against it only when drawn there.
 const LIVE_WHEN_REPORTED = new Set(['session.voltage', 'session.temp']);
+function liveSessionReported(stateOf) {
+  const reported = (key) => {
+    const state = stateOf(key)?.state;
+    return state !== undefined && state !== 'unavailable';
+  };
+  const items = new Set();
+  if (reported('session_min_voltage') || reported('session_max_voltage')) items.add('voltage');
+  if (reported('session_max_box_temperature')) items.add('temp');
+  return items;
+}
 const largeFits = (config, section, reported = new Set()) => (ITEMS[section] || []).filter((i) => (reported.has(i) || !LIVE_WHEN_REPORTED.has(`${section}.${i}`)) && !config.hide?.includes(`${section}.${i}`)).length <= LARGE_MAX_ITEMS;
 // Editor words: what each section shows, in words a first-time user recognises.
 const EDITOR_I18N = {
@@ -679,10 +694,8 @@ class EveusCard extends HTMLElement {
   async _resolve() {
     const generation = this._generation;
     this._resolving = true;
-    const msg = {type: 'eveus/card_entities'};
-    if (this._config.device_id) msg.device_id = this._config.device_id;
     try {
-      const result = await this._hass.callWS(msg);
+      const result = await cardEntities(this._hass, this._config.device_id);
       if (generation !== this._generation) return;
       this._ids = result.entities;
       this._deviceId = result.device_id;
@@ -2062,7 +2075,8 @@ class EveusCard extends HTMLElement {
     const size = this._config.size?.[section];
     if (!FOLDABLE.includes(section) || (size ? size !== 'small' : !this._folding)) {
       const html = this[`_${section}Section`]();
-      return size === 'large' && largeFits(this._config, section, section === 'session' ? this._liveReported : undefined) ? this._large(html) : html;
+      const reported = size === 'large' && section === 'session' ? liveSessionReported((key) => this._state(key)) : undefined;
+      return size === 'large' && largeFits(this._config, section, reported) ? this._large(html) : html;
     }
     const open = this._open.has(section) || (section === 'history' && !!this._resetAsk);
     // Limits and Adaptive already have a head row: it is the fold's head too.
@@ -2135,12 +2149,6 @@ class EveusCard extends HTMLElement {
     const volts = [low, high].filter((v) => v !== null).map((v) => Math.round(v));
     if (!volts.length) return null;
     return {key: low !== null ? lowKey : highKey, range: volts.length === 2 && volts[0] !== volts[1] ? `${volts[0]}–${volts[1]}` : String(volts[0])};
-  }
-  // What the charger reports of the running session's extremes (REVE 1.0.6): the live row may draw them.
-  // Older REVE has these sensors too, unavailable: they must not cost it Large.
-  get _liveReported() {
-    const reported = (...keys) => keys.some((key) => { const s = this._state(key)?.state; return s !== undefined && s !== 'unavailable'; });
-    return new Set([...(reported('session_min_voltage', 'session_max_voltage') ? ['voltage'] : []), ...(reported('session_max_box_temperature') ? ['temp'] : [])]);
   }
   // A whole-degree temperature tile, or '' when unknown or hidden.
   _tempItem(key, title, fit) {
@@ -2965,22 +2973,28 @@ class EveusCardEditor extends HTMLElement {
   }
   set hass(hass) { this._hass = hass; this._resolve(); this._render(); }
 
-  // Same rule as the card: an explicit mode wins, otherwise Advanced exactly when the
-  // integration publishes an SOC. Until the lookup answers, nothing is greyed.
-  _resolve() {
-    const want = this._config?.device_id || null;
-    if (!this._hass?.callWS || this._config?.mode || this._socFor === want) return;
-    this._socFor = want;
-    this._hasSoc = undefined;
-    const msg = {type: 'eveus/card_entities'};
-    if (want) msg.device_id = want;
-    // An answer about a device the editor no longer shows is dropped.
-    this._hass.callWS(msg)
-      .then((res) => { if (this._socFor === want) this._hasSoc = !!res?.entities?.soc_percent; })
-      .catch(() => { if (this._socFor === want) this._hasSoc = true; })
-      .finally(() => this._render());
+  async _resolve() {
+    const deviceId = this._config?.device_id || null;
+    if (!this._config || !this._hass?.callWS || this._entityLookup?.deviceId === deviceId) return;
+    const lookup = this._entityLookup = {deviceId};
+    this._ids = undefined;
+    let ids;
+    try {
+      const result = await cardEntities(this._hass, deviceId);
+      ids = result?.entities ?? {};
+    } catch {
+      // Keep the editor usable until entity information is available.
+    }
+    if (this._entityLookup !== lookup) return;
+    this._ids = ids;
+    this._render();
   }
+  get _hasSoc() { return this._ids && !!this._ids.soc_percent; }
   get _basic() { return this._config.mode ? this._config.mode === 'basic' : this._hasSoc === false; }
+  _largeFits(section) {
+    const reported = section === 'session' ? liveSessionReported((key) => this._hass?.states?.[this._ids?.[key]]) : undefined;
+    return largeFits(this._config, section, reported);
+  }
   get _foldDefault() { return this._config.sections.length >= FOLD_MIN_SECTIONS; }
   // Basic mode has no SOC: those rows stay in the config (back on switching to Advanced) but
   // are greyed, last, and out of the ordering.
@@ -3021,7 +3035,7 @@ class EveusCardEditor extends HTMLElement {
       const sizes = sizesOf(key), expandable = shown && ((ITEMS[key]?.length ?? 0) > minItems(key) || sizes.length > 1), open = expandable && this._open?.has(key);
       const expand = expandable ? `<button type="button" data-expand="${key}" class="${open ? 'open' : ''}" title="${l.itemsTitle}" aria-expanded="${!!open}"><ha-icon icon="mdi:tune-variant"></ha-icon></button>` : '';
       const hide = this._config.hide || [], left = (ITEMS[key] || []).filter((i) => !hide.includes(`${key}.${i}`)).length;
-      const size = this._sizeOf(key), fits = largeFits(this._config, key);
+      const size = this._sizeOf(key), fits = this._largeFits(key);
       const sizeRow = this._sizeOptionsHtml(key, sizes, size, fits);
       const items = open ? `<div class="items">${(ITEMS[key] || []).map((i) => {
         const id = `${key}.${i}`, on = !hide.includes(id);
@@ -3059,7 +3073,7 @@ class EveusCardEditor extends HTMLElement {
   _sizeOf(key) { return this._config.size?.[key] ?? this._sizeDefault(key); }
   // Only what differs from the default is written; Large waits until the section shows two items or fewer.
   _setSize(key, value) {
-    if (!sizesOf(key).includes(value) || (value === 'large' && !largeFits(this._config, key))) { this._render(); return; }
+    if (!sizesOf(key).includes(value) || (value === 'large' && !this._largeFits(key))) { this._render(); return; }
     const size = {...this._config.size};
     if (value === this._sizeDefault(key)) delete size[key]; else size[key] = value;
     this._writeSize(size);
@@ -3089,7 +3103,7 @@ class EveusCardEditor extends HTMLElement {
     delete rest.layout;
     this._config = hide.length ? {...rest, hide} : rest;
     // A shown item that makes the section too long for Large returns it to Normal.
-    if (this._config.size?.[section] === 'large' && !largeFits(this._config, section)) {
+    if (this._config.size?.[section] === 'large' && !this._largeFits(section)) {
       const size = {...this._config.size};
       delete size[section];
       // Counters default to Small on a long card. Removing Large alone

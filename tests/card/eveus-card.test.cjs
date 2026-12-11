@@ -3079,6 +3079,62 @@ test('size: REVE before 1.0.6 has the session extremes unavailable, so Large sti
   assert.doesNotMatch(between,/ big"/,'on 1.0.6 between sessions the layout keeps counting it');
 });
 
+for (const fits of [false, true]) {
+  const firmware = fits ? 'older REVE' : 'REVE 1.0.6';
+  test(`editor and card agree on Session Large for ${firmware}`, async () => {
+    const config = {sections:['session'], device_id:'selected-reve', ...(fits ? {} : {mode:'advanced'})};
+    const extremes = {...liveVolts, ...liveTemp};
+    const over = fits ? Object.fromEntries(Object.entries(extremes).map(([key, [id]]) => [key, [id, 'unavailable']])) : extremes;
+    const {card, hass, html} = setupAll({...config, over});
+    const selected = await hass.callWS();
+    const other = setupAll({over:fits ? {session_max_box_temperature:['sensor.other_reve_temp', 31]} : {}});
+    const otherMapping = await other.hass.callWS();
+    Object.assign(hass.states, {'sensor.other_reve_temp': other.states['sensor.other_reve_temp']});
+    hass.callWS = async (msg) => {
+      assert.equal(msg.type, 'eveus/card_entities');
+      return msg.device_id === config.device_id ? selected : otherMapping;
+    };
+    const {editor, events, last} = setupEditor(config);
+    editor.hass = hass;
+    await new Promise((resolve) => setImmediate(resolve));
+    editor._expand('session');
+    editor._toggleItem('session.time');
+    editor._toggleItem('session.rate');
+
+    const largeSession = /class="sl session big"/;
+    const disabledLarge = /data-size="session.large" disabled/;
+    card.setConfig({...last(), size:{session:'large'}});
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.match(html(), /class="sl session(?: big)?"/);
+    assert.equal(largeSession.test(html()), fits);
+    assert.equal(disabledLarge.test(editor._sectionsHtml()), !fits, 'the editor must match the rendered size');
+
+    const edits = events.length;
+    editor._setSize('session', 'large');
+    if (fits) {
+      assert.equal(last().size.session, 'large');
+      card.setConfig(last());
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.match(html(), largeSession);
+    } else {
+      assert.equal(events.length, edits, 'an oversized selection must not be saved');
+      editor._toggleItem('session.cost');
+      editor._toggleItem('session.temp');
+      editor._setSize('session', 'large');
+      assert.equal(last().size.session, 'large', 'energy and voltage fit');
+      card.setConfig(last());
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.match(html(), largeSession);
+
+      editor._toggleItem('session.temp');
+      assert.equal(last().size, undefined, 'showing a third reported item restores Normal');
+      card.setConfig(last());
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.match(html(), /class="sl session"/);
+    }
+  });
+}
+
 test('whole energy and cost readouts keep the original measurements for More Info',()=>{
   for (const language of ['en','uk']) {
     const live=setupAll({sections:['session','advanced_info'],language,over:{
