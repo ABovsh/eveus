@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### 🐛 Fixed
+
+- **The low house battery automation could stop charging on a brief dip after the battery had recovered.** Recovery now ends the retries, and a new dip must last two minutes before charging stops.
+- **Editing the grid outage automation during an outage could leave charging running.** Saving the edit now starts a fresh five-minute check if the sensor still reads below the threshold.
+- **Session Cost statistics could undercount a new charge that began while Home Assistant was offline.** After a restart, the full cost of the new session counts when the charger's session clock has started over.
+- **Eveus: Turning Disable all limits on and off quickly could leave the SOC limit on.** The SOC limit now turns off as soon as the charger accepts Disable all limits and stays off until you turn it back on.
+- **REVE: The SOC limit could use the previous charge's Initial SOC after a replug while Home Assistant was offline.** When the SOC limit detects the new connection, it uses the configured car sensor before deciding whether to stop.
+- **REVE: Releasing Stop Charging could bring back One Charge after you cancelled it in the app.** Home Assistant checks the charger's current setting before it sends Stop.
+
 ## 4.34.0 - 2026-12-12
 
 ### ✨ New

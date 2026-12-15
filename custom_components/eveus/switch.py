@@ -386,19 +386,25 @@ class EveusSocLimitSwitch(BaseEveusEntity, RestoreEntity, SwitchEntity):
         # limit meanwhile), and turning the master back off never changes this
         # switch by itself — it stays where you left it (no auto-enable).
         raw = self._updater.snapshot.get_int("suspendLimits")
-        if raw not in (0, 1):
-            # Unknown/malformed master state — leave the transition memory
-            # untouched (tri-state). Collapsing it to False here would make the
-            # next valid 1 look like a fresh off->on edge and flip the switch off
-            # a second time on an unchanged master.
-            super()._handle_coordinator_update()
-            return
-        if self._note_suspended(raw == 1):
-            self._controller.set_enabled(False)
-            self.async_write_ha_state()
+        # Unknown data and snapshots from before an accepted write must leave
+        # the transition memory intact.
+        if (
+            raw in (0, 1)
+            and self._updater.last_update_success
+            and self._controller.master_sample_is_stale is not True
+        ):
+            self._apply_master_state(raw == 1)
         super()._handle_coordinator_update()
 
-    def _note_suspended(self, suspended: bool) -> bool:
+    def _on_master_write(self, suspended: bool) -> None:
+        self._apply_master_state(suspended, accepted=True)
+
+    def _apply_master_state(self, suspended: bool, *, accepted: bool = False) -> None:
+        if self._note_suspended(suspended, accepted=accepted):
+            self._controller.set_enabled(False)
+            self.async_write_ha_state()
+
+    def _note_suspended(self, suspended: bool, *, accepted: bool = False) -> bool:
         """Record the master state; return True if it switched this limit off.
 
         The limit goes off only on a seen off->on edge. The first reading after
@@ -406,7 +412,8 @@ class EveusSocLimitSwitch(BaseEveusEntity, RestoreEntity, SwitchEntity):
         the restart (``extra_restore_state_data``) proves the master was turned
         on while Home Assistant was away.
         """
-        edge = suspended and self._was_suspended is False and self._attr_is_on
+        was_off = self._was_suspended is False or (accepted and self._was_suspended is None)
+        edge = suspended and was_off and self._attr_is_on
         self._was_suspended = suspended
         if edge:
             self._attr_is_on = False
@@ -434,6 +441,7 @@ class EveusSocLimitSwitch(BaseEveusEntity, RestoreEntity, SwitchEntity):
             self._note_suspended(raw == 1)
         self._controller.set_enabled(self._attr_is_on)
         self._controller.restore_latch()
+        self.async_on_remove(self._controller.listen_for_master_write(self._on_master_write))
         self.async_on_remove(
             async_dispatcher_connect(
                 self.hass,

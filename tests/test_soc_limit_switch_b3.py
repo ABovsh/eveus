@@ -5,7 +5,11 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
-from conftest import SnapshotBackedMock
+import pytest
+
+from conftest import EveusTestUpdater, SnapshotBackedMock, disable_state_writes
+from custom_components.eveus import switch as switch_module
+from custom_components.eveus.common_base import BaseEveusEntity
 from custom_components.eveus.soc_limit import SocLimitController
 from custom_components.eveus.switch import BaseSwitchEntity, EveusSocLimitSwitch, SWITCH_DESCRIPTIONS
 
@@ -96,3 +100,68 @@ def test_f034_other_switches_do_not_touch_the_soc_limit():
     description = next(d for d in SWITCH_DESCRIPTIONS if d.command == "groundCtrl")
     BaseSwitchEntity(updater, description, 1)._set_optimistic_value(True)
     controller.note_limits_suspended.assert_not_called()
+
+
+@pytest.fixture
+def master_and_soc(monkeypatch):
+    from test_soc_limit import _calc, _make as make_controller
+
+    updater = EveusTestUpdater(
+        {"state": 4, "sessionEnergy": 29.99, "evseEnabled": 0, "suspendLimits": 0}
+    )
+    updater.polls_started = 1
+    controller, _, _ = make_controller(_calc(), updater)
+    updater.config_entry.runtime_data = SimpleNamespace(soc_limit=controller)
+    description = next(d for d in SWITCH_DESCRIPTIONS if d.command == "suspendLimits")
+    master = BaseSwitchEntity(updater, description, 1)
+    local = EveusSocLimitSwitch(updater, controller)
+    monkeypatch.setattr(BaseEveusEntity, "async_added_to_hass", AsyncMock())
+    monkeypatch.setattr(switch_module, "async_dispatcher_connect", MagicMock())
+    local.async_get_last_state = AsyncMock(return_value=None)
+    local.async_get_last_extra_data = AsyncMock(return_value=None)
+    for entity in (master, local):
+        disable_state_writes(entity)
+    asyncio.run(local.async_added_to_hass())
+    asyncio.run(local.async_turn_on())
+    return updater, controller, master, local
+
+
+@pytest.mark.parametrize("sample_on", [False, True], ids=["between_polls", "sampled"])
+def test_accepted_master_toggle_leaves_soc_off_until_user_enables_it(master_and_soc, sample_on):
+    updater, controller, master, local = master_and_soc
+    asyncio.run(master.async_turn_on())
+    if sample_on:
+        updater.polls_started += 1
+        updater.data["suspendLimits"] = 1
+        local._handle_coordinator_update()
+        controller.process()
+    asyncio.run(master.async_turn_off())
+    assert updater.commands == [("suspendLimits", 1), ("suspendLimits", 0)]
+
+    updater.polls_started += 1
+    updater.data.update(suspendLimits=0, sessionEnergy=30)
+    local._handle_coordinator_update()
+    controller.process()
+    assert (local.is_on, controller.enabled, updater.commands[2:]) == (False, False, [])
+
+    asyncio.run(local.async_turn_on())
+    controller.process()
+    assert local.is_on and controller.enabled
+    assert updater.commands[2:] == [("evseEnabled", 1)]
+
+
+
+def test_prewrite_sample_cannot_undo_an_explicit_soc_reenable(master_and_soc):
+    updater, controller, master, local = master_and_soc
+    asyncio.run(master.async_turn_on())
+    assert not local.is_on
+    asyncio.run(local.async_turn_on())
+
+    # The old off snapshot lands; a later read of on confirms the same write.
+    local.async_write_ha_state = MagicMock()
+    local._handle_coordinator_update()
+    updater.polls_started += 1
+    updater.data["suspendLimits"] = 1
+    local._handle_coordinator_update()
+    assert local.is_on and controller.enabled
+    local.async_write_ha_state.assert_not_called()

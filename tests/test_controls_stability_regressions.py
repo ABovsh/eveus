@@ -422,12 +422,13 @@ def test_reve_soc_stop_retries_when_measurements_omit_the_command(monkeypatch):
         await controller._stop_task
         charger.charging_command = 1  # The station is still charging.
         charger.omit_command = True
-        for _ in range(2):
+        for poll in (1, 2):
             await updater._async_update_data()
+            assert charger.command_reads == poll
             controller.process()
             await controller._stop_task
         assert _inputs(charger) == [{"chargingCommand": 2}] * 2
-        assert charger.command_reads == 2
+        assert charger.command_reads == 3  # also read One Charge right before the retry
         assert events == []
 
     asyncio.run(scenario())

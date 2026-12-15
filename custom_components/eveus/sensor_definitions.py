@@ -179,9 +179,7 @@ class OptimizedEveusSensor(EveusSensorBase):
                    snapshot.get_int("evseEnabled"))
         clock = snapshot.session_time_s
         bucket = int(dt_util.utcnow().timestamp() // 60)
-        clock_restarted = (
-            clock is not None and self._meter_clock is not None and clock < self._meter_clock
-        )
+        clock_restarted = self._session_clock_restarted(clock)
         reset = clock_restarted or (
             value is not None and self._meter_latest is not None
             and value < self._meter_latest
@@ -205,7 +203,12 @@ class OptimizedEveusSensor(EveusSensorBase):
             self._band_anchor = banded
         self._meter_latest = value
         self._meter_context = context
-        self._meter_clock = clock
+        # Keep the cost's clock through an outage or a missing cost reading.
+        if self._spec.key != "session_cost" or value is not None:
+            self._meter_clock = clock
+
+    def _session_clock_restarted(self, clock: int | None) -> bool:
+        return clock is not None and self._meter_clock is not None and clock < self._meter_clock
 
     def _band_reached(self, energy: Any) -> bool:
         """Whether the energy has grown by the band since the last write; true
@@ -395,15 +398,21 @@ class _CostWindowData(ExtraStoredData):
     saved from the entity itself and survives it.
     """
 
-    def __init__(self, last_reset: Optional[datetime], value: Optional[float]) -> None:
+    def __init__(
+        self, last_reset: datetime | None, value: float | None, session_time: int | None,
+    ) -> None:
         self.last_reset = last_reset
         self.value = value
+        self.session_time = session_time
 
     def as_dict(self) -> dict[str, Any]:
-        return {
+        data = {
             "last_reset": self.last_reset.isoformat() if self.last_reset else None,
             "value": self.value,
         }
+        if self.session_time is not None:
+            data["session_time"] = self.session_time
+        return data
 
 
 class MonetaryCostSensor(OptimizedEveusSensor):
@@ -431,6 +440,12 @@ class MonetaryCostSensor(OptimizedEveusSensor):
         # Offline/None: leave the accumulation window untouched so an outage is
         # never mistaken for a meter reset.
         if value is not None:
+            if self._spec.key == "session_cost" and not self._publication_override:
+                # The setup read goes straight here, before the first listener
+                # update. Compare it with the saved clock before publishing it.
+                clock = self._updater.snapshot.session_time_s
+                self._clock_restarted = self._session_clock_restarted(clock)
+                self._meter_clock = clock
             # First reading opens the accumulation window; a drop in cumulative
             # cost can only mean a charger-side reset (new session or manual
             # counter clear), since cost can only rise within a window.
@@ -443,14 +458,17 @@ class MonetaryCostSensor(OptimizedEveusSensor):
             )
             self._clock_restarted = False
             if window_restart:
-                self._attr_last_reset = dt_util.utcnow()
+                now = dt_util.utcnow()
+                changed = changed or self._attr_last_reset != now
+                self._attr_last_reset = now
             self._prev_cost_value = value
         return changed
 
     @property
     def extra_restore_state_data(self) -> _CostWindowData:
         """The accumulation window, saved even while the sensor is unavailable."""
-        return _CostWindowData(self._attr_last_reset, self._prev_cost_value)
+        clock = self._meter_clock if self._spec.key == "session_cost" else None
+        return _CostWindowData(self._attr_last_reset, self._prev_cost_value, clock)
 
     async def _async_restore_state(self, state) -> None:
         """Restore the previous accumulation window across restarts."""
@@ -481,6 +499,13 @@ class MonetaryCostSensor(OptimizedEveusSensor):
             parsed = dt_util.parse_datetime(data["last_reset"])
             if isinstance(parsed, datetime):
                 self._attr_last_reset = parsed
+        clock = data.get("session_time")
+        if (
+            self._spec.key == "session_cost"
+            and type(clock) is int
+            and 0 <= clock <= MAX_SESSION_TIME_SECONDS
+        ):
+            self._meter_clock = clock
         value = data.get("value")
         if (
             self._prev_cost_value is None

@@ -2,13 +2,17 @@
 from __future__ import annotations
 
 import asyncio
+import json
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
 
-from custom_components.eveus import soc_limit
+from custom_components.eveus import number, soc_limit
+from conftest import HelperHass
+from test_soc_autofill import CAR_SOC, _build, _reload
 from test_soc_limit import _calc, _confirm, _make, _updater
 
 
@@ -509,3 +513,104 @@ def test_c1_clearing_the_sample_clears_its_stamps(_wall):
     ctrl = _clock_ctrl(_wall)
     ctrl._remember_session_time(None)
     assert (ctrl._pending_session_time, ctrl._session_time_at, ctrl._session_time_monotonic) == (None, None, None)
+
+
+def _reve_poll(updater, clock, energy, *, state=4):
+    """Feed the same decoded GraphQL measurements used by a REVE poll."""
+    from custom_components.eveus.reve import normalize_reve_payload
+    from custom_components.eveus.reve_fields import station_to_main
+
+    fixture = Path(__file__).with_name("fixtures") / "reve_graphql_station.json"
+    station = json.loads(fixture.read_text(encoding="utf-8"))["data"]["stationData"]
+    station.update(stationState=state, stationSubState=0, chargingCommand=2 if state == 3 else 1)
+    station["session"].update(sessionTime=clock, sessionEnergy=energy)
+    updater.firmware_family = soc_limit.FAMILY_REVE
+    updater.session_energy_measured = True
+    updater.stop_readback = True
+    updater.data, updater.unsupported_fields = normalize_reve_payload(
+        station_to_main(station), None, charging_command=station["chargingCommand"],
+    )
+
+
+def _load_car_controller(updater, calc):
+    calc.set_value("target_soc", 80)
+    controller, _, events = _make(calc, updater)
+    updater.config_entry.runtime_data = SimpleNamespace(soc_limit=controller)
+    asyncio.run(controller.async_load())
+    controller.set_enabled(True)
+    controller.restore_latch()
+    return controller, events
+
+
+@pytest.mark.parametrize(
+    ("clock", "reseed"),
+    [(620, True), (590, True), (7805, False)],
+    ids=["missed_replug", "clock_rollback", "continuing"],
+)
+def test_restored_reve_session_reads_car_before_enforcing_soc(_wall, monkeypatch, clock, reseed):
+    monkeypatch.setattr(number.BaseEveusEntity, "_maybe_finalize_device_info", lambda self: None)
+    monkeypatch.setattr(number, "async_dispatcher_send", lambda *args: None)
+    initial, updater, calc = _build(car_soc=80, capacity=50, correction=0)
+    _reve_poll(updater, 600, 0.5)
+    initial._handle_coordinator_update()
+    controller, events = _load_car_controller(updater, calc)
+    controller.process()
+    assert updater.commands == [("evseEnabled", 1)]
+    _reve_poll(updater, 605, 0.5, state=3)
+    initial._handle_coordinator_update()
+    controller.process()
+    assert len(events) == 1
+    stored = initial.extra_restore_state_data.as_dict()
+    asyncio.run(controller.async_shutdown())
+
+    _wall[0] += 7200
+    restored, updater, calc = _build(car_soc=55, capacity=50, correction=0)
+    _reve_poll(updater, clock, 0.5)
+    controller, _ = _load_car_controller(updater, calc)
+    _reload(
+        restored, monkeypatch, restored_value=stored["native_value"], seeded=stored["seeded"],
+        session_time=stored["session_time"], session_energy=stored["session_energy"],
+    )
+    assert controller._confirmed_target == 80
+    controller.process()
+
+    assert (restored.native_value, updater.commands) == (54 if reseed else 79, [])
+    assert controller._confirmed_target == (None if reseed else 80)
+
+
+@pytest.mark.parametrize("boundary", ["continuing", "counter_reset", "unplug"])
+def test_reve_soc_stop_across_a_session_boundary(_wall, monkeypatch, boundary):
+    monkeypatch.setattr(number.BaseEveusEntity, "_maybe_finalize_device_info", lambda self: None)
+    monkeypatch.setattr(number, "async_dispatcher_send", lambda *args: None)
+    initial, updater, calc = _build(car_soc=80, capacity=50, correction=0)
+    controller, events = _load_car_controller(updater, calc)
+
+    def poll(clock, energy, *, state=4):
+        _reve_poll(updater, clock, energy, state=state)
+        initial._handle_coordinator_update()
+        controller.process()
+
+    poll(600, 0.5)
+    poll(605, 0.5, state=3)
+    assert len(events) == 1
+    poll(810, 0.7)
+    assert updater.commands == [("evseEnabled", 1)]
+
+    if boundary == "unplug":
+        poll(0, 0, state=2)
+        initial.hass = HelperHass({CAR_SOC: 55})
+        poll(5, 0)
+        assert initial.native_value == 55
+        assert updater.commands == [("evseEnabled", 1)]
+        poll(400, 12.5)
+    elif boundary == "counter_reset":
+        # A reset can also be a replug that happened while polls failed.
+        updater.available = updater.last_update_success = False
+        initial._handle_coordinator_update()
+        controller.process()
+        updater.available = updater.last_update_success = True
+        poll(5, 0)
+    else:
+        poll(850, 0.7)
+
+    assert updater.commands == [("evseEnabled", 1)] * (1 if boundary == "continuing" else 2)

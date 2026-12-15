@@ -6,6 +6,7 @@ import json
 import random
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
+from functools import partial
 from typing import Any, Final
 
 import aiohttp
@@ -20,7 +21,7 @@ from .client import (
     post_ocpp_event,
     post_page_event,
 )
-from .reve import FAMILY_CLASSIC, ReveCommandUnsupported
+from .reve import FAMILY_CLASSIC, FAMILY_REVE, STOP_COMMAND, ReveCommandUnsupported
 from .utils import RateLog
 
 _COMMAND_TIMEOUT_OBJ: aiohttp.ClientTimeout = COMMAND_TIMEOUT_OBJ
@@ -172,8 +173,7 @@ class CommandManager:
                 if time_since_last < 1:
                     await asyncio.sleep(max(0.0, min(1.0, 1 - time_since_last)))
 
-            # Only a real attempt paces the next command: a preflight veto
-            # touches no network, so it must not delay a user's next write.
+            # Only a mutation attempt paces the next command.
             attempted = False
             self._last_failure = None
             self._refusal = None
@@ -182,18 +182,37 @@ class CommandManager:
             settled = False
             follow_up: Callable[[], Awaitable[None]] | None = None
             permanent_http_error = False
+
+            def begin_attempt() -> bool:
+                nonlocal attempted
+                if preflight is not None and not preflight():
+                    return False
+                attempted = True
+                return True
+
+            # REVE reads the current charging command before writing Stop.
+            # Attribute a Stop to its preflight only after that read completes.
+            guarded_reve_stop = (
+                preflight is not None
+                and command == STOP_COMMAND
+                and value == 1
+                and getattr(self._updater, "firmware_family", FAMILY_CLASSIC) == FAMILY_REVE
+            )
+            post = self._post_command
+            if guarded_reve_stop:
+                post = partial(post, preflight=begin_attempt)
             try:
                 last_error: Exception | None = None
                 retry_attempts = _COMMAND_RETRY_ATTEMPTS if retry else 0
                 for attempt in range(retry_attempts + 1):  # pragma: no mutate - equivalent: both break conditions below always fire at attempt<=retry_attempts, so a larger range upper bound is unreachable dead code
-                    if preflight is not None and not preflight():
+                    if not guarded_reve_stop and not begin_attempt():
                         return False
-                    attempted = True
                     try:
                         if follow_up is None:
-                            result = await self._post_command(command, value, extra)
+                            result = await post(command, value, extra)
                             if isinstance(result, bool):
-                                settled = True
+                                if result or not guarded_reve_stop:
+                                    settled = True
                                 return result
                             # The first write was acknowledged. Any retry
                             # belongs to the follow-up alone.
@@ -292,7 +311,8 @@ class CommandManager:
             self._refusal = reason
 
     async def _post_command(
-        self, command: str, value: Any, extra: dict[str, Any] | None = None
+        self, command: str, value: Any, extra: dict[str, Any] | None = None,
+        *, preflight: Callable[[], bool] | None = None,
     ) -> bool | Callable[[], Awaitable[None]]:
         """Send one attempt and return success or a pending REVE follow-up."""
         # Re-check shutdown INSIDE the command lock, immediately before the POST.
@@ -315,7 +335,11 @@ class CommandManager:
         write = route(command) if route is not None else None
         if write is not None:
             self._graphql_write = True
-            follow_up = await write(value)
+            follow_up = await (
+                write(value, preflight=preflight) if preflight is not None else write(value)
+            )
+            if follow_up is False:
+                return False
             if follow_up is not None:
                 return follow_up
             self._consecutive_failures = 0

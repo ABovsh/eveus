@@ -1,12 +1,19 @@
 """Shipped automation blueprints stay wired to real integration triggers."""
 from __future__ import annotations
 
+import asyncio
+import shutil
+from datetime import UTC, timedelta
 from pathlib import Path
 
 import pytest
 import yaml
+from freezegun import freeze_time
+from homeassistant.core import CoreState, callback
 from homeassistant.helpers import config_validation as cv
+from homeassistant.setup import async_setup_component
 from homeassistant.util import yaml as yaml_util
+from pytest_homeassistant_custom_component.common import async_fire_time_changed_exact
 
 from custom_components.eveus.const import DOMAIN
 from custom_components.eveus.device_trigger import _EVENT_FOR_TYPE
@@ -170,3 +177,201 @@ def test_grid_resume_triggers_only_when_stop_turns_on() -> None:
         for trigger in resume["triggers"]
     ] == [("state", "off", "on")]
     assert resume["blueprint"]["input"]["no_grid_threshold"]["default"] == 100
+
+
+# Run the shipped automation in an isolated HA core. Only the charger service
+# and sensor inputs are supplied by the test.
+@pytest.fixture
+async def blueprint_run(tmp_path, monkeypatch):
+    from pytest_homeassistant_custom_component.common import async_test_home_assistant
+
+    loop = asyncio.get_running_loop()
+    selector = loop._selector
+    select = selector.select
+    # In the sandbox, executor completions may not wake the selector.
+    monkeypatch.setattr(selector, "select", lambda timeout: select(min(timeout, 0.01) if timeout is not None else 0.01))
+    async with async_test_home_assistant(config_dir=str(tmp_path)) as hass:
+        run = BlueprintRun(hass, tmp_path)
+        yield run
+        await hass.services.async_call(
+            "automation", "turn_off", {"entity_id": "all"}, blocking=True
+        )
+
+
+class BlueprintRun:
+    stop = "switch.charger_stop"
+    one_charge = "switch.charger_one_charge"
+    battery = "sensor.house_voltage"
+    grid = "sensor.grid_voltage"
+
+    def __init__(self, hass, config_dir):
+        self.hass = hass
+        self.config_dir = config_dir
+        self.calls = []
+
+    async def setup(self, name, *, startup=False, **inputs):
+        folder = self.config_dir / "blueprints" / "automation" / "eveus"
+        folder.mkdir(parents=True)
+        shutil.copyfile(BLUEPRINT_DIR / name, folder / name)
+        self.rule = {"use_blueprint": {
+            "path": f"eveus/{name}",
+            "input": {"stop_switch": self.stop, **inputs},
+        }}
+        for service in ("turn_on", "turn_off"):
+            self.hass.services.async_register("switch", service, self.record)
+        assert await async_setup_component(self.hass, "persistent_notification", {})
+        if startup:
+            self.hass.set_state(CoreState.not_running)
+        assert await async_setup_component(self.hass, "automation", {"automation": [self.rule]})
+        await self.hass.async_block_till_done()
+        if startup:
+            await self.hass.async_start()
+            await self.settle()
+
+    @callback
+    def record(self, call):
+        self.calls.append((call.service, call.data["entity_id"]))
+
+    async def set(self, entity, value):
+        self.hass.states.async_set(entity, str(value))
+        await self.settle()
+
+    async def settle(self):
+        for _ in range(30):
+            await asyncio.sleep(0)
+
+    async def advance(self, clock, seconds):
+        clock.tick(timedelta(seconds=seconds))
+        async_fire_time_changed_exact(self.hass, clock().replace(tzinfo=UTC))
+        await self.settle()
+
+
+@pytest.mark.parametrize("at_retry", [52, 48.5], ids=["recovered", "new_dip"])
+async def test_low_battery_retry_ends_on_recovery(blueprint_run, at_retry):
+    run = blueprint_run
+    await run.set(run.battery, 52)
+    await run.set(run.stop, "unavailable")
+    await run.setup(
+        "stop_on_low_house_battery.yaml", stop_mode="voltage",
+        battery_voltage=run.battery, voltage_threshold=49,
+    )
+
+    with freeze_time("2026-01-01") as clock:
+        await run.set(run.battery, 48.5)
+        await run.advance(clock, 120)
+        assert run.hass.states.get("automation.automation_0").attributes["current"] == 1
+        await run.set(run.battery, 52)
+        await run.advance(clock, 285)
+        await run.set(run.stop, "off")
+        await run.set(run.battery, at_retry)
+        await run.advance(clock, 15)
+        assert run.calls == []
+        if at_retry < 49:
+            await run.advance(clock, 104)
+            assert run.calls == []
+            await run.advance(clock, 1)
+            assert run.calls == [("turn_on", [run.stop])]
+
+
+async def test_low_battery_short_dip_then_sustained_low(blueprint_run):
+    run = blueprint_run
+    await run.set(run.battery, 52)
+    await run.set(run.stop, "off")
+    await run.setup(
+        "stop_on_low_house_battery.yaml", stop_mode="voltage",
+        battery_voltage=run.battery, voltage_threshold=49,
+    )
+
+    with freeze_time("2026-01-01") as clock:
+        await run.set(run.battery, 48.5)
+        await run.advance(clock, 119)
+        assert run.calls == []
+        await run.set(run.battery, 52)
+        assert run.calls == []
+        await run.advance(clock, 300)
+        assert run.calls == []
+        await run.set(run.battery, 48.5)
+        await run.advance(clock, 120)
+        assert run.calls == [("turn_on", [run.stop])]
+
+
+@pytest.mark.parametrize("threshold", [None, 100, 101], ids=["attached", "unchanged", "edited"])
+async def test_grid_outage_stops_after_automation_reload(blueprint_run, threshold):
+    run = blueprint_run
+    await run.set(run.grid, 230)
+    await run.set(run.stop, "off")
+    await run.set(run.one_charge, "off")
+    await run.setup(
+        "stop_on_no_grid.yaml", voltage_sensor=run.grid,
+        one_charge_switch=run.one_charge, threshold=100,
+    )
+    if threshold is not None:
+        run.rule["use_blueprint"]["input"]["threshold"] = threshold
+        (run.config_dir / "configuration.yaml").write_text(
+            yaml.safe_dump({"automation": [run.rule]}), encoding="utf-8"
+        )
+
+    with freeze_time("2026-01-01") as clock:
+        await run.set(run.grid, 0)
+        await run.advance(clock, 60)
+        if threshold is not None:
+            await run.hass.services.async_call("automation", "reload", blocking=True)
+            await run.settle()
+        # Editing the rule starts a fresh hold. An unchanged rule keeps its deadline.
+        remaining = 300 if threshold == 101 else 240
+        await run.advance(clock, remaining - 1)
+        assert run.calls == []
+        await run.advance(clock, 1)
+        assert run.calls == [("turn_on", [run.stop])]
+
+
+@pytest.mark.parametrize("reading, expected", [(0, True), ("unavailable", False), (230, False)])
+async def test_grid_stop_on_full_start(blueprint_run, reading, expected):
+    run = blueprint_run
+    await run.set(run.grid, reading)
+    await run.set(run.stop, "off")
+    await run.set(run.one_charge, "off")
+    with freeze_time("2026-01-01"):
+        await run.setup(
+            "stop_on_no_grid.yaml", startup=True, voltage_sensor=run.grid,
+            one_charge_switch=run.one_charge,
+        )
+        assert run.calls == ([("turn_on", [run.stop])] if expected else [])
+
+
+async def test_grid_resume_leaves_preexisting_stop_on_full_start(blueprint_run):
+    run = blueprint_run
+    await run.set(run.grid, 230)
+    await run.set(run.stop, "on")
+    await run.set(run.one_charge, "off")
+    with freeze_time("2026-01-01") as clock:
+        await run.setup(
+            "resume_on_grid_return.yaml", startup=True, voltage_sensor=run.grid,
+            one_charge_switch=run.one_charge,
+        )
+        await run.advance(clock, 300)
+        assert run.calls == []
+
+
+@pytest.mark.parametrize("initial", ["unavailable", 230], ids=["loading_at_start", "grid_present"])
+async def test_grid_stop_distinguishes_a_loading_sensor_from_an_outage(blueprint_run, initial):
+    run = blueprint_run
+    await run.set(run.grid, initial)
+    await run.set(run.stop, "off")
+    await run.set(run.one_charge, "off")
+    with freeze_time("2026-01-01") as clock:
+        await run.setup(
+            "stop_on_no_grid.yaml", startup=True, voltage_sensor=run.grid,
+            one_charge_switch=run.one_charge,
+        )
+        await run.set(run.grid, 0)
+        await run.advance(clock, 60)
+        await run.set(run.grid, "unavailable")
+        await run.advance(clock, 240)
+        assert run.calls == ([("turn_on", [run.stop])] if initial == 230 else [])
+        if initial == "unavailable":
+            await run.set(run.grid, 0)
+            await run.advance(clock, 299)
+            assert run.calls == []
+            await run.advance(clock, 1)
+            assert run.calls == [("turn_on", [run.stop])]

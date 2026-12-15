@@ -311,7 +311,7 @@ provided by another integration.
 - A value you enter by hand while the car is plugged in wins until the next plug-in, including after a reload or when an unavailable car sensor recovers.
 - A value entered before the car is plugged in is used only if the car sensor gives no reading at the plug-in. The car's last reading counts even if the car sent it before the plug-in.
 - After you pull the connector out and plug it in again, a new initial value is needed.
-- The car's reading is applied before the SOC limit decides whether to Stop.
+- The car's reading is applied before the SOC limit decides whether to Stop, including when the REVE session clock tells the SOC limit that the car was unplugged and plugged in again while Home Assistant was offline.
 - The source and any failed reading are in the `soc_anchor` attribute of **SOC Percent**.
 
 <details>
@@ -328,10 +328,11 @@ and automations. For example, `input_number.ev_initial_soc` becomes
 ### Charging limits
 
 Set **Limit: Time**, **Limit: Energy** or **Limit: Cost**, then turn on its
-enable switch. **Limit: disable all** suspends all limits, including SOC, and
-keeps their values. On REVE, limits can be changed only while charging or
-stopped at a limit, and there is no **Limit: disable all**; see
-[REVE limits](#limits-on-reve).
+enable switch. **Limit: disable all** suspends all limits and keeps their
+values. It also turns **Limit: SOC enabled** off as soon as the charger accepts
+the change. The SOC switch stays off until you turn it back on. On REVE, limits
+can be changed only while charging or stopped at a limit. REVE has no
+**Limit: disable all**. See [REVE limits](#limits-on-reve).
 
 ### Schedules and adaptive charging
 
@@ -358,6 +359,8 @@ The charger calculates session and counter costs with its own tariffs; change
 the tariffs on the charger. The integration shows the current and last session,
 the lifetime total and counters A and B, which reset separately. For
 consumption history, add the charger to the [Energy dashboard](#energy-dashboard).
+If the charger's session clock starts over while Home Assistant is offline,
+**Session Cost** statistics count the new session's cost in full.
 
 While charging, energy and cost sensors update at most once a minute, and only
 after 0.1 kWh has been added since their last update (about every second minute
@@ -429,7 +432,7 @@ When your inverter's battery stays below a threshold for two minutes, turns on
 **Stop Charging**. This is the charger's own Stop command; its power stays on.
 
 - **It does not resume charging.** Turn **Stop Charging** off yourself, with your own automation or with [Resume charging when the grid returns](#resume-charging-when-the-grid-returns). On REVE firmware a stop also starts [manual mode](#manual-mode).
-- **It acts when the battery drops below the threshold.** If the charger does not take the stop, it tries again every 5 minutes for up to two hours. Once Stop Charging is on, it is not turned on again if you turn it off.
+- **It acts when the battery drops below the threshold.** If the charger does not take the stop, it tries again every 5 minutes for up to two hours. Recovery ends the retries, and a new dip must last two minutes. Once Stop Charging is on, it is not turned on again if you turn it off.
 - **A sensor that the chosen Stop when needs but is not selected is reported** in a notification when Home Assistant starts or automations reload.
 - **A sensor without a number never stops the charge,** for example one that reads `unavailable`.
 - **The voltage is compared in volts** whatever unit the sensor shows: V, mV or kV. A sensor without a unit counts as volts.
@@ -461,6 +464,7 @@ an inverter; a charger without backup power switches off with the grid.
 - **While One Charge is on, it stops nothing,** so you can charge from the battery on purpose.
 - **It checks again every 5 minutes while the grid stays gone** and turns Stop Charging on again if it is off, unless One Charge is on.
 - **After a Home Assistant restart during an outage** it acts at once on a reading below the threshold; a sensor that is still `unavailable` at start stops charging after it has read low for 5 minutes.
+- **Saving an edit during an outage** starts a fresh five-minute check if the sensor already reads below the threshold.
 - **If the Stop Charging and One Charge switches belong to different chargers,** a notification says so.
 - **On REVE firmware a stop also starts** [manual mode](#manual-mode).
 
@@ -633,7 +637,7 @@ The **Manual Mode** sensor shows the mode the charger reports, and the card show
 
 #### Other differences
 
-- **Stop Charging outranks One Charge.** REVE keeps both in one setting, so One Charge turned on while Stop Charging is on is remembered and starts the charge when you turn Stop Charging off. Home Assistant keeps it in memory, so a restart or a reload of the integration forgets it.
+- **Stop Charging outranks One Charge.** REVE keeps both in one setting. Home Assistant checks it before sending Stop and remembers One Charge if it is on then or if you turn it on in Home Assistant during the stop. Releasing Stop Charging restores the remembered choice. A restart or reload of the integration forgets it.
 - **Adaptive Mode** has Off, Voltage and Auto; REVE has no Power option.
 - **Schedule 1** and **Schedule 2** are the first two schedules in the charger's app. Their days of the week are changed on the card; the days set in the app are kept. The card also lists the other schedules and the tariffs set up in the app, for viewing only. Schedules and tariffs changed in the app appear in Home Assistant within about five minutes.
 - Changing a schedule's weekdays requires Home Assistant control permission for its enable switch. The card lists the schedules and tariffs only to users who may read both schedule switches.

@@ -15,6 +15,7 @@ import asyncio
 import logging
 import math
 import time
+from collections.abc import Callable
 from typing import Any, Final
 
 from homeassistant.core import HomeAssistant
@@ -135,11 +136,13 @@ class SocLimitController:
         # saved, does not stop again a charge the user deliberately resumed.
         self._store: Store | None = None
         self._stored: dict | None = None
+        self._clock_gap_listener: Callable[[], None] | None = None
         # A "Disable limits" write the charger accepted but no poll has shown
         # yet; until one does, the last snapshot still says the limits are on.
         self._suspend_write_accepted = False
         # The poll count when it was accepted: only a later poll read it.
-        self._suspend_write_poll = 0
+        self._suspend_write_poll: int | None = None
+        self._master_write_listener: Callable[[bool], None] | None = None
 
     async def async_load(self) -> None:
         """Read the persisted latch; it is applied by ``restore_latch``."""
@@ -181,6 +184,36 @@ class SocLimitController:
         """Remember a "Disable limits" write the charger has just accepted."""
         self._suspend_write_accepted = suspended
         self._suspend_write_poll = self._updater.polls_started
+        if self._master_write_listener is not None:
+            self._master_write_listener(suspended)
+
+    @property
+    def master_sample_is_stale(self) -> bool:
+        """Whether the poll could have read the master before the last write."""
+        return (
+            self._suspend_write_poll is not None
+            and self._updater.polls_started <= self._suspend_write_poll
+        )
+
+    def listen_for_master_write(self, listener: Callable[[bool], None]) -> Callable[[], None]:
+        """Tell the SOC switch about accepted master changes between polls."""
+        self._master_write_listener = listener
+
+        def remove() -> None:
+            if self._master_write_listener is listener:
+                self._master_write_listener = None
+
+        return remove
+
+    def listen_for_clock_gap(self, listener: Callable[[], None]) -> Callable[[], None]:
+        """Let Initial SOC reconcile a missed replug before enforcing the limit."""
+        self._clock_gap_listener = listener
+
+        def remove() -> None:
+            if self._clock_gap_listener is listener:
+                self._clock_gap_listener = None
+
+        return remove
 
     def _persist(self) -> None:
         """Write (or drop) the latch; one write per change, never per poll."""
@@ -225,6 +258,10 @@ class SocLimitController:
         is not bound to the entry lifecycle by Home Assistant).
         """
         self._enabled = False
+        self._clock_gap_listener = None
+        self._master_write_listener = None
+        self._suspend_write_accepted = False
+        self._suspend_write_poll = None
         task = self._stop_task
         # Unloading must not forget the latch: the next setup restores it.
         self._rearm(persist=False)  # bumps the generation and cancels the in-flight task
@@ -271,7 +308,7 @@ class SocLimitController:
             self._suspend_write_accepted
             and self._updater.available
             and self._updater.last_update_success
-            and self._updater.polls_started > self._suspend_write_poll
+            and not self.master_sample_is_stale
         ):
             # This poll started after the "Disable limits" write was accepted,
             # so its snapshot shows it; one already running read the charger
@@ -327,8 +364,11 @@ class SocLimitController:
                 and session_time is not None
                 and session_time < self._pending_session_time
             )
-            if energy_reset or time_reset or self._clock_fell_behind(session_time):
+            clock_gap = not time_reset and self._clock_fell_behind(session_time)
+            if energy_reset or time_reset or clock_gap:
                 self._rearm()
+                if clock_gap and self._clock_gap_listener is not None:
+                    self._clock_gap_listener()
         target = self._calc.target_soc
         # Attributable, causal confirmation: we issue Stop only while the charger
         # reports ``evseEnabled == 0`` (below), so a later 1 IS the 0->1 transition

@@ -1784,16 +1784,25 @@ class ReveApi:
     async def set_station_current(self, value: Any) -> None:
         await self._mutate({"stationCurrent": _whole(value)})
 
-    async def set_stop(self, value: Any) -> Callable[[], Awaitable[None]] | None:
+    async def set_stop(
+        self, value: Any, *, preflight: Callable[[], bool] | None = None,
+    ) -> Callable[[], Awaitable[None]] | bool | None:
         """Stop (1) or release (0) charging the way the vendor app does; a
         release also leaves manual mode where the station can be told to.
 
         Stop outranks One Charge: a Stop over a One Charge keeps it for the
         release, which then goes back to charging now."""
         if _bool(value):
-            # The last known command, from the settings or from a measurement
-            # read: the settings cache may never have been read.
-            held = self._one_charge_held or self.charging_command == _COMMAND_CHARGE_NOW
+            try:
+                command = await self._fetch_charging_command()
+            except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+                # Still try to Stop, without restoring an unverified One Charge.
+                command = None
+            if preflight is not None and (command == _COMMAND_STOP or not preflight()):
+                return False
+            held = command == _COMMAND_CHARGE_NOW or (
+                command == _COMMAND_STOP and self._one_charge_held
+            )
             await self._write_charging_command(_COMMAND_STOP, one_charge_held=held)
             return None
         held = self._one_charge_held

@@ -650,7 +650,7 @@ def test_an_unanswered_write_says_the_reve_interface_is_not_answering(
 
     assert "did not accept" not in str(caught.value)
     # The usual retries were made before giving up.
-    assert len([path for path, _ in charger.calls if path == "/graphql"]) == 3
+    assert _inputs(charger) == [{"chargingCommand": 2}] * 3
     assert updater.last_command_failure == "reve_not_answering"
 
 

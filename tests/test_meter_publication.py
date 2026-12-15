@@ -1,6 +1,8 @@
 """Meter publication preserves endpoints while limiting ordinary state changes."""
+import asyncio
 from datetime import datetime, timezone
-from unittest.mock import Mock
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from conftest import PayloadUpdater
@@ -317,3 +319,64 @@ def test_session_cost_tail_is_published_when_its_field_goes_missing_on_reve(monk
     updater.unsupported_fields = frozenset({field})
     entity._handle_coordinator_update()
     assert [value for value, _ in rows][:2] == [10, 10.5]
+
+
+@pytest.mark.parametrize(
+    ("session_time", "cost", "new_window"),
+    [(3600, 12, True), (5000, 12, False), (5000, 8, True), (3600, 10, True)],
+    ids=["missed_replug", "continuing", "cost_drop", "same_cost_replug"],
+)
+def test_session_cost_window_on_restore(monkeypatch, session_time, cost, new_window):
+    sensor, updater, _, _ = make_meter(monkeypatch, "session_cost")
+    updater.data.update(sessionTime=4800, sessionEnergy=2.5)
+    sensor._handle_coordinator_update()
+    old_reset = sensor.last_reset
+    stored = sensor.extra_restore_state_data.as_dict()
+    state = SimpleNamespace(state="10", attributes={"last_reset": old_reset.isoformat()})
+
+    sensor, updater, clock, _ = make_meter(monkeypatch, "session_cost")
+    sensor.async_get_last_extra_data = AsyncMock(return_value=SimpleNamespace(as_dict=lambda: stored))
+    clock[0] = 7320
+    updater.data.update(sessionTime=session_time, sessionEnergy=3.0, sessionMoney=cost)
+    asyncio.run(sensor._async_restore_state(state))
+    sensor._update_availability_state()
+    sensor._update_native_value()
+    expected_reset = datetime.fromtimestamp(7320, timezone.utc) if new_window else old_reset
+    assert sensor.last_reset == expected_reset
+    assert sensor.native_value == cost
+
+    clock[0] = 7380
+    sensor._handle_coordinator_update()
+    assert sensor.last_reset == expected_reset
+    sensor.async_write_ha_state.reset_mock()
+    clock[0] = 7440
+    sensor._handle_coordinator_update()
+    sensor.async_write_ha_state.assert_not_called()
+
+
+def test_session_cost_compares_the_saved_clock_after_an_offline_start(monkeypatch):
+    sensor, updater, clock, _ = make_meter(monkeypatch, "session_cost")
+    updater.data.update(sessionTime=4800, sessionEnergy=2.5)
+    sensor._handle_coordinator_update()
+    old_reset = sensor.last_reset
+    # The sensor is already unavailable by the time HA saves its state.
+    updater.available = False
+    updater.data = {}
+    sensor._handle_coordinator_update()
+    stored = sensor.extra_restore_state_data.as_dict()
+
+    sensor, updater, clock, _ = make_meter(monkeypatch, "session_cost")
+    sensor.async_get_last_extra_data = AsyncMock(return_value=SimpleNamespace(as_dict=lambda: stored))
+    updater.available = False
+    updater.data = {}
+    state = SimpleNamespace(state="unavailable", attributes={})
+    asyncio.run(sensor._async_restore_state(state))
+    sensor._update_availability_state()
+    sensor._update_native_value()
+    sensor._handle_coordinator_update()
+    assert sensor.last_reset == old_reset
+
+    updater.available = True
+    poll(sensor, updater, clock, 7320, sessionTime=3600, sessionEnergy=3.0, sessionMoney=12)
+    assert sensor.native_value == 12
+    assert sensor.last_reset == datetime.fromtimestamp(7320, timezone.utc)

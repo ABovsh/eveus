@@ -161,7 +161,8 @@ actions:
     default:
       # Until the charger holds the stop: the state is read again right before
       # each command, so a stop that is on, or a battery that recovered, ends
-      # it. A charger that is away gets the stop when it comes back, for up to
+      # it. Watch for recovery between attempts so a new dip needs its own
+      # two minutes. A charger that is away gets the stop when it comes back, for up to
       # two hours.
       - repeat:
           sequence:
@@ -192,17 +193,7 @@ actions:
                       entity_id: !input stop_switch
                       state: "on"
               then:
-                - delay: "00:05:00"
-          until:
-            - condition: or
-              conditions:
-                - condition: state
-                  entity_id: !input stop_switch
-                  state: "on"
-                - condition: template
-                  value_template: "{{ repeat.index >= 24 }}"
-                - condition: template
-                  value_template: >-
+                - wait_template: >-
                     {% set soc = states(soc_sensor) if soc_sensor else none %}
                     {% set scale = {'V': 1, 'mV': 0.001, 'μV': 0.000001, 'µV': 0.000001, 'kV': 1000, 'MV': 1000000} %}
                     {% set unit = (state_attr(volt_sensor, 'unit_of_measurement') if volt_sensor else none) or 'V' %}
@@ -212,3 +203,13 @@ actions:
                              and 0 <= soc | float <= 100 and soc | float < soc_limit | float)
                             or (mode in ['voltage', 'either'] and volt is not none
                                 and volt < volt_limit | float)) }}
+                  timeout: "00:05:00"
+                  continue_on_timeout: true
+          until:
+            - condition: or
+              conditions:
+                - condition: state
+                  entity_id: !input stop_switch
+                  state: "on"
+                - condition: template
+                  value_template: "{{ repeat.index >= 24 or (wait is defined and wait.completed) }}"
