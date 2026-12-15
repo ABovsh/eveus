@@ -5,6 +5,7 @@
 ### 🐛 Fixed
 
 - **The low house battery automation could stop charging on a brief dip after the battery had recovered.** Recovery now ends the retries, and a new dip must last two minutes before charging stops.
+- **The low house battery automation did nothing when the battery was already low at a Home Assistant restart or when the automation was saved.** It now stops charging if the battery stays low for two minutes.
 - **Editing the grid outage automation during an outage could leave charging running.** Saving the edit now starts a fresh five-minute check if the sensor still reads below the threshold.
 - **Session Cost statistics could undercount a new charge that began while Home Assistant was offline.** After a restart, the full cost of the new session counts when the charger's session clock has started over.
 - **Eveus: Turning Disable all limits on and off quickly could leave the SOC limit on.** The SOC limit now turns off as soon as the charger accepts Disable all limits and stays off until you turn it back on.

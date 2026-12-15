@@ -335,3 +335,40 @@ async def test_a_complete_choice_reports_nothing(hass, inputs):
     await _settle()
     assert create == []
     assert len(dismiss) == 1  # a notice left from an earlier mistake goes away
+
+
+# --- a battery already low when the rule is attached --------------------------
+
+
+async def test_a_battery_already_low_at_start_is_stopped_after_two_minutes(hass):
+    _notifications(hass)
+    hass.set_state(CoreState.not_running)
+    _set(hass, soc=35)
+    calls = await _setup(hass, battery_soc=SOC, threshold=40)
+    await hass.async_start()
+    await _wait(hass, HOLD - timedelta(seconds=10))
+    assert calls == []
+    await _wait(hass, HOLD + timedelta(seconds=5))
+    assert _stopped(calls) == [STOP]
+
+
+async def test_a_battery_low_at_start_that_recovers_within_two_minutes_stops_nothing(hass):
+    _notifications(hass)
+    hass.set_state(CoreState.not_running)
+    _set(hass, soc=35)
+    calls = await _setup(hass, battery_soc=SOC, threshold=40)
+    await hass.async_start()
+    await _wait(hass, timedelta(seconds=60))
+    _set(hass, soc=60)
+    await _wait(hass, HOLD + RETRY)
+    assert calls == []
+    assert hass.states.get("automation.automation_0").attributes["current"] == 0
+
+
+async def test_a_battery_already_low_when_automations_reload_is_stopped(hass):
+    _notifications(hass)
+    _set(hass, soc=35)
+    calls = await _setup(hass, battery_soc=SOC, threshold=40)
+    hass.bus.async_fire("automation_reloaded")
+    await _wait(hass, HOLD + timedelta(seconds=5))
+    assert _stopped(calls) == [STOP]

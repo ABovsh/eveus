@@ -158,58 +158,96 @@ actions:
               - action: persistent_notification.dismiss
                 data:
                   notification_id: "eveus_low_battery_{{ this.entity_id }}"
-    default:
-      # Until the charger holds the stop: the state is read again right before
-      # each command, so a stop that is on, or a battery that recovered, ends
-      # it. Watch for recovery between attempts so a new dip needs its own
-      # two minutes. A charger that is away gets the stop when it comes back, for up to
-      # two hours.
-      - repeat:
-          sequence:
-            - if:
-                - condition: state
-                  entity_id: !input stop_switch
-                  state: "off"
-                - condition: template
-                  value_template: >-
-                    {% set soc = states(soc_sensor) if soc_sensor else none %}
-                    {% set scale = {'V': 1, 'mV': 0.001, 'μV': 0.000001, 'µV': 0.000001, 'kV': 1000, 'MV': 1000000} %}
-                    {% set unit = (state_attr(volt_sensor, 'unit_of_measurement') if volt_sensor else none) or 'V' %}
-                    {% set raw = states(volt_sensor) if volt_sensor else none %}
-                    {% set volt = ((raw | float) * scale[unit]) | round(3) if is_number(raw) and unit in scale else none %}
-                    {{ (mode in ['soc', 'either'] and is_number(soc)
-                        and 0 <= soc | float <= 100 and soc | float < soc_limit | float)
-                       or (mode in ['voltage', 'either'] and volt is not none
-                           and volt < volt_limit | float) }}
-              then:
-                - action: switch.turn_on
-                  continue_on_error: true
-                  target:
-                    entity_id: !input stop_switch
-            - if:
-                - condition: not
-                  conditions:
-                    - condition: state
-                      entity_id: !input stop_switch
-                      state: "on"
-              then:
-                - wait_template: >-
-                    {% set soc = states(soc_sensor) if soc_sensor else none %}
-                    {% set scale = {'V': 1, 'mV': 0.001, 'μV': 0.000001, 'µV': 0.000001, 'kV': 1000, 'MV': 1000000} %}
-                    {% set unit = (state_attr(volt_sensor, 'unit_of_measurement') if volt_sensor else none) or 'V' %}
-                    {% set raw = states(volt_sensor) if volt_sensor else none %}
-                    {% set volt = ((raw | float) * scale[unit]) | round(3) if is_number(raw) and unit in scale else none %}
-                    {{ not ((mode in ['soc', 'either'] and is_number(soc)
-                             and 0 <= soc | float <= 100 and soc | float < soc_limit | float)
-                            or (mode in ['voltage', 'either'] and volt is not none
-                                and volt < volt_limit | float)) }}
-                  timeout: "00:05:00"
-                  continue_on_timeout: true
-          until:
-            - condition: or
+  # The two-minute triggers never fire for a battery that is already low when
+  # the rule is attached (a restart, or saving the automation). Hold such a
+  # reading for two minutes here instead; recovery in that time ends the run.
+  - if:
+      - condition: trigger
+        id: check_choice
+    then:
+      - if:
+          - condition: template
+            value_template: >-
+              {% set soc = states(soc_sensor) if soc_sensor else none %}
+              {% set scale = {'V': 1, 'mV': 0.001, 'μV': 0.000001, 'µV': 0.000001, 'kV': 1000, 'MV': 1000000} %}
+              {% set unit = (state_attr(volt_sensor, 'unit_of_measurement') if volt_sensor else none) or 'V' %}
+              {% set raw = states(volt_sensor) if volt_sensor else none %}
+              {% set volt = ((raw | float) * scale[unit]) | round(3) if is_number(raw) and unit in scale else none %}
+              {{ (mode in ['soc', 'either'] and is_number(soc)
+                  and 0 <= soc | float <= 100 and soc | float < soc_limit | float)
+                 or (mode in ['voltage', 'either'] and volt is not none
+                     and volt < volt_limit | float) }}
+        then:
+          - wait_template: >-
+              {% set soc = states(soc_sensor) if soc_sensor else none %}
+              {% set scale = {'V': 1, 'mV': 0.001, 'μV': 0.000001, 'µV': 0.000001, 'kV': 1000, 'MV': 1000000} %}
+              {% set unit = (state_attr(volt_sensor, 'unit_of_measurement') if volt_sensor else none) or 'V' %}
+              {% set raw = states(volt_sensor) if volt_sensor else none %}
+              {% set volt = ((raw | float) * scale[unit]) | round(3) if is_number(raw) and unit in scale else none %}
+              {{ not ((mode in ['soc', 'either'] and is_number(soc)
+                  and 0 <= soc | float <= 100 and soc | float < soc_limit | float)
+                 or (mode in ['voltage', 'either'] and volt is not none
+                     and volt < volt_limit | float)) }}
+            timeout: "00:02:00"
+            continue_on_timeout: true
+          - if:
+              - condition: template
+                value_template: "{{ wait.completed }}"
+            then:
+              - stop: The battery recovered
+        else:
+          - stop: The battery is not low
+  # Until the charger holds the stop: the state is read again right before
+  # each command, so a stop that is on, or a battery that recovered, ends
+  # it. Watch for recovery between attempts so a new dip needs its own
+  # two minutes. A charger that is away gets the stop when it comes back, for up to
+  # two hours.
+  - repeat:
+      sequence:
+        - if:
+            - condition: state
+              entity_id: !input stop_switch
+              state: "off"
+            - condition: template
+              value_template: >-
+                {% set soc = states(soc_sensor) if soc_sensor else none %}
+                {% set scale = {'V': 1, 'mV': 0.001, 'μV': 0.000001, 'µV': 0.000001, 'kV': 1000, 'MV': 1000000} %}
+                {% set unit = (state_attr(volt_sensor, 'unit_of_measurement') if volt_sensor else none) or 'V' %}
+                {% set raw = states(volt_sensor) if volt_sensor else none %}
+                {% set volt = ((raw | float) * scale[unit]) | round(3) if is_number(raw) and unit in scale else none %}
+                {{ (mode in ['soc', 'either'] and is_number(soc)
+                    and 0 <= soc | float <= 100 and soc | float < soc_limit | float)
+                   or (mode in ['voltage', 'either'] and volt is not none
+                       and volt < volt_limit | float) }}
+          then:
+            - action: switch.turn_on
+              continue_on_error: true
+              target:
+                entity_id: !input stop_switch
+        - if:
+            - condition: not
               conditions:
                 - condition: state
                   entity_id: !input stop_switch
                   state: "on"
-                - condition: template
-                  value_template: "{{ repeat.index >= 24 or (wait is defined and wait.completed) }}"
+          then:
+            - wait_template: >-
+                {% set soc = states(soc_sensor) if soc_sensor else none %}
+                {% set scale = {'V': 1, 'mV': 0.001, 'μV': 0.000001, 'µV': 0.000001, 'kV': 1000, 'MV': 1000000} %}
+                {% set unit = (state_attr(volt_sensor, 'unit_of_measurement') if volt_sensor else none) or 'V' %}
+                {% set raw = states(volt_sensor) if volt_sensor else none %}
+                {% set volt = ((raw | float) * scale[unit]) | round(3) if is_number(raw) and unit in scale else none %}
+                {{ not ((mode in ['soc', 'either'] and is_number(soc)
+                         and 0 <= soc | float <= 100 and soc | float < soc_limit | float)
+                        or (mode in ['voltage', 'either'] and volt is not none
+                            and volt < volt_limit | float)) }}
+              timeout: "00:05:00"
+              continue_on_timeout: true
+      until:
+        - condition: or
+          conditions:
+            - condition: state
+              entity_id: !input stop_switch
+              state: "on"
+            - condition: template
+              value_template: "{{ repeat.index >= 24 or (wait is defined and wait.completed) }}"
