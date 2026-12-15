@@ -372,3 +372,47 @@ async def test_a_battery_already_low_when_automations_reload_is_stopped(hass):
     hass.bus.async_fire("automation_reloaded")
     await _wait(hass, HOLD + timedelta(seconds=5))
     assert _stopped(calls) == [STOP]
+
+
+async def test_a_stop_you_lifted_stays_off_when_another_automation_reloads(hass, freezer):
+    """Saving any other automation fires the same reload event: the rule was
+    not attached anew, so the stop the user lifted is left alone."""
+    _notifications(hass)
+    _set(hass)
+    await _setup(hass, battery_soc=SOC, threshold=40)
+    calls = []
+
+    async def turn_on(call):  # the charger takes the stop, as a real switch does
+        calls.append(call)
+        hass.states.async_set(STOP, "on")
+
+    hass.services.async_register("switch", "turn_on", turn_on)
+    _set(hass, soc=35)
+    await _wait(hass, HOLD + timedelta(seconds=5))
+    assert len(calls) == 1
+    assert hass.states.get("automation.automation_0").attributes["current"] == 0
+    hass.states.async_set(STOP, "off")  # the user lifts it, the battery still low
+    freezer.tick(timedelta(minutes=10))
+    hass.bus.async_fire("automation_reloaded")
+    await _wait(hass, HOLD + timedelta(seconds=5))
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("changed", [True, False])
+async def test_a_real_reload_acts_only_when_this_rule_was_saved(hass, freezer, changed):
+    """Through the reload service: an edited rule is attached anew and checks the
+    low battery; an unchanged one keeps running as it was and does nothing."""
+    from unittest.mock import patch
+
+    _notifications(hass)
+    _set(hass, soc=35)
+    calls = await _setup(hass, battery_soc=SOC, threshold=40)
+    freezer.tick(timedelta(minutes=10))
+    config = {"automation": {"use_blueprint": {
+        "path": f"eveus/{BLUEPRINT.name}",
+        "input": {"stop_switch": STOP, "battery_soc": SOC, "threshold": 41 if changed else 40},
+    }}}
+    with patch("homeassistant.config.load_yaml_config_file", return_value=config):
+        await hass.services.async_call("automation", "reload", blocking=True)
+    await _wait(hass, HOLD + timedelta(seconds=5))
+    assert _stopped(calls) == ([STOP] if changed else [])

@@ -53,6 +53,9 @@ def test_an_unidentified_charger_refuses_the_write_instead_of_guessing() -> None
     sent, error = asyncio.run(_write(False))
     assert sent == []
     assert error is not None and "not identified" in str(error)
+    # /init is asked again only every five minutes after a failure.
+    assert "in a minute" not in str(error) and "few minutes" in str(error)
+    assert net._INIT_RETRY_SECONDS >= 180
 
 
 def test_a_button_or_stop_is_refused_too_while_the_firmware_is_unidentified() -> None:

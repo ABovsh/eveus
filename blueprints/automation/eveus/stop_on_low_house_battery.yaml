@@ -165,6 +165,15 @@ actions:
       - condition: trigger
         id: check_choice
     then:
+      # Saving any automation fires the reload event. Only a reload that just
+      # attached this rule counts, so a stop you lifted stays off.
+      - if:
+          - condition: template
+            value_template: >-
+              {{ trigger.platform == 'event'
+                 and as_timestamp(trigger.event.time_fired) - as_timestamp(this.last_changed) > 30 }}
+        then:
+          - stop: Another automation was reloaded
       - if:
           - condition: template
             value_template: >-

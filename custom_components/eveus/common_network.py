@@ -590,7 +590,7 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         """Why this charger cannot take the command now, said before it is sent;
         ``None`` to send it (always, except REVE's session limits)."""
         if self.write_profile_pending:
-            return "The charger's firmware is not identified yet, so the command form is unknown: try again in a minute"  # pragma: no mutate - message text
+            return "The charger's firmware is not identified yet, so the command form is unknown: try again in a few minutes"  # pragma: no mutate - message text
         if not self._reve_seen:
             return None
         return snapshot_limit_refusal(command, self._snapshot, self._reve.manual_mode)

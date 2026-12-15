@@ -432,7 +432,7 @@ When your inverter's battery stays below a threshold for two minutes, turns on
 **Stop Charging**. This is the charger's own Stop command; its power stays on.
 
 - **It does not resume charging.** Turn **Stop Charging** off yourself, with your own automation or with [Resume charging when the grid returns](#resume-charging-when-the-grid-returns). On REVE firmware a stop also starts [manual mode](#manual-mode).
-- **It acts when the battery drops below the threshold.** If the charger does not take the stop, it tries again every 5 minutes for up to two hours. Recovery ends the retries, and a new dip must last two minutes. A battery that is already low when Home Assistant starts or the automation is saved gets the same two-minute check. Once Stop Charging is on, it is not turned on again if you turn it off.
+- **It acts when the battery drops below the threshold.** If the charger does not take the stop, it tries again every 5 minutes for up to two hours. Recovery ends the retries, and a new dip must last two minutes. A battery that is already low when Home Assistant starts or the automation is saved gets the same two-minute check. Once Stop Charging is on, it is not turned on again if you turn it off, unless Home Assistant restarts while the battery is still low.
 - **A sensor that the chosen Stop when needs but is not selected is reported** in a notification when Home Assistant starts or automations reload.
 - **A sensor without a number never stops the charge,** for example one that reads `unavailable`.
 - **The voltage is compared in volts** whatever unit the sensor shows: V, mV or kV. A sensor without a unit counts as volts.
@@ -695,8 +695,8 @@ indeterminate (unknown or F), **Car Connected** is unknown.
 
 The integration learns that a charger runs 1.x from its `/init` page. Until
 that page answers, a control is refused with "The charger's firmware is not
-identified yet" instead of being sent in a form the charger may ignore; try
-again in a minute.
+identified yet" instead of being sent in a form the charger may ignore. The
+integration asks that page again every five minutes.
 
 For firmware updates, message **@energy_star** on Telegram; install the file
 through the charger's web interface.
