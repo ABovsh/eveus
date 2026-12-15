@@ -480,3 +480,27 @@ def test_probe_is_not_started_while_one_is_in_flight():
     updater._start_init_firmware_probe()
 
     spawn.assert_not_called()
+
+
+async def test_an_unidentified_charger_hides_its_stop_flag_with_an_ambiguous_state(charger):
+    """1.33 keeps evseEnabled at 1 while charging: before /init answers, the
+    flag means nothing, so the Stop switch must not read it as a stop."""
+    import json
+    from pathlib import Path
+
+    updater = charger.updater
+    charger.main = json.loads(
+        (Path(__file__).parent / "fixtures" / "fw133_charging_main.json").read_text()
+    )
+    charger.init = asyncio.TimeoutError()
+    await charger.poll()
+    await updater.async_maybe_fetch_init_firmware()
+    await charger.poll()
+    assert updater.snapshot.state is None
+    assert updater.snapshot.get_int("evseEnabled") is None
+
+    charger.init = {"ESP_SW_version": 133}
+    updater._init_fw_retry_at = None
+    await updater.async_maybe_fetch_init_firmware()
+    await charger.poll()
+    assert updater.snapshot.get_int("evseEnabled") == 0

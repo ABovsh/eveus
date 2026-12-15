@@ -11,6 +11,9 @@
 - **Eveus: Turning Disable all limits on and off quickly could leave the SOC limit on.** The SOC limit now turns off as soon as the charger accepts Disable all limits and stays off until you turn it back on.
 - **REVE: The SOC limit could use the previous charge's Initial SOC after a replug while Home Assistant was offline.** When the SOC limit detects the new connection, it uses the configured car sensor before deciding whether to stop.
 - **REVE: Releasing Stop Charging could bring back One Charge after you cancelled it in the app.** Home Assistant checks the charger's current setting before it sends Stop.
+- **Eveus 1.x and 2.x: Stop Charging could show on during a charge right after Home Assistant started.** On firmware 1.33, when the charger's firmware check did not answer at once, Stop Charging now shows unknown until the firmware is identified.
+- **REVE: A limit value saved while the limit was off could show 0 when the station's detailed reading failed.** The number now keeps the saved value, the one turning the limit on applies.
+- **REVE: Last Session Min Voltage, Max Voltage and Max Box Temperature could keep showing an older session if the car was unplugged while the charger was briefly unreachable.** They now read the station's newest record once the charger answers again.
 
 ## 4.34.0 - 2026-12-12
 

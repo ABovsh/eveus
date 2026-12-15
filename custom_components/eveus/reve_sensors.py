@@ -224,6 +224,9 @@ class _ReveLastSessionRecordSensor(_LastSessionSensorBase):
         self._last_read_failed = False
         # The station's stop time of the session this sensor shows.
         self._shown_stop_at: int | None = None
+        # A failed poll since the last healthy one: an unplug in that gap
+        # fires no event, so the first healthy poll reads the record once.
+        self._after_gap = False
         super().__init__(updater, device_number)
 
     async def async_added_to_hass(self) -> None:
@@ -257,6 +260,15 @@ class _ReveLastSessionRecordSensor(_LastSessionSensorBase):
     @callback
     def _handle_coordinator_update(self) -> None:
         super()._handle_coordinator_update()
+        if not self._updater.last_update_success:
+            self._after_gap = True
+            return
+        if self._after_gap:
+            self._after_gap = False
+            if self._read_task is None or self._read_task.done():
+                self._owed = None
+                self._start_reads((0.0,), self._shown_stop_at)
+                return
         self._retry_owed_read()
 
     def _retry_owed_read(self) -> None:

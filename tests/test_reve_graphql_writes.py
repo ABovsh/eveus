@@ -741,3 +741,27 @@ def test_no_mutation_starts_once_the_updater_shuts_down(monkeypatch: pytest.Monk
     with pytest.raises(ReveCommandAbandoned):
         asyncio.run(updater._reve._mutate({"stationCurrent": 10}))
     assert _inputs(charger) == []
+
+
+def test_a_limit_value_saved_while_off_survives_a_main_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    """/main does not carry a value saved while its limit is off; a poll that
+    falls back to it still shows the value switching the limit on applies."""
+    from test_reve_firmware import _clock
+
+    now = _clock(monkeypatch)
+    charger = _WritableCharger({**_reve_main(), "state": 4, "energyLimit": 0, "energyLimitS": 0})
+    charger, updater = _known_charging(monkeypatch, charger)
+    assert _send(updater, "energyLimit", 12000) is True  # the command carries Wh
+    data = asyncio.run(updater._async_update_data())
+    assert data["energyLimitS"] == 0
+    assert data["energyLimit"] == 12
+
+    charger.measurements_status = 500
+    now[0] += reve.MEASUREMENTS_RETRY_SECONDS
+    data = asyncio.run(updater._async_update_data())
+    assert data["energyLimitS"] == 0
+    assert data["energyLimit"] == 12, "the number keeps the value switching it on would apply"
+
+    charger.calls.clear()
+    assert _send(updater, "energyLimitS", 1) is True
+    assert {"session": {"energyLimit": 12000}} in _inputs(charger)

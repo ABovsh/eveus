@@ -536,3 +536,36 @@ def test_reads_share_one_answer_for_less_than_ten_seconds(monkeypatch: pytest.Mo
     clock[0] = 110.0
     asyncio.run(updater.async_read_last_session())
     assert graphql_reads() == 2
+
+
+def test_an_unplug_missed_by_a_failed_poll_still_brings_the_new_record(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The car left while a poll failed: no unplug event fires across the gap,
+    but the first healthy poll that finds the charger unplugged reads the
+    station's newest record once."""
+    charger, updater, sensor, _clock, reads, tasks = _owed_fixture(monkeypatch)
+    newer = {**_ITEM, "externalId": "6aee316278ab638163652853",
+             "startAt": 1794200000, "stopAt": 1794210000, "minVoltageA": 205}
+
+    async def scenario() -> None:
+        sensor._start_reads((0.0,), None)
+        await _settle(tasks)
+        assert sensor.native_value == 221
+        charger.station["stationState"] = 4
+        await updater._async_update_data()
+        sensor._handle_coordinator_update()
+        updater.last_update_success = False
+        sensor._handle_coordinator_update()
+        _station(charger, newer, _ITEM)
+        updater._last_session_read = None  # the gap outlasts the shared-read window
+        charger.station["stationState"] = 2
+        updater.data = await updater._async_update_data()
+        updater.last_update_success = True
+        sensor._handle_coordinator_update()
+        await _settle(tasks)
+        assert sensor.native_value == 205
+        count = len(reads)
+        sensor._handle_coordinator_update()
+        await _settle(tasks)
+        assert len(reads) == count, "a healthy poll after that reads nothing more"
+
+    asyncio.run(scenario())

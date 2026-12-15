@@ -243,8 +243,11 @@ class EveusSnapshot:
             return EMPTY_SNAPSHOT
         values = _parse_fields(payload, model_max_current(model))
         if state_ambiguous:
+            # Firmware 1.33 keeps evseEnabled at 1 through a charge, so until
+            # /init identifies the charger the Stop flag is as ambiguous as the state.
             values.pop("state", None)
             values.pop("subState", None)
+            values.pop("evseEnabled", None)
         return cls(
             raw=payload,
             values=values,

@@ -1577,6 +1577,11 @@ class ReveApi:
         if fallback:
             self._main_fallbacks += 1
         payload = {key: value for key, value in main.items() if key not in SESSION_FIELDS}
+        # /main has nowhere for a value saved while its limit is off; show the
+        # one switching the limit on applies, as a GraphQL read does.
+        for key, flag, _field, _factor in _LIMIT_WRITES:
+            if key in self._limit_values and get_safe_value(main, flag, int) == 0:
+                payload[key] = self._limit_values[key]
         state = get_safe_value(main, "state", int)  # pragma: no mutate - a float state equals the same int code; a fractional one matches neither branch
         if state == DEVICE_STATE_STANDBY:
             self._session_unplugged = True
