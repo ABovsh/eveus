@@ -209,7 +209,7 @@ sections:            # any of these, in any order; omit for all of them
 #   - status.power
 #   - schedules.schedule_2
 #   - safety.connection
-# device_id: ...     # only with several chargers
+# device_id: ...     # only with several chargers; without it the card shows the first one and drops an open edit if that charger is removed
 # mode: basic        # advanced | basic (default: follows the integration)
 # language: uk       # auto (default, Home Assistant's language) | uk | en
 # fold: false        # default: on from six sections
@@ -657,7 +657,7 @@ The **Manual Mode** sensor shows the mode the charger reports, and the card show
 
 Update the charger to the latest REVE_PLUS where you can. Before 1.0.3:
 
-- **Manual mode ends only when the connector is pulled out of the car.** Turning Stop Charging and One Charge off does not end it, so the card shows the manual-mode note without a button. The charger does not report the mode: the **Manual Mode** sensor turns on when you stop a charge or turn One Charge on, and off when the connector is pulled out; it keeps its state through a Home Assistant restart, unless the connector was pulled out meanwhile.
+- **Manual mode ends only when the connector is pulled out of the car.** Turning Stop Charging and One Charge off does not end it, so the card shows the manual-mode note without a button. The charger does not report the mode: the **Manual Mode** sensor turns on when you stop a charge or turn One Charge on, and off when the connector is pulled out; it keeps its state through a Home Assistant restart or a moment when the charger was unreachable, unless the charger's session clock shows that the connector was pulled out meanwhile.
 - **Active Rate Cost** is worked out from the rate windows and the charger's clock.
 - **Counter A Cost** and **Counter B Cost** do not grow: they stay 0 after a reset, otherwise at their previous value. The cost of a charge is in **Session Cost** and **Last Session Cost**.
 - **Plug Temperature** and the four REVE diagnostic sensors stay unavailable.

@@ -697,6 +697,14 @@ class EveusCard extends HTMLElement {
     try {
       const result = await cardEntities(this._hass, this._config.device_id);
       if (generation !== this._generation) return;
+      // A default card can move to another charger when its own leaves the registry:
+      // an edit begun for the old charger must not land on the new one.
+      if (this._deviceId != null && result.device_id !== this._deviceId) {
+        this._clearInteractions();
+        this._editingDays = null;
+        this._dayPending = {};
+        this._dayTokens = {};
+      }
       this._ids = result.entities;
       this._deviceId = result.device_id;
       this._reveFirmware = result.reve;

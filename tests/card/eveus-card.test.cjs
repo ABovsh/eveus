@@ -3732,3 +3732,32 @@ test('F081: Auto (follow Home Assistant) is not offered for a fractional zone, w
   assert.doesNotMatch(at('Asia/Kolkata', 'off'), /value="__auto__"/);
   assert.match(at('Asia/Kolkata', 'on'), /value="__auto__" selected/, 'already on: still shown, so it can be turned off');
 });
+test('a registry refresh that moves a default card to another charger drops the open edit', async () => {
+  const tick = () => new Promise((r) => setImmediate(r));
+  for (const moves of [false, true]) {
+    const x = setupLimits();
+    let registryEvent;
+    x.hass.connection = {subscribeEvents:async (cb) => { registryEvent = cb; return () => {}; }};
+    const a = {...x.card._ids};
+    x.hass.callWS = async () => ({entities:a, device_id:'a'});
+    await x.card._resolve();
+    x.card.hass = x.hass;
+    await tick();
+    x.card._startLimitEdit('target_soc', 'limits');
+    assert.equal(x.card._editingLimit, 'target_soc');
+    const b = Object.fromEntries(Object.entries(a).map(([k, id]) => [k, id.replace('.', '.b_')]));
+    for (const [k, id] of Object.entries(b)) x.states[id] = {...x.states[a[k]]};
+    x.states['number.b_soc'] = {...x.states['number.soc'], state:'60'};
+    x.hass.callWS = async () => moves ? {entities:b, device_id:'b'} : {entities:a, device_id:'a'};
+    registryEvent({data:{action:'remove', entity_id:'switch.cost'}});
+    await tick();
+    if (moves) {
+      assert.equal(x.card._editingLimit, null, 'the edit begun for charger A must not survive the move to B');
+    } else {
+      assert.equal(x.card._editingLimit, 'target_soc', 'the same charger keeps the open edit');
+      await x.card._commitLimitEdit('target_soc', '90');
+      assert.equal(JSON.stringify(x.calls), JSON.stringify([['number', 'set_value', {entity_id:'number.soc', value:90}]]));
+    }
+    x.card.disconnectedCallback();
+  }
+});

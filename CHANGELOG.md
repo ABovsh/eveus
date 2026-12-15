@@ -14,6 +14,8 @@
 - **Eveus 1.x and 2.x: Stop Charging could show on during a charge right after Home Assistant started.** On firmware 1.33, when the charger's firmware check did not answer at once, Stop Charging now shows unknown until the firmware is identified.
 - **REVE: A limit value saved while the limit was off could show 0 when the station's detailed reading failed.** The number now keeps the saved value, the one turning the limit on applies.
 - **REVE: Last Session Min Voltage, Max Voltage and Max Box Temperature could keep showing an older session if the car was unplugged while the charger was briefly unreachable.** They now read the station's newest record once the charger answers again.
+- **REVE before REVE_PLUS 1.0.3: Manual Mode could stay on through a new charge if the car was unplugged and plugged in again while the charger was unreachable.** When the charger answers again with a session clock too young for the old manual mode, Manual Mode turns off and the limits can be set.
+- **Card: an open value editor could apply to another charger.** On a card without `device_id`, if its charger was removed from Home Assistant while you were editing a value, the card switched to the next charger and sent the value there. The open edit is now dropped when the card switches charger.
 
 ## 4.34.0 - 2026-12-12
 

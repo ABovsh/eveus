@@ -886,6 +886,7 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         self._legacy_car_present = None  # pragma: no mutate - read only through `is True`, so any falsy reset is the same
         self._forget_event_state()
         self._forget_state_since()
+        self._reve.manual_mode.poll_gap()
 
     def _forget_event_state(self) -> None:
         """End the sequence of comparable state readings."""

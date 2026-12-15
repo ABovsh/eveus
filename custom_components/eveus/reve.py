@@ -1041,6 +1041,7 @@ class ManualMode:
     def __init__(self) -> None:
         self._started_at: float | None = None
         self._restore_age_pending = False
+        self._gap_age_pending = False
         self._session_time: float | None = None
         self._unplugged = False
         self._reported: bool | None = None
@@ -1065,6 +1066,11 @@ class ManualMode:
         self._started_at = None
         self._restore_age_pending = False
         self._reported = None
+
+    def poll_gap(self) -> None:
+        """A poll failed: an unplug and the next plug-in may have passed unseen,
+        so the next session clock must be old enough to be the latched one."""
+        self._gap_age_pending = self._started_at is not None
 
     @property
     def on(self) -> bool:
@@ -1116,14 +1122,16 @@ class ManualMode:
         if self._unplugged:
             self._started_at = None
             self._restore_age_pending = False
+            self._gap_age_pending = False
             self._session_time = None
             return
         elapsed = payload.get("sessionTime")
         if type(elapsed) in (int, float):
             if self._session_time is not None and elapsed < self._session_time:
                 self._started_at = None
-            if self._restore_age_pending:
+            if self._restore_age_pending or self._gap_age_pending:
                 self._restore_age_pending = False
+                self._gap_age_pending = False
                 if (
                     self._started_at is not None
                     and elapsed + _RESTORE_SLACK_SECONDS < time.time() - self._started_at
