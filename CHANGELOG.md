@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### 🔧 Changed
+
+- **Card: a stopped car that has reached its Target SOC keeps Battery SOC.** With the SOC limit on, the target tile says the target is reached and that holding it changes the target.
+- **Card: clearer light theme.** State, battery figures and active buttons have more contrast; inactive buttons and tiles are calmer.
+- **Card: the current slider is labelled Set to.** The Meter keeps the actual current; the actual-current tick now sits exactly under the slider position it marks.
+- **Card: a finish time after midnight says Tomorrow, or the date when it is later.**
+- **Card: a folded Limits row says which limits are on**, the Target SOC when it is the only one, otherwise how many. The Ukrainian **Без лімітів** button is now **Вимкнути всі**.
+- **Card on REVE: locked limits show a lock**, and the note says first that Target SOC can be changed now.
+- **Card: a fault or overheating is easier to spot.** The Safety row shows an alert shield and highlights the reading at fault.
+
 ### 🐛 Fixed
 
 - **The low house battery automation could stop charging on a brief dip after the battery had recovered.** Recovery now ends the retries, and a new dip must last two minutes before charging stops.

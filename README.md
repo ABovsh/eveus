@@ -164,13 +164,13 @@ browser or reset the app's frontend cache.
 | --- | --- |
 | **Status** | Charger state and why it is not charging; while charging, since when, with power and current (you can hide them), and for a finished charge, at what time; with no car, since when; after **Stop**, since when it was stopped |
 | **Buttons** | **OCPP** (not shown on REVE), **One charge** and **Stop** |
-| **Battery SOC** | Estimated SOC and where the session started; while charging, time left and finish time; energy and cost to target, and before the charge the price per kWh; **Advanced mode only** |
+| **Battery SOC** | Estimated SOC and where the session started; while charging, time left and finish time (with **Tomorrow** or the date when it is a later day); energy and cost to target, and before the charge the price per kWh; **Advanced mode only** |
 | **SOC settings** | **Initial**, **Target**, **Capacity** and **Loss**; **Advanced mode only** |
 | **Meter** | Voltage, power and current; with nothing flowing, a slim voltage row |
-| **Current slider** | Charging current |
+| **Current slider** | The charging current you set, labelled **Set to** (the Meter shows the actual current) |
 | **Adaptive charging** | Adaptive Mode, its voltage threshold and current cap |
 | **Session** | Session energy, cost and time, and on REVE its voltage range and highest box temperature; with the car unplugged, the last session |
-| **Limits** | Energy, time, cost and SOC limits, **Disable all** (not on REVE) |
+| **Limits** | Energy, time, cost and SOC limits, **Disable all** (not on REVE); folded, which limits are on |
 | **Schedules** | Schedule 1 and Schedule 2, one row each: on/off, start → stop, current limit and, on Eveus firmware, energy limit. On REVE also their days of the week, which you can change, and the other schedules and the tariffs set in the charger's app, read-only |
 | **Charger clock** | Time Zone (its list starts with **Auto: follow Home Assistant**, the **Follow HA Time Zone** switch), the charger's time (Time Drift instead when the clock is more than 10 minutes off) and **Sync Time** |
 | **Counters** | Total Energy, Counter A and Counter B with resets; this month's and last month's energy in kWh |
@@ -179,9 +179,9 @@ browser or reset the app's frontend cache.
 In Basic mode the two SOC sections are hidden and Limits has no SOC limit.
 A reading the charger's firmware does not report is not shown.
 
-- **Red values:** voltage below 205 V or above 253 V; temperature from 80 °C, where the charger's own protection trips; Time Drift above 10 minutes. Leakage current is shown without colour: the charger's own leakage protection is the alarm.
+- **Red values:** voltage below 205 V or above 253 V; temperature from 80 °C, where the charger's own protection trips; Time Drift above 10 minutes. Leakage current is shown without colour: the charger's own leakage protection is the alarm. On a fault, the Safety row shows an alert shield and highlights the reading at fault.
 - **Offline:** a card with Status shows only the status and the last session: `Offline · since 14:02 | 3h ago`. The time comes from Home Assistant's recorder, so a restart does not reset it. A card without Status keeps its sections and disables the controls.
-- **Standby and Stopped:** a card with **Status** uses the same compact layout in both states: it hides **Battery SOC** and **Meter**, while **Charger clock**, **Safety**, the session and section order stay. Set `adapt: false` or turn off **Fit to the charger's state** in the editor to keep every section in every state.
+- **Standby and Stopped:** a card with **Status** uses the same compact layout in both states: it hides **Battery SOC** and **Meter**, while **Charger clock**, **Safety**, the session and section order stay. A plugged-in car that has reached its Target SOC with the SOC limit on keeps **Battery SOC**. Set `adapt: false` or turn off **Fit to the charger's state** in the editor to keep every section in every state.
 - **Compact readings:** energy and cost totals show whole kWh and whole currency amounts; session values share one font size that fits the row. On narrow cards, the readings move below the session label when needed, and **Charger clock** keeps the time zone whole by first hiding its icons, its label and the **Sync** text.
 - **Folding:** a card with six or more sections shows SOC settings, Adaptive charging, Limits, Schedules and Counters as one-line rows; tap a row to open it. A section's size **Small** always folds it, **Normal** keeps it open, **Large** shows bigger readings in a section with two items or fewer.
 - **Hints:** a fault shows the reading behind it and what to do. **Status** says why the charge runs below the set current. While **One charge** is on, Schedules and Limits say it ignores them, with a **Turn off** button. The SOC limit stays on: Home Assistant stops the charge at Target SOC even then. On REVE, while **Stop** is on they say Stop ignores them, also with **Turn off**, and manual mode started in the charger's app shows a manual-mode note with **Turn off**; before REVE_PLUS 1.0.3 see [Older REVE versions](#older-reve-versions).
@@ -630,7 +630,7 @@ The **Manual Mode** sensor shows the mode the charger reports, and the card show
 
 #### Limits on REVE
 
-- **Time**, **Energy** and **Cost** limits can be set, changed, turned on or off only **while the car is charging or a limit has stopped the charge, and not in manual mode**. REVE drops a limit set before charging starts, and every limit when the connector is pulled out, so at other times the card locks the limits and says why, and Home Assistant refuses the change with the reason.
+- **Time**, **Energy** and **Cost** limits can be set, changed, turned on or off only **while the car is charging or a limit has stopped the charge, and not in manual mode**. REVE drops a limit set before charging starts, and every limit when the connector is pulled out, so at other times the card locks the limits, marks them with a lock and says why, and Home Assistant refuses the change with the reason.
 - When a limit stops the charge, raise it or turn it off to charge on: the charger resumes by itself, and a raised limit stops it at the new value. **One Charge** charges on too, but puts the charger in manual mode, so no limit applies until manual mode ends.
 - Turning a limit on sends the value of its number; turning it off removes the limit, and the number keeps its value. A value set while its limit is off is kept by Home Assistant, before the edit completes, including across an abrupt restart, because REVE has nowhere to store it.
 - **Target SOC** can be changed at any time: Home Assistant does that stop.
