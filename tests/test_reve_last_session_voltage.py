@@ -569,3 +569,57 @@ def test_an_unplug_missed_by_a_failed_poll_still_brings_the_new_record(monkeypat
         assert len(reads) == count, "a healthy poll after that reads nothing more"
 
     asyncio.run(scenario())
+
+
+def test_overlapping_readers_share_a_failed_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """S1-07: three sensors asking at once while the history fails cost one
+    request, not three; a reader that comes later asks again at once."""
+    import json
+
+    from test_reve_firmware import _Response
+
+    gate: list[asyncio.Event] = []  # [request reached the charger, reply may go]
+
+    class Slow(_Response):
+        async def __aenter__(self):
+            gate[0].set()
+            await gate[1].wait()
+            return self
+
+    charger, updater = _known(monkeypatch)
+    _station(charger, _ITEM)
+    real_post = charger.post
+
+    def post(url, **kwargs):
+        response = real_post(url, **kwargs)
+        if url.endswith("/graphql") and json.loads(kwargs["data"]).get("operationName") == "ListSessions":
+            return Slow(response.status, response._body)
+        return response
+
+    charger.post = post
+    charger.graphql_status = 500
+
+    def history_reads() -> int:
+        return sum(1 for path, query in charger.calls
+                   if path == "/graphql" and query.get("operationName") == "ListSessions")
+
+    async def three() -> list:
+        gate[:] = [asyncio.Event(), asyncio.Event()]
+        tasks = [asyncio.create_task(updater.async_read_last_session()) for _ in range(3)]
+        await gate[0].wait()
+        for _ in range(5):
+            await asyncio.sleep(0)
+        gate[1].set()
+        return await asyncio.gather(*tasks)
+
+    charger.calls.clear()
+    assert asyncio.run(three()) == [None, None, None]
+    assert history_reads() == 1
+    charger.graphql_status = 200
+    async def one():
+        gate[:] = [asyncio.Event(), asyncio.Event()]
+        gate[1].set()
+        return await updater.async_read_last_session()
+
+    assert asyncio.run(one()) is not None
+    assert history_reads() == 2

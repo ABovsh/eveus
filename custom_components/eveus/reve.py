@@ -1681,6 +1681,8 @@ class ReveApi:
         self._require_limit_window(key)
         written = _whole(value)
         enabled = await self._limit_enabled(field)
+        # A poll may have seen an unplug while that read was out: check again.
+        self._require_limit_window(key)
         if enabled is None:
             enabled = self._written_limit_flags.get(flag, self._updater.snapshot.get_int(flag) == 1)
         if enabled:

@@ -17,6 +17,9 @@
 - **REVE before REVE_PLUS 1.0.3: Manual Mode could stay on through a new charge if the car was unplugged and plugged in again while the charger was unreachable.** When the charger answers again with a session clock too young for the old manual mode, Manual Mode turns off and the limits can be set.
 - **Card: an open value editor could apply to another charger.** On a card without `device_id`, if its charger was removed from Home Assistant while you were editing a value, the card switched to the next charger and sent the value there. The open edit is now dropped when the card switches charger.
 - **The grid return automation could leave Stop Charging on all night if the charger was unreachable when the grid had been back for five minutes.** It now waits up to an hour for the charger and lifts the stop if the grid is still there.
+- **REVE: Last Session Energy, Cost and Duration could become unknown when a charge ended while the station's REVE interface had not answered for over five minutes.** They now keep the last values the station reported.
+- **Eveus 1.x and 2.x: right after a restart, a limit set before the charger's firmware was identified could be sent in the wrong units and form.** Until the charger's `/init` page answers, a control is refused with a message to try again in a minute.
+- **REVE: a limit change made just as the car was unplugged could still reach the charger and replace the remembered limit value.** The change is refused once the unplug is seen.
 
 ## 4.34.0 - 2026-12-12
 

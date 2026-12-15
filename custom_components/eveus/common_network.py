@@ -134,6 +134,28 @@ class EveusUnreachable(UpdateFailed):
     """
 
 
+_SESSION_FIGURES: Final = (
+    ("sessionEnergy", float, MAX_ENERGY_KWH),
+    ("sessionMoney", float, MAX_COST_VALUE),
+    ("sessionTime", int, MAX_SESSION_TIME_SECONDS),
+)
+
+
+def _carry_session_figures(prior: Any, current: dict[str, Any]) -> dict[str, Any]:
+    """This charging poll as the finish sample, keeping a session figure from
+    the previous charging poll of the same charge when this one has none (a
+    REVE /main fallback stops carrying the counters after five minutes)."""
+    if prior is None:
+        return current
+    carried = {
+        key: prior[key]
+        for key, kind, maximum in _SESSION_FIGURES
+        if _bounded(get_safe_value(current, key, kind), maximum) is None
+        and _bounded(get_safe_value(prior, key, kind), maximum) is not None
+    }
+    return {**current, **carried} if carried else current
+
+
 def _final(charging: Any, stopped: Any, key: str, kind: type, maximum: float) -> Any:
     """A session figure as the charge ended: the stop poll's when it grew past
     the last charging poll (the charge ran on between them), else the last
@@ -491,6 +513,10 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         self._manual_mode_loaded = False
         self._last_session_lock = asyncio.Lock()
         self._last_session_read: tuple[float, dict[str, Any]] | None = None
+        # Reads finished so far, and whether the last one gave nothing: a
+        # reader that waited behind a read shares its outcome, a failure too.
+        self._last_session_reads = 0
+        self._last_session_empty = False
         # Typed view of the last SUCCESSFUL payload. Held (not cleared) across a
         # failed poll, exactly like `self.data`, so an entity inside its
         # availability grace window keeps republishing the reading behind it.
@@ -563,9 +589,24 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
     def command_refusal(self, command: str) -> str | None:
         """Why this charger cannot take the command now, said before it is sent;
         ``None`` to send it (always, except REVE's session limits)."""
+        if self.write_profile_pending:
+            return "The charger's firmware is not identified yet, so the command form is unknown: try again in a minute"  # pragma: no mutate - message text
         if not self._reve_seen:
             return None
         return snapshot_limit_refusal(command, self._snapshot, self._reve.manual_mode)
+
+    @property
+    def write_profile_pending(self) -> bool:
+        """Whether a classic charger answers /main without saying which firmware
+        it runs and /init has not told yet: 1.x and newer firmware take
+        different command forms and units, so nothing is sent on a guess."""
+        return (
+            bool(self.data)
+            and not self._reve_seen
+            and not self.is_modern_firmware
+            and not self._legacy_confirmed
+            and not self._init_fw_fetch_done
+        )
 
     @property
     def reve_api_answering(self) -> bool | None:
@@ -592,17 +633,24 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         or None: classic firmware, no session, or the read failed.
 
         Sensors ask together; reads within ``LAST_SESSION_SHARE_SECONDS`` share
-        one answer, so a finish costs one request. A failed read is not shared.
+        one answer, so a finish costs one request. A failed read is shared only
+        with the readers that waited behind it; a later reader asks again.
         """
         if not self._reve_seen:
             return None
+        reads_before = self._last_session_reads
         async with self._last_session_lock:
             now = time.monotonic()
             cached = self._last_session_read
             if cached is not None and now - cached[0] < LAST_SESSION_SHARE_SECONDS:
                 return cached[1]
+            if self._last_session_reads != reads_before and self._last_session_empty:
+                # A read that finished while this one waited gave nothing.
+                return None
             result = await self._reve.read_last_session()
             self._last_session_read = None if result is None else (time.monotonic(), result)
+            self._last_session_reads += 1
+            self._last_session_empty = result is None
             return result
 
     async def async_load_meter_baseline(self) -> None:
@@ -1496,7 +1544,7 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         # Charging: the session summary must reflect the last reading of the
         # session, and a continuing session returns early below.
         if state == DEVICE_STATE_CHARGING:
-            self._event_charging_payload = new_data
+            self._event_charging_payload = _carry_session_figures(self._event_charging_payload, new_data)
         if previous is None or self._shutting_down:
             # First poll after start/offline gap: remember the fault code so a
             # later code change within a persisting Error state still fires.

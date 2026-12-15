@@ -247,23 +247,15 @@ async def test_socket_restriction_survives_an_older_in_flight_readback(monkeypat
 
 
 async def test_queued_energy_limit_is_not_sent_in_the_wrong_units(monkeypatch):
-    """Firmware identified while the write waits: the R3 encoding must not go out."""
+    """Firmware not yet identified: the write is refused before it is queued, so
+    neither the R3 encoding nor a guessed 1.x form goes out (S1-04)."""
     updater, session, _ = _rig(monkeypatch)
     await _poll(updater, session, energyLimit=10)
     entity = _number(updater, "energyLimit")
     session.calls.clear()
-    async with updater._command_manager._lock:
-        task = asyncio.create_task(entity.async_set_native_value(10))
-        await asyncio.sleep(0)
-        assert not task.done()
-        await _confirm(updater, session)
     with pytest.raises(HomeAssistantError) as err:
-        await task
-    assert "= 10" in str(err.value)
-    assert str(err.value).endswith(
-        "not sent: the charger's firmware or maximum changed while it waited. Try again."
-    )
-    assert not any(call.get("data") == "energyLimit=10000" for call in session.calls)
+        await entity.async_set_native_value(10)
+    assert "not identified" in str(err.value)
     assert not any(call["url"].endswith("/pageEvent") for call in session.calls)
 
 

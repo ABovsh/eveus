@@ -693,6 +693,11 @@ steps, fractional energy and cost limits. During a Stop or a schedule hold,
 **Car Connected** follows the charger's pilot signal. If the pilot is
 indeterminate (unknown or F), **Car Connected** is unknown.
 
+The integration learns that a charger runs 1.x from its `/init` page. Until
+that page answers, a control is refused with "The charger's firmware is not
+identified yet" instead of being sent in a form the charger may ignore; try
+again in a minute.
+
 For firmware updates, message **@energy_star** on Telegram; install the file
 through the charger's web interface.
 
@@ -820,7 +825,7 @@ no long-term statistics.
 | `sensor.eveus_ev_charger_last_session_max_voltage` | V | REVE only: the highest mains voltage of that session |
 | `sensor.eveus_ev_charger_last_session_max_box_temperature` | °C | REVE only: the highest box temperature of that session |
 
-Each Last Session sensor is populated when a session finishes and carries `reason` and `finished_at` attributes. The two voltage sensors are read from the REVE station itself when the integration starts and after each session ends, and carry `finished_at` only.
+Each Last Session sensor is populated when a session finishes and carries `reason` and `finished_at` attributes. On REVE, a charge that ends while the station's REVE interface is not answering keeps the last energy, cost and duration it reported. The two voltage sensors are read from the REVE station itself when the integration starts and after each session ends, and carry `finished_at` only.
 
 </details>
 
