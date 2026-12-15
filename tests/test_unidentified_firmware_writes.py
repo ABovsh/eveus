@@ -53,3 +53,30 @@ def test_an_unidentified_charger_refuses_the_write_instead_of_guessing() -> None
     sent, error = asyncio.run(_write(False))
     assert sent == []
     assert error is not None and "not identified" in str(error)
+
+
+def test_a_button_or_stop_is_refused_too_while_the_firmware_is_unidentified() -> None:
+    """Every write takes a firmware-specific form on 1.x, not only the numbers."""
+    sent = []
+
+    def post(url, **kwargs):
+        if url.endswith("/main"):
+            return _Response(200, _load("fw151_unknown_state_main.json"))
+        if url.endswith("/init"):
+            raise TimeoutError
+        sent.append(kwargs["data"])
+        return _Response(200, "OK")
+
+    async def run():
+        with patch.object(net, "async_get_clientsession", return_value=SimpleNamespace(post=post)), \
+             patch.object(net, "async_call_later", lambda *args: (lambda: None)):
+            updater = net.EveusUpdater(TEST_HOST, "", "", SimpleNamespace(loop=None, is_stopping=False), model="16A")
+            await updater.async_refresh()
+            await updater.async_maybe_fetch_init_firmware()
+            assert updater.write_profile_pending
+            stop = await updater.send_command("evseEnabled", 1)
+            return stop, updater.last_command_refusal
+
+    stop, reason = asyncio.run(run())
+    assert stop is False and sent == []
+    assert reason is not None and "not identified" in reason

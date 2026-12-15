@@ -161,6 +161,11 @@ class CommandManager:
         backoff. A rejection returns False without a POST, a retry or a failure
         count — nothing went wrong on the network.
         """
+        if getattr(self._updater, "write_profile_pending", False) is True:  # pragma: no mutate - only test doubles lack the property
+            # 1.x and newer firmware take different forms: nothing is sent on a guess.
+            self._last_failure = REVE_REFUSED
+            self._refusal = self._updater.command_refusal(command)
+            return False
         async with self._queued():
             # Rate limit: minimum 1 second between commands. Monotonic clock so a
             # backward wall-clock step (NTP correction, manual set, VM resume)
