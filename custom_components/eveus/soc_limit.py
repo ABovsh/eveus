@@ -47,6 +47,16 @@ _CLOCK_SLACK_S = 120.0
 _CLOCK_SLACK_RATIO = 0.05
 
 
+def session_clock_fell_behind(
+    clock: float | None, previous: float | None, elapsed: float,
+) -> bool:
+    """Whether a measured REVE session clock fell behind across a polling gap."""
+    if clock is None or previous is None or elapsed <= _CLOCK_CHECK_GAP_S:
+        return False
+    slack = _CLOCK_SLACK_S + _CLOCK_SLACK_RATIO * elapsed
+    return clock - previous < elapsed - slack
+
+
 def _wall_clock() -> float:
     return time.time()
 
@@ -58,11 +68,14 @@ def soc_limit_store_key(entry_id: str) -> str:
     return f"eveus_soc_limit_{entry_id}"
 
 
-def _stored_number(value: Any) -> float | None:
+def stored_nonnegative_number(value: Any) -> float | None:
     """A finite non-negative number read back from storage, else None."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    number = float(value)
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
     return number if math.isfinite(number) and number >= 0 else None
 
 
@@ -170,14 +183,14 @@ class SocLimitController:
         data, self._stored = self._stored, None
         if not data:
             return
-        target = _stored_number(data.get("target"))
+        target = stored_nonnegative_number(data.get("target"))
         if not self._enabled or target is None or not 0 < target <= 100:
             self._persist()  # nothing valid to keep: drop the stored latch
             return
         self._confirmed_target = target
-        self._pending_energy = _stored_number(data.get("energy"))
-        self._pending_session_time = _stored_number(data.get("session_time"))
-        self._session_time_at = _stored_number(data.get("session_time_at"))
+        self._pending_energy = stored_nonnegative_number(data.get("energy"))
+        self._pending_session_time = stored_nonnegative_number(data.get("session_time"))
+        self._session_time_at = stored_nonnegative_number(data.get("session_time_at"))
         self._session_time_monotonic = None
 
     def note_limits_suspended(self, suspended: bool) -> None:
@@ -478,10 +491,7 @@ class SocLimitController:
             elapsed = _wall_clock() - self._session_time_at
         else:
             return False
-        if elapsed <= _CLOCK_CHECK_GAP_S:
-            return False
-        slack = _CLOCK_SLACK_S + _CLOCK_SLACK_RATIO * elapsed
-        return session_time - self._pending_session_time < elapsed - slack
+        return session_clock_fell_behind(session_time, self._pending_session_time, elapsed)
 
     def _stop_still_due(self, generation: int) -> bool:
         """Whether this Stop may still be transmitted, checked at the wire.

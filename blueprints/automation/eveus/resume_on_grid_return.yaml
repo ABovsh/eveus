@@ -119,51 +119,95 @@ actions:
       - action: persistent_notification.dismiss
         data:
           notification_id: "eveus_chargers_{{ this.entity_id }}"
-  # Held for five minutes so a grid that comes and goes cannot restart the
-  # charge. A sensor with no number is not a grid, so it never lifts the stop.
-  - wait_for_trigger:
-      - trigger: template
-        value_template: >-
-          {% set scale = {'V': 1, 'mV': 0.001, 'μV': 0.000001, 'µV': 0.000001, 'kV': 1000, 'MV': 1000000} %}
-          {% set unit = state_attr(voltage, 'unit_of_measurement') or 'V' %}
-          {% set raw = states(voltage) %}
-          {% set volts = ((raw | float) * scale[unit]) | round(3) if is_number(raw) and unit in scale else none %}
-          {{ volts is not none and volts > limit | float }}
-        for: "00:05:00"
-        id: grid_back
-      # Someone lifted the Stop already: nothing is left to do.
-      - trigger: state
-        entity_id: !input stop_switch
-        to: "off"
-        id: lifted
-  - condition: template
-    value_template: "{{ wait.trigger is not none and wait.trigger.id == 'grid_back' }}"
-  # A charger that is unreachable when the five minutes end (it often restarts
-  # with the grid) is waited for, up to an hour; the grid must still be there.
-  - if:
-      - condition: template
-        value_template: >-
-          {{ states(stop_entity) in ['unavailable', 'unknown']
-             or states(one_charge_entity) in ['unavailable', 'unknown'] }}
-    then:
-      - wait_template: >-
-          {{ states(stop_entity) not in ['unavailable', 'unknown']
-             and states(one_charge_entity) not in ['unavailable', 'unknown'] }}
-        timeout: "01:00:00"
-  # A condition inside "then" would end only that branch, so this one stays out.
-  - condition: template
-    value_template: >-
-      {% set scale = {'V': 1, 'mV': 0.001, 'μV': 0.000001, 'µV': 0.000001, 'kV': 1000, 'MV': 1000000} %}
-      {% set unit = state_attr(voltage, 'unit_of_measurement') or 'V' %}
-      {% set raw = states(voltage) %}
-      {% set volts = ((raw | float) * scale[unit]) | round(3) if is_number(raw) and unit in scale else none %}
-      {{ volts is not none and volts > limit | float }}
-  - condition: state
-    entity_id: !input stop_switch
-    state: "on"
-  - condition: state
-    entity_id: !input one_charge_switch
-    state: "off"
-  - action: switch.turn_off
-    target:
-      entity_id: !input stop_switch
+  # Each pass: five minutes of grid in a row, the charger back, then the
+  # release. A dip while the charger is away, or a release the charger missed,
+  # starts another pass, so the stop is lifted only on a grid that has held.
+  - repeat:
+      sequence:
+        # Held for five minutes so a grid that comes and goes cannot restart the
+        # charge. A sensor with no number is not a grid, so it never lifts the stop.
+        - if:
+            - condition: template
+              value_template: >-
+                {% set scale = {'V': 1, 'mV': 0.001, 'μV': 0.000001, 'µV': 0.000001, 'kV': 1000, 'MV': 1000000} %}
+                {% set unit = state_attr(voltage, 'unit_of_measurement') or 'V' %}
+                {% set raw = states(voltage) %}
+                {% set volts = ((raw | float) * scale[unit]) | round(3) if is_number(raw) and unit in scale else none %}
+                {{ not (volts is not none and volts > limit | float) }}
+          then:
+            - wait_for_trigger:
+                - trigger: template
+                  value_template: >-
+                    {% set scale = {'V': 1, 'mV': 0.001, 'μV': 0.000001, 'µV': 0.000001, 'kV': 1000, 'MV': 1000000} %}
+                    {% set unit = state_attr(voltage, 'unit_of_measurement') or 'V' %}
+                    {% set raw = states(voltage) %}
+                    {% set volts = ((raw | float) * scale[unit]) | round(3) if is_number(raw) and unit in scale else none %}
+                    {{ volts is not none and volts > limit | float }}
+                  for: "00:05:00"
+                  id: grid_back
+                # Someone lifted the Stop already: nothing is left to do.
+                - trigger: state
+                  entity_id: !input stop_switch
+                  to: "off"
+                  id: lifted
+            - if:
+                - condition: template
+                  value_template: "{{ wait.trigger is none or wait.trigger.id != 'grid_back' }}"
+              then:
+                - stop: Stop Charging was lifted
+        # A charger that is unreachable now (it often restarts with the grid) is
+        # waited for, up to an hour. A dip meanwhile needs five minutes again.
+        - if:
+            - condition: template
+              value_template: >-
+                {{ states(stop_entity) in ['unavailable', 'unknown']
+                   or states(one_charge_entity) in ['unavailable', 'unknown'] }}
+          then:
+            - wait_for_trigger:
+                - trigger: template
+                  value_template: >-
+                    {{ states(stop_entity) not in ['unavailable', 'unknown']
+                       and states(one_charge_entity) not in ['unavailable', 'unknown'] }}
+                  id: back
+                - trigger: template
+                  value_template: >-
+                    {% set scale = {'V': 1, 'mV': 0.001, 'μV': 0.000001, 'µV': 0.000001, 'kV': 1000, 'MV': 1000000} %}
+                    {% set unit = state_attr(voltage, 'unit_of_measurement') or 'V' %}
+                    {% set raw = states(voltage) %}
+                    {% set volts = ((raw | float) * scale[unit]) | round(3) if is_number(raw) and unit in scale else none %}
+                    {{ not (volts is not none and volts > limit | float) }}
+                  id: dip
+              timeout: "01:00:00"
+            - if:
+                - condition: template
+                  value_template: "{{ wait.trigger is none }}"
+              then:
+                - stop: The charger stayed away for an hour
+        - if:
+            - condition: template
+              value_template: >-
+                {% set scale = {'V': 1, 'mV': 0.001, 'μV': 0.000001, 'µV': 0.000001, 'kV': 1000, 'MV': 1000000} %}
+                {% set unit = state_attr(voltage, 'unit_of_measurement') or 'V' %}
+                {% set raw = states(voltage) %}
+                {% set volts = ((raw | float) * scale[unit]) | round(3) if is_number(raw) and unit in scale else none %}
+                {{ volts is not none and volts > limit | float }}
+            - condition: state
+              entity_id: !input stop_switch
+              state: "on"
+            - condition: state
+              entity_id: !input one_charge_switch
+              state: "off"
+          then:
+            # A charger that drops out just now misses the release: the
+            # next pass waits for it and sends the release again.
+            - action: switch.turn_off
+              continue_on_error: true
+              target:
+                entity_id: !input stop_switch
+            - wait_template: "{{ not is_state(stop_entity, 'on') }}"
+              timeout: "00:02:00"
+      until:
+        - condition: template
+          value_template: >-
+            {{ is_state(stop_entity, 'off') or is_state(one_charge_entity, 'on')
+               or repeat.index >= 12 }}

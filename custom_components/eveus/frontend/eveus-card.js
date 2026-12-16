@@ -710,6 +710,8 @@ class EveusCard extends HTMLElement {
         this._editingDays = null;
         this._dayPending = {};
         this._dayTokens = {};
+        // Redraw every section: a control left from the old charger (an open select) would act on the new one.
+        this._parts = this._lastSignature = this._lastRefs = null;
       }
       this._ids = result.entities;
       this._deviceId = result.device_id;
@@ -1120,6 +1122,8 @@ class EveusCard extends HTMLElement {
   _safetyStatus() {
     if (!this._online) return null;
     const r = this._safetyReadings();
+    // A firmware fault is a safety alert even when every reading here looks normal.
+    if (this._state('state')?.state === 'Error') return 'bad';
     if (!r || !r.anyKnown) return null;
     return r.anyBad ? 'bad' : 'good';
   }
@@ -1256,12 +1260,13 @@ class EveusCard extends HTMLElement {
     return `<span class="soc-src ${cls}" title="${esc(title)}" aria-label="${esc(title)}"><ha-icon icon="${icon}"></ha-icon></span>`;
   }
   // The finish time, with Tomorrow or the date when it falls on a later day in Home Assistant's zone.
-  _finishLabel(date) {
+  // Inside a phrase ("until tomorrow 02:10") the word is lower case.
+  _finishLabel(date, inline = false) {
     const time = this._hm(date), zone = this._hass?.config?.time_zone;
     try {
       const day = new Intl.DateTimeFormat('en-CA', {...(zone ? {timeZone: zone} : {}), year: 'numeric', month: '2-digit', day: '2-digit'});
       const days = Math.round((Date.parse(day.format(date)) - Date.parse(day.format(new Date(Date.now())))) / 86400000);
-      if (days === 1) return `${this._t.tomorrow} ${time}`;
+      if (days === 1) return `${inline ? this._t.tomorrow.toLowerCase() : this._t.tomorrow} ${time}`;
       if (days > 1) return `${new Intl.DateTimeFormat('en-GB', {...(zone ? {timeZone: zone} : {}), day: '2-digit', month: '2-digit'}).format(date).replace('/', '.')} ${time}`;
     } catch { /* an invalid zone keeps the plain time */ }
     return time;
@@ -2233,7 +2238,7 @@ class EveusCard extends HTMLElement {
   _finishHM() {
     if (!this._charging || !duration(this._state('time_to_target_soc')?.state)) return null;
     const raw = this._state('charging_finish_time')?.state;
-    return raw && !Number.isNaN(Date.parse(raw)) ? this._hm(new Date(raw)) : null;
+    return raw && !Number.isNaN(Date.parse(raw)) ? this._finishLabel(new Date(raw), true) : null;
   }
   // A fault's own reading and what to do, e.g. "plug 86° · limit 80° · wait for it to cool".
   _faultDetail(code) {

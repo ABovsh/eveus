@@ -560,3 +560,60 @@ def test_a_new_session_found_after_an_outage_leaves_manual_mode(monkeypatch: pyt
 
 def test_the_same_session_after_an_outage_keeps_manual_mode(monkeypatch: pytest.MonkeyPatch) -> None:
     assert _manual_mode_across_an_outage(monkeypatch, 1900) == (True, True)
+
+
+def test_main_fallback_keeps_manual_mode_during_a_continuing_session(monkeypatch):
+    from custom_components.eveus import common_network
+
+    offset = [0.0]
+    wall, mono = reve.time.time, reve.time.monotonic
+    monkeypatch.setattr(reve.time, "time", lambda: wall() + offset[0])
+    monkeypatch.setattr(reve.time, "monotonic", lambda: mono() + offset[0])
+    charger, updater = _in_manual_mode(monkeypatch, reve._COMMAND_STOP, flag=None)
+
+    def poll():
+        updater.data = asyncio.run(updater._async_update_data())
+
+    charger.main["state"] = 4
+    charger.charging_command = 1
+    offset[0] = 590
+    poll()
+    assert updater.snapshot.session_time_s == 600
+    assert updater.reve_manual_mode is True
+    charger.graphql_status = charger.main_status = 503
+    for elapsed in (30, 15):
+        offset[0] += elapsed
+        with pytest.raises(common_network.UpdateFailed):
+            poll()
+    charger.graphql_status = charger.main_status = 200
+    offset[0] += 30
+    _plugged(charger, session_time=675)
+    poll()
+    assert updater.session_energy_measured is False
+    assert updater.snapshot.known_state == 4
+    assert updater.snapshot.session_time_s == 600
+    assert updater.reve_manual_mode is True
+    assert updater.command_refusal("energyLimit") is not None
+
+    offset[0] += 15
+    _plugged(charger, session_time=690)
+    poll()
+    assert updater.session_energy_measured is True
+    assert updater.reve_manual_mode is True
+    assert updater.command_refusal("energyLimit") is not None
+
+
+@pytest.mark.parametrize("state", [2, 4], ids=["observed_unplug", "still_connected"])
+def test_main_fallback_leaves_the_age_check_for_a_measured_clock(monkeypatch, state):
+    now = [1000.0]
+    monkeypatch.setattr(reve.time, "time", lambda: now[0])
+    manual = reve.ManualMode()
+    manual.observe(_payload(sessionTime=600), charging_command=2)
+    manual.poll_gap()
+    now[0] += 3600
+
+    manual.observe(_payload(state=state, sessionTime=600), session_measured=False)
+    assert manual.on is (state == 4)
+
+    manual.observe(_payload(sessionTime=650), charging_command=1)
+    assert manual.on is False

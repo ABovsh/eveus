@@ -600,10 +600,13 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         """Whether a classic charger answers /main without saying which firmware
         it runs and /init has not told yet: 1.x and newer firmware take
         different command forms and units, so nothing is sent on a guess."""
+        return self._write_profile_pending(self.data)
+
+    def _write_profile_pending(self, data: dict[str, Any] | None) -> bool:
         return (
-            bool(self.data)
+            bool(data)
             and not self._reve_seen
-            and not self.is_modern_firmware
+            and not (self._modern_firmware_seen or _modern_payload(data or {}))
             and not self._legacy_confirmed
             and not self._init_fw_fetch_done
         )
@@ -1985,6 +1988,10 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         state_needs_map = raw_state is None and _state_needs_firmware(data)
         legacy = self.is_legacy_firmware
         previous_state = self._snapshot.known_state
+        stop_flag_withheld = (
+            get_safe_value(data, "evseEnabled", int) in (0, 1)
+            and self._snapshot.get_int("evseEnabled") is None
+        )
         if legacy:
             if self._pilot_unknown(data):
                 self._event_prev_plugged = None
@@ -1995,14 +2002,20 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
                 self._normalize_legacy_controls(data, raw_state)
             self.data = data
         elif (not self._modern_firmware_seen and _possible_legacy_pilot_fault(data)) or not (
-            state_needs_map and self._snapshot.raw is data and previous_state is None
+            self._snapshot.raw is data
+            and ((state_needs_map and previous_state is None) or (
+                stop_flag_withheld and not self.write_profile_pending
+            ))
         ):
             return
 
-        self._snapshot = EveusSnapshot.parse(data, self._model, legacy_firmware=legacy)
+        self._snapshot = EveusSnapshot.parse(
+            data, self._model, legacy_firmware=legacy,
+            stop_flag_ambiguous=self.write_profile_pending,
+        )
         if legacy:
             self._observe_legacy_socket_mode()
-        if self.available and state_needs_map:
+        if self.available and state_needs_map and (legacy or previous_state is None):
             self._seed_init_event_state(data, previous_state)
         self.async_update_listeners()
 
@@ -2089,6 +2102,7 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
                     new_data, self._model, unsupported=unsupported,
                     legacy_firmware=legacy,
                     state_ambiguous=state_ambiguous,
+                    stop_flag_ambiguous=self._write_profile_pending(new_data),
                 )
                 if self._reve_seen:
                     self._reve_stop_readback = self._reve.measured_stop
@@ -2280,6 +2294,7 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
                 unsupported = unsupported - {LEAKAGE_KEY}
             self._reve.manual_mode.observe(
                 new_data, charging_command=self._reve.measured_charging_command,
+                session_measured=self.session_energy_measured,
             )
         if self._poll_stopping:
             raise asyncio.CancelledError

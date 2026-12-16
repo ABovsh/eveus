@@ -295,6 +295,9 @@ class BaseSwitchEntity(
         source is available, so a missing/invalid payload field is not exposed
         as a real ``off`` state that automations could act on.
         """
+        if self._state_key == "evseEnabled" and getattr(self._updater, "write_profile_pending", False) is True:
+            # A restored reading cannot resolve an unidentified Stop mapping.
+            return None
         if self.assumed_state:
             return self._last_legacy_command
         value = self._resolve_held_value(self._read_device_value())

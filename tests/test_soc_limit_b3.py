@@ -578,6 +578,45 @@ def test_restored_reve_session_reads_car_before_enforcing_soc(_wall, monkeypatch
     assert controller._confirmed_target == (None if reseed else 80)
 
 
+@pytest.mark.parametrize("fallback_first", [False, True], ids=["measured_start", "fallback_start"])
+def test_restored_reve_session_without_a_stop_latch_reseeds_soc(_wall, monkeypatch, fallback_first):
+    monkeypatch.setattr(number, "time", SimpleNamespace(time=lambda: _wall[0]))
+    monkeypatch.setattr(number.BaseEveusEntity, "_maybe_finalize_device_info", lambda self: None)
+    monkeypatch.setattr(number, "async_dispatcher_send", lambda *args: None)
+    initial, updater, calc = _build(car_soc=79, capacity=50, correction=0)
+    _reve_poll(updater, 600, 0.5)
+    initial._handle_coordinator_update()
+    controller, _ = _load_car_controller(updater, calc)
+    controller.process()
+    assert initial.native_value == 78
+    assert updater.commands == []
+    assert not _SharedStore.files
+    stored = initial.extra_restore_state_data.as_dict()
+    asyncio.run(controller.async_shutdown())
+
+    _wall[0] += 7200
+    restored, updater, calc = _build(car_soc=45, capacity=50, correction=0)
+    _reve_poll(updater, 600 if fallback_first else 1800, 0.5 if fallback_first else 1.5)
+    updater.session_energy_measured = not fallback_first
+    controller, _ = _load_car_controller(updater, calc)
+    _reload(
+        restored, monkeypatch, restored_value=stored["native_value"], seeded=stored["seeded"],
+        session_time=stored["session_time"], session_energy=stored["session_energy"],
+        session_time_at=stored.get("session_time_at"),
+    )
+    if fallback_first:
+        assert restored.native_value == 78
+        assert restored.extra_restore_state_data.as_dict()["session_time_at"] == stored["session_time_at"]
+        controller.process()
+        assert updater.commands == []
+        _wall[0] += 60
+        _reve_poll(updater, 1860, 1.5)
+        restored._handle_coordinator_update()
+    controller.process()
+
+    assert (restored.native_value, calc.get_soc_percent_exact(1.5), updater.commands) == (42, 45, [])
+
+
 @pytest.mark.parametrize("boundary", ["continuing", "counter_reset", "unplug"])
 def test_reve_soc_stop_across_a_session_boundary(_wall, monkeypatch, boundary):
     monkeypatch.setattr(number.BaseEveusEntity, "_maybe_finalize_device_info", lambda self: None)

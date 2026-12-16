@@ -416,3 +416,18 @@ async def test_a_real_reload_acts_only_when_this_rule_was_saved(hass, freezer, c
         await hass.services.async_call("automation", "reload", blocking=True)
     await _wait(hass, HOLD + timedelta(seconds=5))
     assert _stopped(calls) == ([STOP] if changed else [])
+
+
+async def test_a_stop_already_on_when_the_rule_is_saved_stays_off_once_you_lift_it(hass):
+    """R-07: the battery is low and Stop is already on when this rule is saved.
+    Nothing is left to do, so lifting the stop during the two-minute check
+    must not bring it back (README: once on, it is not turned on again)."""
+    _notifications(hass)
+    _set(hass, soc=35)
+    calls = await _setup(hass, battery_soc=SOC, threshold=40)
+    hass.states.async_set(STOP, "on")
+    hass.bus.async_fire("automation_reloaded")
+    await _wait(hass, timedelta(seconds=60))
+    hass.states.async_set(STOP, "off")  # the user resumes charging on purpose
+    await _wait(hass, HOLD + timedelta(seconds=5))
+    assert calls == []

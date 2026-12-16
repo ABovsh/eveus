@@ -1113,7 +1113,10 @@ class ManualMode:
             self._started_at = started_at
             self._restore_age_pending = session is None
 
-    def observe(self, payload: Mapping[str, Any], *, charging_command: int | None = None) -> None:
+    def observe(
+        self, payload: Mapping[str, Any], *, charging_command: int | None = None,
+        session_measured: bool = True,
+    ) -> None:
         """Reconcile the session and the charging command measured in this poll."""
         state = payload.get("state")
         self._unplugged = (
@@ -1125,7 +1128,7 @@ class ManualMode:
             self._gap_age_pending = False
             self._session_time = None
             return
-        elapsed = payload.get("sessionTime")
+        elapsed = payload.get("sessionTime") if session_measured else None
         if type(elapsed) in (int, float):
             if self._session_time is not None and elapsed < self._session_time:
                 self._started_at = None

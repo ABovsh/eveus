@@ -35,6 +35,7 @@ from .charge_reason import (
     reve_schedule_wait_state,
 )
 from .reve import FAMILY_CLASSIC, FAMILY_REVE
+from .soc_limit import session_clock_fell_behind, stored_nonnegative_number
 from .common_base import EveusSensorBase
 from .const import (
     MAX_COST_VALUE,
@@ -152,6 +153,7 @@ class OptimizedEveusSensor(EveusSensorBase):
         self._meter_latest = None
         self._meter_context = None
         self._meter_clock = None
+        self._meter_clock_at: float | None = None
         self._meter_bucket = None
         self._publication_override = False
         self._publication_value = None
@@ -177,9 +179,12 @@ class OptimizedEveusSensor(EveusSensorBase):
         value = self._get_sensor_value()
         context = (self._updater.available, snapshot.get_int("state"),
                    snapshot.get_int("evseEnabled"))
-        clock = snapshot.session_time_s
-        bucket = int(dt_util.utcnow().timestamp() // 60)
-        clock_restarted = self._session_clock_restarted(clock)
+        now = dt_util.utcnow().timestamp()
+        bucket = int(now // 60)
+        clock_restarted = self._note_meter_clock(
+            snapshot.session_time_s, now,
+            remember=self._spec.key != "session_cost" or value is not None,
+        )
         reset = clock_restarted or (
             value is not None and self._meter_latest is not None
             and value < self._meter_latest
@@ -203,12 +208,31 @@ class OptimizedEveusSensor(EveusSensorBase):
             self._band_anchor = banded
         self._meter_latest = value
         self._meter_context = context
-        # Keep the cost's clock through an outage or a missing cost reading.
-        if self._spec.key != "session_cost" or value is not None:
-            self._meter_clock = clock
 
-    def _session_clock_restarted(self, clock: int | None) -> bool:
-        return clock is not None and self._meter_clock is not None and clock < self._meter_clock
+    def _note_meter_clock(self, clock: int | None, now: float, *, remember: bool = True) -> bool:
+        """Detect a session boundary and remember the latest usable clock."""
+        reve_cost = (
+            self._spec.key == "session_cost"
+            and getattr(self._updater, "firmware_family", None) == FAMILY_REVE
+        )
+        if reve_cost and (
+            clock is None or not self._updater.last_update_success
+            or not getattr(self._updater, "session_energy_measured", True)
+        ):
+            # A cached /main clock must not replace the measured observation.
+            return False
+        previous, previous_at = self._meter_clock, self._meter_clock_at
+        clock_running = reve_cost and self._updater.snapshot.plugged_in is True
+        if remember:
+            self._meter_clock = clock
+            self._meter_clock_at = now if clock_running else None
+        return (
+            (clock is not None and previous is not None and clock < previous)
+            or (
+                remember and clock_running and previous_at is not None
+                and session_clock_fell_behind(clock, previous, now - previous_at)
+            )
+        )
 
     def _band_reached(self, energy: Any) -> bool:
         """Whether the energy has grown by the band since the last write; true
@@ -400,10 +424,12 @@ class _CostWindowData(ExtraStoredData):
 
     def __init__(
         self, last_reset: datetime | None, value: float | None, session_time: int | None,
+        session_time_at: float | None,
     ) -> None:
         self.last_reset = last_reset
         self.value = value
         self.session_time = session_time
+        self.session_time_at = session_time_at
 
     def as_dict(self) -> dict[str, Any]:
         data = {
@@ -412,6 +438,8 @@ class _CostWindowData(ExtraStoredData):
         }
         if self.session_time is not None:
             data["session_time"] = self.session_time
+            if self.session_time_at is not None:
+                data["session_time_at"] = self.session_time_at
         return data
 
 
@@ -444,8 +472,7 @@ class MonetaryCostSensor(OptimizedEveusSensor):
                 # The setup read goes straight here, before the first listener
                 # update. Compare it with the saved clock before publishing it.
                 clock = self._updater.snapshot.session_time_s
-                self._clock_restarted = self._session_clock_restarted(clock)
-                self._meter_clock = clock
+                self._clock_restarted = self._note_meter_clock(clock, dt_util.utcnow().timestamp())
             # First reading opens the accumulation window; a drop in cumulative
             # cost can only mean a charger-side reset (new session or manual
             # counter clear), since cost can only rise within a window.
@@ -468,7 +495,7 @@ class MonetaryCostSensor(OptimizedEveusSensor):
     def extra_restore_state_data(self) -> _CostWindowData:
         """The accumulation window, saved even while the sensor is unavailable."""
         clock = self._meter_clock if self._spec.key == "session_cost" else None
-        return _CostWindowData(self._attr_last_reset, self._prev_cost_value, clock)
+        return _CostWindowData(self._attr_last_reset, self._prev_cost_value, clock, self._meter_clock_at)
 
     async def _async_restore_state(self, state) -> None:
         """Restore the previous accumulation window across restarts."""
@@ -506,6 +533,7 @@ class MonetaryCostSensor(OptimizedEveusSensor):
             and 0 <= clock <= MAX_SESSION_TIME_SECONDS
         ):
             self._meter_clock = clock
+            self._meter_clock_at = stored_nonnegative_number(data.get("session_time_at"))
         value = data.get("value")
         if (
             self._prev_cost_value is None

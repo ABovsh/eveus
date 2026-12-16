@@ -2607,7 +2607,7 @@ test('the start leads the power and the finish',()=>{
     Object.assign(x.card._ids,{power:'sensor.pw',current:'sensor.cur',time_to_target_soc:'sensor.ttt',charging_finish_time:'sensor.fin'});x.card.hass=x.hass;
     return x.html();
   });
-  assert.match(html,/status-since">since 19:05<\/span><span class="status-note">3\.2 kW · 7 A · until 02:10</);
+  assert.match(html,/status-since">since 19:05<\/span><span class="status-note">3\.2 kW · 7 A · until tomorrow 02:10</);
 });
 
 test('a charge from yesterday says yesterday, from this week the weekday, from before it the date — always with the time',()=>{
@@ -2690,7 +2690,7 @@ test('power and current show beside a running charge by default',()=>{
 
 test('status.power hidden: no power or current, the finish stays',()=>{
   const html=chargingWith({hide:['status.power'],finish:true});
-  assert.match(html,/status-since">since 19:05<\/span><span class="status-note">until 02:10<\/span>/);
+  assert.match(html,/status-since">since 19:05<\/span><span class="status-note">until tomorrow 02:10<\/span>/);
   assert.doesNotMatch(html,/kW|7 A/);
 });
 
@@ -3762,6 +3762,34 @@ test('a registry refresh that moves a default card to another charger drops the 
   }
 });
 
+test('R-03: a move to another charger redraws every section, so no open control of the old one survives', async () => {
+  const tick = () => new Promise((r) => setImmediate(r));
+  const x = setupLimits();
+  let registryEvent;
+  x.hass.connection = {subscribeEvents:async (cb) => { registryEvent = cb; return () => {}; }};
+  const a = {...x.card._ids};
+  x.hass.callWS = async () => ({entities:a, device_id:'a'});
+  await x.card._resolve();
+  x.card.hass = x.hass;
+  await tick();
+  // In a browser _patch keeps every section whose markup is unchanged, an open <select> included.
+  const haCard = {setAttribute(){}, removeAttribute(){}, innerHTML:''};
+  const query = x.card.shadowRoot.querySelector;
+  x.card.shadowRoot.querySelector = (selector) => selector === 'ha-card' ? haCard : query.call(x.card.shadowRoot, selector);
+  const seen = [];
+  const patch = x.card._patch.bind(x.card);
+  x.card._patch = (haCard, body) => { seen.push(x.card._parts); return patch(haCard, body); };
+  x.card._parts = ['drawn for charger A'];
+  const b = Object.fromEntries(Object.entries(a).map(([k, id]) => [k, id.replace('.', '.b_')]));
+  for (const [k, id] of Object.entries(b)) x.states[id] = {...x.states[a[k]]};
+  x.hass.callWS = async () => ({entities:b, device_id:'b'});
+  registryEvent({data:{action:'remove', entity_id:'switch.cost'}});
+  await tick();
+  assert.ok(seen.length > 0, 'the move redraws the card');
+  assert.equal(seen[0], null, 'the first draw for charger B must not reuse sections drawn for A');
+  x.card.disconnectedCallback();
+});
+
 // ---- Card round 2026-12-15: ideas 2, 3, 5, 6, 8, 9, 11 from the 61-eveus-card proposal ----
 test('idea 2: a stopped car at its Target SOC keeps the battery and says how to change the goal', () => {
   const stopped = (over) => setupAll({sections:ALL_SECTIONS, charging:false, over:{
@@ -3793,6 +3821,17 @@ test('idea 6: a finish after midnight says Tomorrow, later days the date, today 
   assert.equal(at('2026-10-21T20:50:00Z'), '23:50');
   assert.equal(at('2026-10-22T22:10:00Z'), '23.10 01:10');
 });
+test('R-12: a status-only card says Tomorrow or the date in its finish time too', () => {
+  const at = (finish, language) => atNow(() => {
+    const x = setupAll({sections:['status'], ...(language ? {locale:language} : {}), over:{charging_finish_time:['sensor.finish', finish]}});
+    x.hass.config = {time_zone:'Europe/Kyiv'}; x.card._lastSignature = x.card._lastRefs = null; x.card._render();
+    return x.html();
+  });
+  assert.match(at('2026-10-21T21:16:00Z'), /until tomorrow 00:16/);
+  assert.match(at('2026-10-21T21:16:00Z', 'uk'), /до завтра 00:16/);
+  assert.match(at('2026-10-22T22:10:00Z'), /until 23\.10 01:10/);
+  assert.match(at('2026-10-21T20:50:00Z'), /until 23:50/);
+});
 test('idea 8: a folded Limits row says which limits are on; the button reads Disable all in both states', () => {
   const folded = (over, locale) => setupAll({sections:['limits'], fold:true, ...(locale ? {locale} : {}), over}).html();
   assert.match(folded({}), /class="limits-note enabled-count"[^>]*>SOC 75%</);
@@ -3821,4 +3860,12 @@ test('idea 11: the safety shield says alert, check or unknown', () => {
   const icon = (x) => x.card.shadowRoot.innerHTML.match(/<section class="sl safety[^"]*"[^>]*>\s*<ha-icon icon="([^"]+)"/)[1];
   assert.equal(icon(setupSafety()), 'mdi:shield-check');
   assert.equal(icon(setupSafety({plug:86})), 'mdi:shield-alert');
+});
+test('R-11: a firmware fault turns the safety shield to alert even with normal readings', () => {
+  const x = setupSafety();
+  x.states['sensor.state'] = {state:'Error', attributes:{}};
+  x.card._lastSignature = x.card._lastRefs = null; x.card.hass = x.hass;
+  const h = x.card.shadowRoot.innerHTML;
+  assert.match(h, /<section class="sl safety safety-bad"[^>]*>\s*<ha-icon icon="mdi:shield-alert"/);
+  assert.doesNotMatch(h, /<section class="sl safety safety-good"|<ha-icon icon="mdi:shield-check"/);
 });

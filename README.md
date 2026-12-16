@@ -491,7 +491,7 @@ automation.
 
 - **It lifts only a Stop Charging that came on while the grid was gone,** that is below **No grid below** or with no reading, including one you turned on by hand during the outage. A stop turned on earlier, or while the grid read **No grid below** or more (by hand, by the low-battery blueprint or by the SOC limit, also while the car's load pulls a weak grid down), stays on.
 - **While One Charge is on, it changes nothing.** Stop Charging then stays on until you turn it off.
-- **If the charger is unreachable when the five minutes end,** for example while it restarts with the grid, Stop Charging is turned off once the charger answers again within an hour and the grid is still there.
+- **If the charger is unreachable when the five minutes end,** for example while it restarts with the grid, Stop Charging is turned off once the charger answers again within an hour and the grid is still there. If the grid drops meanwhile, it must hold for five minutes again. A release the charger misses is sent again when it answers.
 - **If Home Assistant restarts during an outage, a Stop Charging that was already on stays on.** Once the grid returns, turn **Stop Charging** off yourself to resume charging.
 - **On REVE before REVE_PLUS 1.0.3,** [manual mode](#manual-mode) stays on after the stop is lifted, so schedules and limits apply only after the connector is pulled out of the car.
 - **The car may not take current after a pause.** If it does not, pull the connector out of the car and plug it back in.
