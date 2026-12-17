@@ -83,3 +83,73 @@ def test_a_button_or_stop_is_refused_too_while_the_firmware_is_unidentified() ->
     stop, reason = asyncio.run(run())
     assert stop is False and sent == []
     assert reason is not None and "not identified" in reason
+
+
+async def _probe(init_reply, attempts: int) -> list[bool]:
+    """Whether writes are still withheld after each /init probe."""
+
+    def post(url, **kwargs):
+        if url.endswith("/main"):
+            return _Response(200, _load("fw151_unknown_state_main.json"))
+        assert url.endswith("/init")
+        if isinstance(init_reply, BaseException):
+            raise init_reply
+        return init_reply
+
+    pending = []
+    with patch.object(net, "async_get_clientsession", return_value=SimpleNamespace(post=post)), \
+         patch.object(net, "async_call_later", lambda *args: (lambda: None)):
+        updater = net.EveusUpdater(TEST_HOST, "", "", SimpleNamespace(loop=None, is_stopping=False), model="16A")
+        await updater.async_refresh()
+        for _ in range(attempts):
+            updater._init_fw_retry_at = None
+            await updater.async_maybe_fetch_init_firmware()
+            pending.append(updater.write_profile_pending)
+    return pending
+
+
+def test_an_http_refusal_of_init_is_a_final_answer_like_404() -> None:
+    """Only 1.x and 2.x carry ESP_SW_version in /init. A charger that refuses
+    the page outright is not one of them: its writes are not held forever."""
+    for status in (401, 403, 405):
+        assert asyncio.run(_probe(_Response(status, "no"), 1)) == [False], status
+
+
+def test_a_busy_or_failing_init_keeps_the_writes_withheld() -> None:
+    """A reply that may change on the next try identifies nothing."""
+    for status in (408, 429, 500, 503):
+        assert asyncio.run(_probe(_Response(status, "busy"), 5)) == [True] * 5, status
+    assert asyncio.run(_probe(TimeoutError(), 5)) == [True] * 5
+
+
+def test_an_init_page_that_is_never_json_ends_the_wait_after_three_replies() -> None:
+    """One garbled body may be a glitch; the same page three times is the answer."""
+    assert asyncio.run(_probe(_Response(200, "<html>init</html>"), 4)) == [True, True, False, False]
+
+
+def test_a_garbled_reply_between_timeouts_does_not_end_the_wait() -> None:
+    """Only consecutive non-JSON replies count: a timeout in between starts over."""
+    replies = iter([
+        _Response(200, "<html>"), _Response(200, "<html>"), TimeoutError(),
+        _Response(200, "<html>"), _Response(200, "<html>"),
+    ])
+
+    def post(url, **kwargs):
+        if url.endswith("/main"):
+            return _Response(200, _load("fw151_unknown_state_main.json"))
+        reply = next(replies)
+        if isinstance(reply, BaseException):
+            raise reply
+        return reply
+
+    async def run():
+        with patch.object(net, "async_get_clientsession", return_value=SimpleNamespace(post=post)), \
+             patch.object(net, "async_call_later", lambda *args: (lambda: None)):
+            updater = net.EveusUpdater(TEST_HOST, "", "", SimpleNamespace(loop=None, is_stopping=False), model="16A")
+            await updater.async_refresh()
+            for _ in range(5):
+                updater._init_fw_retry_at = None
+                await updater.async_maybe_fetch_init_firmware()
+            return updater.write_profile_pending
+
+    assert asyncio.run(run()) is True

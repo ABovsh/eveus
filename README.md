@@ -697,6 +697,9 @@ The integration learns that a charger runs 1.x from its `/init` page. Until
 that page answers, a control is refused with "The charger's firmware is not
 identified yet" instead of being sent in a form the charger may ignore. The
 integration asks that page again every five minutes.
+If the charger refuses that page, or three times in a row answers it with
+something other than data, the integration treats it as newer firmware and
+sends controls as usual.
 
 For firmware updates, message **@energy_star** on Telegram; install the file
 through the charger's web interface.

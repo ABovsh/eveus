@@ -265,6 +265,8 @@ _MANUAL_MODE_STORAGE_KEY: Final = "manual_mode_started_at"
 _R3018_WIFI_STORAGE_KEY: Final = "r3018_wifi_host"
 # Stop deferring state interpretation after this many failed discovery attempts.
 _INIT_STATE_DEFER_ATTEMPTS: Final = 3
+# HTTP answers to /init that may change on the next try; any other status is final.
+_INIT_RETRY_STATUSES: Final = frozenset({408, 425, 429, 500, 502, 503, 504})
 # Pre-R3 Minimum voltage is readable only from /init; a change made on the
 # charger's own page shows up within this period.
 _LEGACY_INIT_REFRESH_SECONDS: Final = 900
@@ -456,6 +458,8 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         self._init_fw_fetch_done = False
         self._init_fw_lock = asyncio.Lock()
         self._init_fw_failures = 0
+        # /init replies in a row that were not JSON: the same page three times is final.
+        self._init_fw_bad_replies = 0
         self._init_fw_task: asyncio.Task | None = None
         self._legacy_tariff_hold_until: float | None = None
         self._legacy_init_read_at: float | None = None
@@ -1884,8 +1888,10 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
                 _LOGGER.debug(
                     "Eveus /init firmware fallback fetch failed: %s", type(err).__name__
                 )
-                transient = not (isinstance(err, aiohttp.ClientResponseError) and err.status == 404)
+                transient = self._init_failure_transient(err)
                 init_data = None
+            else:
+                self._init_fw_bad_replies = 0
             # A poll that normalised its reply while /init was pending must
             # publish before discovery can reinterpret that snapshot.
             async with self._poll_lock:
@@ -1893,6 +1899,23 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
                     init_data, reconnect=reconnect, transient=transient,
                     min_voltage_write=min_voltage_write,
                 )
+
+    def _init_failure_transient(self, err: BaseException) -> bool:
+        """Whether a failed /init may still identify the charger on a retry.
+
+        Only 1.x and 2.x carry ESP_SW_version there. A charger that refuses
+        the page outright, or answers it with the same non-JSON page three
+        times, is not one of them: its writes are not held for an answer that
+        never comes. A timeout, a lost connection or a busy server says nothing.
+        """
+        if isinstance(err, ValueError):
+            self._init_fw_bad_replies += 1
+            return self._init_fw_bad_replies < _INIT_STATE_DEFER_ATTEMPTS
+        self._init_fw_bad_replies = 0
+        return not (
+            isinstance(err, aiohttp.ClientResponseError)
+            and err.status not in _INIT_RETRY_STATUSES
+        )
 
     def _apply_init_firmware_result(
         self, init_data: Any, *, reconnect: bool, transient: bool, min_voltage_write: object,
