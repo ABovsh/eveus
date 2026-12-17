@@ -1876,7 +1876,7 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
             return
         async with self._init_fw_lock:
             min_voltage_write = self._legacy_min_voltage_write
-            transient = False
+            transient = False  # pragma: no mutate - False and None are equally falsy; transient is only read as a condition
             try:
                 init_data = await fetch_json(
                     self.get_session(),
@@ -1889,7 +1889,7 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
                     "Eveus /init firmware fallback fetch failed: %s", type(err).__name__
                 )
                 transient = self._init_failure_transient(err)
-                init_data = None
+                init_data = None  # pragma: no mutate - only isinstance(init_data, dict) reads it, false for None and "" alike
             else:
                 self._init_fw_bad_replies = 0
             # A poll that normalised its reply while /init was pending must
@@ -2117,7 +2117,7 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
                 if self._reve_seen:
                     self.wifi_firmware = None
                 elif isinstance(wifi, str):
-                    version = wifi.strip().rsplit("-", 1)[-1].upper()
+                    version = wifi.strip().rsplit("-", 1)[-1].upper()  # pragma: no mutate - any maxsplit leaves the same last part
                     if re.fullmatch(r"R3\.\d+\.\d+", version) and version != self.wifi_firmware:
                         self.wifi_firmware = version
                         self._save_reve_limits()

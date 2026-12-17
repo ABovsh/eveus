@@ -182,11 +182,11 @@ class CommandManager:
             attempted = False
             self._last_failure = None
             self._refusal = None
-            self._graphql_write = False
+            self._graphql_write = False  # pragma: no mutate - False and None are equally falsy; the flag is only read for truthiness
             # Unknown until a reply, a definite rejection or a veto settles it.
-            settled = False
+            settled = False  # pragma: no mutate - False and None are equally falsy; only `not settled` reads it
             follow_up: Callable[[], Awaitable[None]] | None = None
-            permanent_http_error = False
+            permanent_http_error = False  # pragma: no mutate - False and None are equally falsy; only read as a condition
 
             def begin_attempt() -> bool:
                 nonlocal attempted

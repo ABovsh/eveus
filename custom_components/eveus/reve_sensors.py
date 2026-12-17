@@ -226,7 +226,7 @@ class _ReveLastSessionRecordSensor(_LastSessionSensorBase):
         self._shown_stop_at: int | None = None
         # A failed poll since the last healthy one: an unplug in that gap
         # fires no event, so the first healthy poll reads the record once.
-        self._after_gap = False
+        self._after_gap = False  # pragma: no mutate - False and None are equally falsy; only `if self._after_gap` reads it
         super().__init__(updater, device_number)
 
     async def async_added_to_hass(self) -> None:
