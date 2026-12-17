@@ -1,7 +1,7 @@
 # Eveus EV Charger for Home Assistant
 
 [![HACS Default](https://img.shields.io/badge/HACS-Default-41BDF5.svg?style=for-the-badge)](https://github.com/hacs/default)
-![Version](https://img.shields.io/badge/version-4.34.0-blue?style=for-the-badge)
+![Version](https://img.shields.io/badge/version-4.34.1-blue?style=for-the-badge)
 ![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2025.1%2B-41BDF5?style=for-the-badge&logo=home-assistant)
 [![Chargers](https://img.shields.io/badge/chargers-gen%201%E2%80%933%20%C2%B7%20Eveus%20%2B%20REVE%20firmware-41BDF5?style=for-the-badge)](#supported-chargers)
 [![Downloads](https://img.shields.io/github/downloads/ABovsh/eveus/total?style=for-the-badge&color=41BDF5&label=downloads)](https://github.com/ABovsh/eveus/releases)
@@ -164,13 +164,13 @@ browser or reset the app's frontend cache.
 | --- | --- |
 | **Status** | Charger state and why it is not charging; while charging, since when, with power and current (you can hide them), and for a finished charge, at what time; with no car, since when; after **Stop**, since when it was stopped |
 | **Buttons** | **OCPP** (not shown on REVE), **One charge** and **Stop** |
-| **Battery SOC** | Estimated SOC and where the session started; while charging, time left and finish time; energy and cost to target, and before the charge the price per kWh; **Advanced mode only** |
+| **Battery SOC** | Estimated SOC and where the session started; while charging, time left and finish time (with **Tomorrow** or the date when it is a later day); energy and cost to target, and before the charge the price per kWh; **Advanced mode only** |
 | **SOC settings** | **Initial**, **Target**, **Capacity** and **Loss**; **Advanced mode only** |
 | **Meter** | Voltage, power and current; with nothing flowing, a slim voltage row |
-| **Current slider** | Charging current |
+| **Current slider** | The charging current you set, labelled **Set to** (the Meter shows the actual current) |
 | **Adaptive charging** | Adaptive Mode, its voltage threshold and current cap |
 | **Session** | Session energy, cost and time, and on REVE its voltage range and highest box temperature; with the car unplugged, the last session |
-| **Limits** | Energy, time, cost and SOC limits, **Disable all** (not on REVE) |
+| **Limits** | Energy, time, cost and SOC limits, **Disable all** (not on REVE); folded, which limits are on |
 | **Schedules** | Schedule 1 and Schedule 2, one row each: on/off, start → stop, current limit and, on Eveus firmware, energy limit. On REVE also their days of the week, which you can change, and the other schedules and the tariffs set in the charger's app, read-only |
 | **Charger clock** | Time Zone (its list starts with **Auto: follow Home Assistant**, the **Follow HA Time Zone** switch), the charger's time (Time Drift instead when the clock is more than 10 minutes off) and **Sync Time** |
 | **Counters** | Total Energy, Counter A and Counter B with resets; this month's and last month's energy in kWh |
@@ -179,9 +179,9 @@ browser or reset the app's frontend cache.
 In Basic mode the two SOC sections are hidden and Limits has no SOC limit.
 A reading the charger's firmware does not report is not shown.
 
-- **Red values:** voltage below 205 V or above 253 V; temperature from 80 °C, where the charger's own protection trips; Time Drift above 10 minutes. Leakage current is shown without colour: the charger's own leakage protection is the alarm.
+- **Red values:** voltage below 205 V or above 253 V; temperature from 80 °C, where the charger's own protection trips; Time Drift above 10 minutes. Leakage current is shown without colour: the charger's own leakage protection is the alarm. On a fault, the Safety row shows an alert shield and highlights the reading at fault.
 - **Offline:** a card with Status shows only the status and the last session: `Offline · since 14:02 | 3h ago`. The time comes from Home Assistant's recorder, so a restart does not reset it. A card without Status keeps its sections and disables the controls.
-- **Standby and Stopped:** a card with **Status** uses the same compact layout in both states: it hides **Battery SOC** and **Meter**, while **Charger clock**, **Safety**, the session and section order stay. Set `adapt: false` or turn off **Fit to the charger's state** in the editor to keep every section in every state.
+- **Standby and Stopped:** a card with **Status** uses the same compact layout in both states: it hides **Battery SOC** and **Meter**, while **Charger clock**, **Safety**, the session and section order stay. A plugged-in car that has reached its Target SOC with the SOC limit on keeps **Battery SOC**. Set `adapt: false` or turn off **Fit to the charger's state** in the editor to keep every section in every state.
 - **Compact readings:** energy and cost totals show whole kWh and whole currency amounts; session values share one font size that fits the row. On narrow cards, the readings move below the session label when needed, and **Charger clock** keeps the time zone whole by first hiding its icons, its label and the **Sync** text.
 - **Folding:** a card with six or more sections shows SOC settings, Adaptive charging, Limits, Schedules and Counters as one-line rows; tap a row to open it. A section's size **Small** always folds it, **Normal** keeps it open, **Large** shows bigger readings in a section with two items or fewer.
 - **Hints:** a fault shows the reading behind it and what to do. **Status** says why the charge runs below the set current. While **One charge** is on, Schedules and Limits say it ignores them, with a **Turn off** button. The SOC limit stays on: Home Assistant stops the charge at Target SOC even then. On REVE, while **Stop** is on they say Stop ignores them, also with **Turn off**, and manual mode started in the charger's app shows a manual-mode note with **Turn off**; before REVE_PLUS 1.0.3 see [Older REVE versions](#older-reve-versions).
@@ -209,7 +209,7 @@ sections:            # any of these, in any order; omit for all of them
 #   - status.power
 #   - schedules.schedule_2
 #   - safety.connection
-# device_id: ...     # only with several chargers
+# device_id: ...     # only with several chargers; without it the card shows the first one and drops an open edit if that charger is removed
 # mode: basic        # advanced | basic (default: follows the integration)
 # language: uk       # auto (default, Home Assistant's language) | uk | en
 # fold: false        # default: on from six sections
@@ -311,7 +311,7 @@ provided by another integration.
 - A value you enter by hand while the car is plugged in wins until the next plug-in, including after a reload or when an unavailable car sensor recovers.
 - A value entered before the car is plugged in is used only if the car sensor gives no reading at the plug-in. The car's last reading counts even if the car sent it before the plug-in.
 - After you pull the connector out and plug it in again, a new initial value is needed.
-- The car's reading is applied before the SOC limit decides whether to Stop.
+- The car's reading is applied before the SOC limit decides whether to Stop, including when the REVE session clock tells the SOC limit that the car was unplugged and plugged in again while Home Assistant was offline.
 - The source and any failed reading are in the `soc_anchor` attribute of **SOC Percent**.
 
 <details>
@@ -328,10 +328,11 @@ and automations. For example, `input_number.ev_initial_soc` becomes
 ### Charging limits
 
 Set **Limit: Time**, **Limit: Energy** or **Limit: Cost**, then turn on its
-enable switch. **Limit: disable all** suspends all limits, including SOC, and
-keeps their values. On REVE, limits can be changed only while charging or
-stopped at a limit, and there is no **Limit: disable all**; see
-[REVE limits](#limits-on-reve).
+enable switch. **Limit: disable all** suspends all limits and keeps their
+values. It also turns **Limit: SOC enabled** off as soon as the charger accepts
+the change. The SOC switch stays off until you turn it back on. On REVE, limits
+can be changed only while charging or stopped at a limit. REVE has no
+**Limit: disable all**. See [REVE limits](#limits-on-reve).
 
 ### Schedules and adaptive charging
 
@@ -358,6 +359,8 @@ The charger calculates session and counter costs with its own tariffs; change
 the tariffs on the charger. The integration shows the current and last session,
 the lifetime total and counters A and B, which reset separately. For
 consumption history, add the charger to the [Energy dashboard](#energy-dashboard).
+If the charger's session clock starts over while Home Assistant is offline,
+**Session Cost** statistics count the new session's cost in full.
 
 While charging, energy and cost sensors update at most once a minute, and only
 after 0.1 kWh has been added since their last update (about every second minute
@@ -429,7 +432,7 @@ When your inverter's battery stays below a threshold for two minutes, turns on
 **Stop Charging**. This is the charger's own Stop command; its power stays on.
 
 - **It does not resume charging.** Turn **Stop Charging** off yourself, with your own automation or with [Resume charging when the grid returns](#resume-charging-when-the-grid-returns). On REVE firmware a stop also starts [manual mode](#manual-mode).
-- **It acts when the battery drops below the threshold.** If the charger does not take the stop, it tries again every 5 minutes for up to two hours. Once Stop Charging is on, it is not turned on again if you turn it off.
+- **It acts when the battery drops below the threshold.** If the charger does not take the stop, it tries again every 5 minutes for up to two hours. Recovery ends the retries, and a new dip must last two minutes. A battery that is already low when Home Assistant starts or the automation is saved gets the same two-minute check. Once Stop Charging is on, it is not turned on again if you turn it off, unless Home Assistant restarts while the battery is still low.
 - **A sensor that the chosen Stop when needs but is not selected is reported** in a notification when Home Assistant starts or automations reload.
 - **A sensor without a number never stops the charge,** for example one that reads `unavailable`.
 - **The voltage is compared in volts** whatever unit the sensor shows: V, mV or kV. A sensor without a unit counts as volts.
@@ -461,6 +464,7 @@ an inverter; a charger without backup power switches off with the grid.
 - **While One Charge is on, it stops nothing,** so you can charge from the battery on purpose.
 - **It checks again every 5 minutes while the grid stays gone** and turns Stop Charging on again if it is off, unless One Charge is on.
 - **After a Home Assistant restart during an outage** it acts at once on a reading below the threshold; a sensor that is still `unavailable` at start stops charging after it has read low for 5 minutes.
+- **Saving an edit during an outage** starts a fresh five-minute check if the sensor already reads below the threshold.
 - **If the Stop Charging and One Charge switches belong to different chargers,** a notification says so.
 - **On REVE firmware a stop also starts** [manual mode](#manual-mode).
 
@@ -487,6 +491,7 @@ automation.
 
 - **It lifts only a Stop Charging that came on while the grid was gone,** that is below **No grid below** or with no reading, including one you turned on by hand during the outage. A stop turned on earlier, or while the grid read **No grid below** or more (by hand, by the low-battery blueprint or by the SOC limit, also while the car's load pulls a weak grid down), stays on.
 - **While One Charge is on, it changes nothing.** Stop Charging then stays on until you turn it off.
+- **If the charger is unreachable when the five minutes end,** for example while it restarts with the grid, Stop Charging is turned off once the charger answers again within an hour and the grid is still there. If the grid drops meanwhile, it must hold for five minutes again. A release the charger misses is sent again when it answers.
 - **If Home Assistant restarts during an outage, a Stop Charging that was already on stays on.** Once the grid returns, turn **Stop Charging** off yourself to resume charging.
 - **On REVE before REVE_PLUS 1.0.3,** [manual mode](#manual-mode) stays on after the stop is lifted, so schedules and limits apply only after the connector is pulled out of the car.
 - **The car may not take current after a pause.** If it does not, pull the connector out of the car and plug it back in.
@@ -625,7 +630,7 @@ The **Manual Mode** sensor shows the mode the charger reports, and the card show
 
 #### Limits on REVE
 
-- **Time**, **Energy** and **Cost** limits can be set, changed, turned on or off only **while the car is charging or a limit has stopped the charge, and not in manual mode**. REVE drops a limit set before charging starts, and every limit when the connector is pulled out, so at other times the card locks the limits and says why, and Home Assistant refuses the change with the reason.
+- **Time**, **Energy** and **Cost** limits can be set, changed, turned on or off only **while the car is charging or a limit has stopped the charge, and not in manual mode**. REVE drops a limit set before charging starts, and every limit when the connector is pulled out, so at other times the card locks the limits, marks them with a lock and says why, and Home Assistant refuses the change with the reason.
 - When a limit stops the charge, raise it or turn it off to charge on: the charger resumes by itself, and a raised limit stops it at the new value. **One Charge** charges on too, but puts the charger in manual mode, so no limit applies until manual mode ends.
 - Turning a limit on sends the value of its number; turning it off removes the limit, and the number keeps its value. A value set while its limit is off is kept by Home Assistant, before the edit completes, including across an abrupt restart, because REVE has nowhere to store it.
 - **Target SOC** can be changed at any time: Home Assistant does that stop.
@@ -633,7 +638,7 @@ The **Manual Mode** sensor shows the mode the charger reports, and the card show
 
 #### Other differences
 
-- **Stop Charging outranks One Charge.** REVE keeps both in one setting, so One Charge turned on while Stop Charging is on is remembered and starts the charge when you turn Stop Charging off. Home Assistant keeps it in memory, so a restart or a reload of the integration forgets it.
+- **Stop Charging outranks One Charge.** REVE keeps both in one setting. Home Assistant checks it before sending Stop and remembers One Charge if it is on then or if you turn it on in Home Assistant during the stop. Releasing Stop Charging restores the remembered choice. A restart or reload of the integration forgets it.
 - **Adaptive Mode** has Off, Voltage and Auto; REVE has no Power option.
 - **Schedule 1** and **Schedule 2** are the first two schedules in the charger's app. Their days of the week are changed on the card; the days set in the app are kept. The card also lists the other schedules and the tariffs set up in the app, for viewing only. Schedules and tariffs changed in the app appear in Home Assistant within about five minutes.
 - Changing a schedule's weekdays requires Home Assistant control permission for its enable switch. The card lists the schedules and tariffs only to users who may read both schedule switches.
@@ -645,7 +650,7 @@ The **Manual Mode** sensor shows the mode the charger reports, and the card show
 - During such an outage the session readings are the last ones read, for up to five minutes, and then left out; after an unplug and replug they are left out at once. Readings held this way never fill **Initial SOC** from the car or trigger the SOC limit.
 - REVE schedules have no energy limit, so **Schedule 1 Energy limit**, **Schedule 2 Energy limit** and their switches are not created.
 - **Leakage Current** on REVE_PLUS 1.0.5 and 1.0.6rc with controller GRM070A-R3.05.7 shows the leakage in whole mA, as the charger's display shows it. It is for information only: no notice or colour comes from it, and the charger's own leakage protection stays the alarm. On other REVE versions it stays unavailable. **Leakage Current Peak** and **OCPP Connected** stay unavailable on REVE.
-- **Session Min Voltage** and **Session Max Voltage** (REVE_PLUS 1.0.6 and later) show the lowest and highest mains voltage of the running session, as the station measures it. They are unknown until the station has a reading. The card shows them as one range in the session row. After the connector is pulled out of the car, **Last Session Min Voltage** and **Last Session Max Voltage** show that session.
+- **Session Min Voltage** and **Session Max Voltage** (REVE_PLUS 1.0.6 and later) show the lowest and highest mains voltage of the running session, as the station measures it. They are unknown until the station has a reading. The card shows them as one range in the session row. After the connector is pulled out of the car, **Last Session Min Voltage** and **Last Session Max Voltage** show that session. If the charger did not answer at that moment, they show it once the charger answers again.
 - **Session Max Box Temperature** (REVE_PLUS 1.0.6 and later) and **Last Session Max Box Temperature** (diagnostic) show the highest box temperature of the running session and of the last finished one, as the station measures it. The card shows them after the voltage range.
 - Four diagnostic sensors, disabled by default: **REVE Free Memory**, **REVE Min Free Memory**, **REVE Largest Free Block** and **REVE Started** (when the charger last started). Most users do not need them; enable them on the device page when you need data on why the charger hangs or restarts.
 
@@ -653,7 +658,7 @@ The **Manual Mode** sensor shows the mode the charger reports, and the card show
 
 Update the charger to the latest REVE_PLUS where you can. Before 1.0.3:
 
-- **Manual mode ends only when the connector is pulled out of the car.** Turning Stop Charging and One Charge off does not end it, so the card shows the manual-mode note without a button. The charger does not report the mode: the **Manual Mode** sensor turns on when you stop a charge or turn One Charge on, and off when the connector is pulled out; it keeps its state through a Home Assistant restart, unless the connector was pulled out meanwhile.
+- **Manual mode ends only when the connector is pulled out of the car.** Turning Stop Charging and One Charge off does not end it, so the card shows the manual-mode note without a button. The charger does not report the mode: the **Manual Mode** sensor turns on when you stop a charge or turn One Charge on, and off when the connector is pulled out; it keeps its state through a Home Assistant restart or a moment when the charger was unreachable, unless the charger's session clock shows that the connector was pulled out meanwhile.
 - **Active Rate Cost** is worked out from the rate windows and the charger's clock.
 - **Counter A Cost** and **Counter B Cost** do not grow: they stay 0 after a reset, otherwise at their previous value. The cost of a charge is in **Session Cost** and **Last Session Cost**.
 - **Plug Temperature** and the four REVE diagnostic sensors stay unavailable.
@@ -687,6 +692,14 @@ independently of **Minimum voltage**. **Adaptive Mode** also offers **Auto 2**.
 steps, fractional energy and cost limits. During a Stop or a schedule hold,
 **Car Connected** follows the charger's pilot signal. If the pilot is
 indeterminate (unknown or F), **Car Connected** is unknown.
+
+The integration learns that a charger runs 1.x from its `/init` page. Until
+that page answers, a control is refused with "The charger's firmware is not
+identified yet" instead of being sent in a form the charger may ignore. The
+integration asks that page again every five minutes.
+If the charger refuses that page, or three times in a row answers it with
+something other than data, the integration treats it as newer firmware and
+sends controls as usual.
 
 For firmware updates, message **@energy_star** on Telegram; install the file
 through the charger's web interface.
@@ -815,7 +828,7 @@ no long-term statistics.
 | `sensor.eveus_ev_charger_last_session_max_voltage` | V | REVE only: the highest mains voltage of that session |
 | `sensor.eveus_ev_charger_last_session_max_box_temperature` | °C | REVE only: the highest box temperature of that session |
 
-Each Last Session sensor is populated when a session finishes and carries `reason` and `finished_at` attributes. The two voltage sensors are read from the REVE station itself when the integration starts and after each session ends, and carry `finished_at` only.
+Each Last Session sensor is populated when a session finishes and carries `reason` and `finished_at` attributes. On REVE, a charge that ends while the station's REVE interface is not answering keeps the last energy, cost and duration it reported. The two voltage sensors are read from the REVE station itself when the integration starts and after each session ends, and carry `finished_at` only.
 
 </details>
 

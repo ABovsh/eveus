@@ -147,6 +147,9 @@ const STATUS_BUTTONS = [
 // (заряджання, Лічильник A, SOC) and the classic card's short labels.
 const I18N = {
   en: {
+    editGoal: 'Hold to edit target', setAmps: 'Set to', tomorrow: 'Tomorrow', limitsOn: (n) => `${n} on`,
+    onlyGoal: 'Only Target SOC is editable', sessionLocks: 'Locked until charging', changeGoal: 'Target SOC is editable now.',
+    sessionOnly: 'Change energy, time and cost during charging or after a limit stop. They apply to this session only.',
     loading: 'Loading…', details: 'tap for details',
     none: {status: 'No Eveus status found', actions: 'No Eveus switches found', current: 'No Eveus current control found',
       limits: 'No Eveus limit controls found', basic_info: 'No Eveus readings found', session: 'No Eveus session readings found',
@@ -196,7 +199,7 @@ const I18N = {
     faultHints: {cool: 'wait for it to cool', voltage: 'wait for the mains voltage to return to normal',
       leak: 'unplug the car and plug it in again; if it repeats, call an electrician', ground: 'check the earthing',
       overcurrent: 'lower the charging current', pilot: 'check the cable and the plug', service: 'restart the charger; if it repeats, contact service'},
-    noneOn: 'none on', socFloor: (n) => `The SOC limit works from a Target SOC of ${n} %`, lockedIdle: 'change while charging', lockedIdleNote: 'REVE keeps the Energy, Time and Cost limits only for the current charge: change them while the car is charging or a limit has stopped it. Target SOC works at any time', lockedManual: 'manual mode', of: (a, b) => `${a} of ${b} A`, slowAdaptive: 'adaptive mode', slowSchedule: (n) => `Schedule ${n} limit`,
+    noneOn: 'none on', socFloor: (n) => `The SOC limit works from a Target SOC of ${n} %`, lockedIdleNote: 'REVE keeps the Energy, Time and Cost limits only for the current charge: change them while the car is charging or a limit has stopped it. Target SOC works at any time', lockedManual: 'manual mode', of: (a, b) => `${a} of ${b} A`, slowAdaptive: 'adaptive mode', slowSchedule: (n) => `Schedule ${n} limit`,
     slowCar: 'the car takes less', until: 'until', since: 'since', at: 'at', yesterday: 'yesterday',
     planUpTo: (n) => `Schedule ${n}: up to`, planEnough: (n) => `Schedule ${n}: enough for`,
     planTitle: 'What the next schedule can add at the set current and today\'s voltage (adaptive mode may slow it down)',
@@ -214,6 +217,9 @@ const I18N = {
     states: {},
   },
   uk: {
+    editGoal: 'Утримуйте для зміни', setAmps: 'Задано', tomorrow: 'Завтра', limitsOn: (n) => `Увімкнено · ${n}`,
+    onlyGoal: 'Можна змінити лише Цільовий SOC', sessionLocks: 'Заблоковано до заряджання', changeGoal: 'Цільовий SOC можна змінити зараз.',
+    sessionOnly: 'Енергію, час і вартість змінюйте під час заряджання або після зупинки за лімітом. Вони діють одну сесію.',
     loading: 'Завантаження…', details: 'натисніть, щоб побачити деталі',
     none: {status: 'Не знайдено стану Eveus', actions: 'Не знайдено перемикачів Eveus', current: 'Не знайдено керування струмом Eveus',
       limits: 'Не знайдено лімітів Eveus', basic_info: 'Не знайдено показників Eveus', session: 'Не знайдено даних сесії Eveus',
@@ -241,7 +247,7 @@ const I18N = {
     cap: 'ліміт', capped: 'Струм обмежено до', capTitle: 'Ліміт струму, який обрав адаптивний режим',
     modes: {Off: 'Вимк', Voltage: 'Напруга', Auto: 'Авто', Power: 'Потужність'},
     session: 'Сесія', sessionEnergy: 'Енергія сесії', sessionCost: 'Вартість сесії', sessionTime: 'Час сесії',
-    limits: 'Ліміти', disableAll: 'Без лімітів', soc: 'SOC', energy: 'Енергія', time: 'Час', cost: 'Вартість', limit: 'ліміт',
+    limits: 'Ліміти', disableAll: 'Вимкнути всі', soc: 'SOC', energy: 'Енергія', time: 'Час', cost: 'Вартість', limit: 'ліміт',
     set: 'Встановити', decrease: 'Зменшити', increase: 'Збільшити',
     total: 'Загалом', allTime: 'за весь час', counterA: 'Лічильник A', counterB: 'Лічильник B', reset: 'Скинути',
     resetQ: (label) => `Скинути ${label[0].toLowerCase()}${label.slice(1)}?`, toZero: 'буде обнулено', cancel: 'Скасувати',
@@ -268,7 +274,7 @@ const I18N = {
     faultHints: {cool: 'зачекайте, поки охолоне', voltage: 'зачекайте, поки напруга мережі повернеться в норму',
       leak: 'відключіть і знову підключіть авто; якщо повторюється — зверніться до електрика', ground: 'перевірте заземлення',
       overcurrent: 'зменште струм заряджання', pilot: 'перевірте кабель і конектор', service: 'перезапустіть станцію; якщо повторюється — зверніться до сервісу'},
-    noneOn: 'усі вимкнено', socFloor: (n) => `Ліміт SOC працює від Цільового SOC ${n} %`, lockedIdle: 'змінюються під час заряджання', lockedIdleNote: 'REVE зберігає ліміти енергії, часу й вартості лише для поточного заряджання: змінюйте їх, поки авто заряджається або коли заряджання зупинив ліміт. Цільовий SOC діє завжди', lockedManual: 'ручний режим', of: (a, b) => `${a} з ${b} A`, slowAdaptive: 'адаптивний режим', slowSchedule: (n) => `ліміт розкладу ${n}`,
+    noneOn: 'усі вимкнено', socFloor: (n) => `Ліміт SOC працює від Цільового SOC ${n} %`, lockedIdleNote: 'REVE зберігає ліміти енергії, часу й вартості лише для поточного заряджання: змінюйте їх, поки авто заряджається або коли заряджання зупинив ліміт. Цільовий SOC діє завжди', lockedManual: 'ручний режим', of: (a, b) => `${a} з ${b} A`, slowAdaptive: 'адаптивний режим', slowSchedule: (n) => `ліміт розкладу ${n}`,
     slowCar: 'авто приймає менше', until: 'до', since: 'з', at: 'о', yesterday: 'вчора',
     planUpTo: (n) => `Розклад ${n}: до`, planEnough: (n) => `Розклад ${n}: достатньо для`,
     planTitle: 'Скільки може додати наступний розклад за заданого струму й поточної напруги (адаптивний режим може сповільнити)',
@@ -697,6 +703,16 @@ class EveusCard extends HTMLElement {
     try {
       const result = await cardEntities(this._hass, this._config.device_id);
       if (generation !== this._generation) return;
+      // A default card can move to another charger when its own leaves the registry:
+      // an edit begun for the old charger must not land on the new one.
+      if (this._deviceId != null && result.device_id !== this._deviceId) {
+        this._clearInteractions();
+        this._editingDays = null;
+        this._dayPending = {};
+        this._dayTokens = {};
+        // Redraw every section: a control left from the old charger (an open select) would act on the new one.
+        this._parts = this._lastSignature = this._lastRefs = null;
+      }
       this._ids = result.entities;
       this._deviceId = result.device_id;
       this._reveFirmware = result.reve;
@@ -834,7 +850,7 @@ class EveusCard extends HTMLElement {
     // Only a live charge draws the tick; a 0 A reading at the scale's left edge just looked like noise.
     if (!bounds || actual === null || actual <= 0 || !this._charging) return '';
     const position = Math.max(0, Math.min(100, 100 * (actual - bounds.min) / (bounds.max - bounds.min)));
-    const left = actual === 0 ? '0px' : `calc(${position}% + ${7 - 14 * position / 100}px)`;
+    const left = actual === 0 ? '0px' : `calc(${position}% + ${11 - 22 * position / 100}px)`;
     return `<span class="mk" style="left:${left}" title="${this._t.actual} ${amps(actual)} A"></span>`;
   }
   _updateActual() {
@@ -1015,7 +1031,7 @@ class EveusCard extends HTMLElement {
     const unit = belowMin ? `≥${SOC_LIMIT_MIN_TARGET} %` : this._unit(key, fallbackUnit);
     return `<div class="${cls}">
       <button class="limit-toggle" data-limit-toggle="${toggle}" role="switch" aria-checked="${enabled}" aria-label="${label}: ${this._t.limit}" ${belowMin ? `title="${this._t.socFloor(SOC_LIMIT_MIN_TARGET)}" ` : ''}${!this._editable(toggle) || locked || belowMin ? 'disabled' : ''}>
-        <span data-fit="10.5">${label}<small class="tile-unit">${unit}</small></span><i></i>
+        <span data-fit="10.5">${label}<small class="tile-unit">${unit}</small></span>${locked ? '<ha-icon class="session-lock" icon="mdi:lock-outline"></ha-icon>' : '<i></i>'}
       </button>
       ${this._numberValue({key, label, fallbackUnit, readonly, unit: false, scope: 'limits'}, locked)}
     </div>`;
@@ -1050,13 +1066,18 @@ class EveusCard extends HTMLElement {
     // Target SOC is never locked, so the idle lock (and its note) concerns only the charger's own limits.
     const idleLock = !suspended && !this._ignoring && this._limitsLocked && items.some((item) => item.key !== 'target_soc');
     const shortNote = (text, title) => `<small class="limits-note" title="${title}">${text}</small>`;
+    // A folded row says which limits are on: the goal when only Target SOC is, otherwise how many.
+    const active = items.filter((item) => this._limitOn(item.toggle));
+    const goal = active.length === 1 && active[0].key === 'target_soc' ? this._limitValue('target_soc') : null;
+    const showsGoal = items.some((item) => item.key === 'target_soc');
     const note = suspended ? ''
       : closed && manualLock ? shortNote(t.lockedManual, t.manualOverrides.limits) + this._overrideFlag('limits')
-      : closed && idleLock ? shortNote(t.lockedIdle, t.lockedIdleNote)
+      : closed && idleLock ? shortNote(showsGoal ? t.onlyGoal : t.sessionLocks, t.lockedIdleNote)
       : closed && ignored ? this._overrideFlag('limits')
-      : !anyOn ? `<small class="limits-note">${unknown ? '—' : t.noneOn}</small>` : '';
+      : !anyOn ? `<small class="limits-note">${unknown ? '—' : t.noneOn}</small>`
+      : closed && !unknown ? `<small class="limits-note enabled-count" data-fit="12">${goal !== null ? `${t.soc} ${goal}%` : t.limitsOn(active.length)}</small>` : '';
     const lockNote = manualLock || ignored ? this._override('limits')
-      : idleLock ? `<div class="override quiet" role="note"><ha-icon icon="mdi:lock-clock"></ha-icon><span>${t.lockedIdleNote}</span></div>` : '';
+      : idleLock ? `<div class="override quiet" role="note"><ha-icon icon="mdi:lock-clock"></ha-icon><span>${showsGoal ? `<strong>${t.changeGoal}</strong> ` : ''}${t.sessionOnly}</span></div>` : '';
     const title = `<ha-icon icon="mdi:speedometer"></ha-icon><b>${t.limits}</b>${note}`;
     const head = fold ? this._foldTitle('limits', title, fold.open) : `<span>${title}</span>`;
     // REVE has no Disable all: its switch is unavailable there, so there is no button.
@@ -1101,6 +1122,8 @@ class EveusCard extends HTMLElement {
   _safetyStatus() {
     if (!this._online) return null;
     const r = this._safetyReadings();
+    // A firmware fault is a safety alert even when every reading here looks normal.
+    if (this._state('state')?.state === 'Error') return 'bad';
     if (!r || !r.anyKnown) return null;
     return r.anyBad ? 'bad' : 'good';
   }
@@ -1112,7 +1135,7 @@ class EveusCard extends HTMLElement {
     const status = this._safetyStatus();
     const rowClass = ['sl', 'safety', status ? `safety-${status}` : '', this._online ? '' : 'off'].filter(Boolean).join(' ');
     return `<section class="${rowClass}" aria-label="${t.aria.safety}">
-      <ha-icon icon="mdi:shield-check"></ha-icon><span class="label safety-label">${t.safety}</span>
+      <ha-icon icon="${status === 'bad' ? 'mdi:shield-alert' : status === 'good' ? 'mdi:shield-check' : 'mdi:shield-outline'}"></ha-icon><span class="label safety-label">${t.safety}</span>
       <div class="safety-row">${[
         `<button class="safety-item" data-more-info="box_temperature" title="${t.box} — ${d}"><ha-icon icon="mdi:ev-station"></ha-icon><span class="safety-value ${r.tempCls(r.box)}">${r.box === null ? '—' : Math.round(r.box)}°</span></button>`,
         `<button class="safety-item" data-more-info="plug_temperature" title="${t.plug} — ${d}"><ha-icon icon="mdi:ev-plug-type2"></ha-icon><span class="safety-value ${r.tempCls(r.plug)}">${r.plug === null ? '—' : Math.round(r.plug)}°</span></button>`,
@@ -1236,6 +1259,18 @@ class EveusCard extends HTMLElement {
       : ['stale', 'mdi:car-off', t.socNotUsed(detail)];
     return `<span class="soc-src ${cls}" title="${esc(title)}" aria-label="${esc(title)}"><ha-icon icon="${icon}"></ha-icon></span>`;
   }
+  // The finish time, with Tomorrow or the date when it falls on a later day in Home Assistant's zone.
+  // Inside a phrase ("until tomorrow 02:10") the word is lower case.
+  _finishLabel(date, inline = false) {
+    const time = this._hm(date), zone = this._hass?.config?.time_zone;
+    try {
+      const day = new Intl.DateTimeFormat('en-CA', {...(zone ? {timeZone: zone} : {}), year: 'numeric', month: '2-digit', day: '2-digit'});
+      const days = Math.round((Date.parse(day.format(date)) - Date.parse(day.format(new Date(Date.now())))) / 86400000);
+      if (days === 1) return `${inline ? this._t.tomorrow.toLowerCase() : this._t.tomorrow} ${time}`;
+      if (days > 1) return `${new Intl.DateTimeFormat('en-GB', {...(zone ? {timeZone: zone} : {}), day: '2-digit', month: '2-digit'}).format(date).replace('/', '.')} ${time}`;
+    } catch { /* an invalid zone keeps the plain time */ }
+    return time;
+  }
   _advanced_infoSection() {
     if (!this._advanced) return '';
     const t = this._t, on = this._online;
@@ -1247,7 +1282,7 @@ class EveusCard extends HTMLElement {
     // Time left and finish exist only while a charge runs; without one the energy to go leads.
     const eta = on && this._charging && duration(this._state('time_to_target_soc')?.state) ? t.duration(this._state('time_to_target_soc').state) : null;
     const finishRaw = eta ? this._state('charging_finish_time')?.state : null;
-    const finish = finishRaw && !Number.isNaN(Date.parse(finishRaw)) ? this._hm(new Date(finishRaw)) : null;
+    const finish = finishRaw && !Number.isNaN(Date.parse(finishRaw)) ? this._finishLabel(new Date(finishRaw)) : null;
     const step = soc === null ? null : Math.min(100, Math.max(0, Math.round(soc / 20) * 20));
     const icon = step === null ? 'mdi:battery-unknown' : `mdi:battery${this._charging ? '-charging' : ''}${step >= 100 ? (this._charging ? '-100' : '') : step < 20 ? '-outline' : `-${step}`}`;
     const pc = (v) => v === null ? '—' : `${Math.round(v)}<small>%</small>`;
@@ -1262,7 +1297,7 @@ class EveusCard extends HTMLElement {
     const toGo = (eta ? [energy, cost] : [cost]).filter(Boolean).join('<i class="info-sep">·</i>');
     // Before the charge the cost also says its price per kWh: the tariffs the schedules will charge at.
     const perKwh = !eta && ct !== null && et > 0 ? `<span class="per-kwh"><i class="info-sep">·</i>${money((ct / et).toFixed(2), this._state('cost_to_target_soc')?.attributes?.unit_of_measurement).replace('</small>', '/kWh</small>')}</span>` : '';
-    const goalSub = reached || !toGo ? '&nbsp;' : `<span class="nw">${toGo} <span class="tile-note">${t.toGo}</span></span>${perKwh}`;
+    const goalSub = reached && this._ids.target_soc ? t.editGoal : reached || !toGo ? '&nbsp;' : `<span class="nw">${toGo} <span class="tile-note">${t.toGo}</span></span>${perKwh}`;
     const base = on && soc !== null && initial !== null ? clamp(initial) : 0;
     const fill = on && soc !== null ? Math.max(0, clamp(soc) - base) : 0;
     return `<section class="${['panel soc', `soc-${color}`, on ? '' : 'off'].filter(Boolean).join(' ')}" aria-label="${t.aria.battery}">
@@ -1993,7 +2028,8 @@ class EveusCard extends HTMLElement {
     const bounds = this._bounds;
     const value = this._draft ?? (this._online ? this._num('charging_current') : null);
     const disabled = !this._canControl || this._sent;
-    const label = t.current;
+    // The slider is the requested current; the meter keeps the actual one as Current.
+    const label = this._online ? t.setAmps : t.current;
     const range = bounds ? `min="${bounds.min}" max="${bounds.max}" step="${bounds.step}"` : 'min="0" max="0" step="1"';
     const output = this._asking
       ? `<button class="sv ok" data-confirm aria-label="${t.confirmIncrease} ${amps(value)} A"><span class="cv">${amps(value)} A</span><ha-icon icon="mdi:check"></ha-icon></button>`
@@ -2027,6 +2063,10 @@ class EveusCard extends HTMLElement {
     if (section === 'status' || this._config.adapt === false || !this._ids?.state || !this._config.sections.includes('status')) return false;
     if (!this._online) return section !== 'session' || this._num('last_session_energy') === null;
     if (!this._unplugged && this._statusView().cls !== 'paused') return false;
+    // A plugged-in car at its Target SOC keeps the battery and the editable goal, without claiming who stopped it.
+    if (section === 'advanced_info' && !this._unplugged && this._advanced && this._socColor === 'reached'
+        && this._num('target_soc') >= SOC_LIMIT_MIN_TARGET && this._state('limit_soc_enabled')?.state === 'on'
+        && !this._limitOn('limit_disable_all')) return false;
     return section === 'advanced_info' || section === 'basic_info';
   }
   // Since when the status row's run has lasted, where the charger itself does not say: offline (the
@@ -2198,7 +2238,7 @@ class EveusCard extends HTMLElement {
   _finishHM() {
     if (!this._charging || !duration(this._state('time_to_target_soc')?.state)) return null;
     const raw = this._state('charging_finish_time')?.state;
-    return raw && !Number.isNaN(Date.parse(raw)) ? this._hm(new Date(raw)) : null;
+    return raw && !Number.isNaN(Date.parse(raw)) ? this._finishLabel(new Date(raw), true) : null;
   }
   // A fault's own reading and what to do, e.g. "plug 86° · limit 80° · wait for it to cool".
   _faultDetail(code) {
@@ -2961,6 +3001,77 @@ ha-card[data-theme=light] :is(.sl.session,.panel.history,.sl.fold-history){--h:#
 .limits-head .override-flag{margin-left:6px}
 .fold-btn>.override-flag{margin:0 -2px 0 auto;vertical-align:baseline}.fold-sum.overridden{flex:0 1 auto}
 .fold-sum.overridden s{text-decoration-color:color-mix(in srgb,#f39c12 80%,transparent);text-decoration-thickness:1.5px;color:var(--secondary-text-color)}
+
+/* A plugged-in car at its goal: the goal and how to change it read clearly. */
+.soc-reached .soc-tile:last-child .tile-sub{font-weight:550;color:var(--secondary-text-color)}
+.soc-reached .soc-goal{font-weight:700;color:var(--primary-text-color)}
+
+/* Theme surfaces: section hues stay on the badges; text uses HA's colours on tinted glass. */
+ha-card{--ev-line:var(--ha-card-border-color,var(--divider-color,#80808038));--ev-tile:color-mix(in srgb,var(--primary-text-color) 5%,transparent)}
+ha-card :is(.sl.fold,.sl.time:not(.time-bad),.sl.session,.panel.actions,.panel.adaptive,.limits,.panel.sched,.panel.history:not(.asking-reset)){
+  background:color-mix(in srgb,var(--h) 5%,transparent);border-color:color-mix(in srgb,var(--ev-line) 75%,transparent)}
+ha-card .panel.actions .act-btn:not(.on):not(.asking),ha-card .limit-tile.inactive:not(.saved){background:var(--ev-tile);border-color:transparent}
+ha-card .panel.actions .act-btn:not(.on):not(.asking) .act-icon ha-icon{color:var(--secondary-text-color)}
+ha-card[data-state=charging] .panel.soc:not(.soc-reached) .soc-tile{box-shadow:none;background:color-mix(in srgb,var(--h) 10%,transparent);border-color:color-mix(in srgb,var(--h) 34%,transparent)}
+ha-card[data-theme=light]{--ev-ok:#096b40;--ev-alert:#aa231a}
+ha-card[data-theme=light][data-state=charging]{--c:var(--ev-ok)}
+ha-card[data-theme=light][data-state=paused]{--c:#915000}
+ha-card[data-theme=light][data-state=fault]{--c:var(--ev-alert)}
+ha-card[data-theme=light] .status-state:is(.charging,.paused,.fault){color:var(--c)}
+ha-card[data-theme=light] :is(.safety-value.good,.limit-tile.active .limit-toggle,.status-one_charge.on .act-state){color:var(--ev-ok)}
+ha-card[data-theme=light] :is(.meter-value.bad,.meter.idle .info-value.bad,.safety-value.bad,.time-bad .time-drift,.act-btn.status-stop_charging:is(.on,.asking) .act-state){color:var(--ev-alert)}
+ha-card[data-theme=light] .panel.soc .soc-tile .tile-big b{color:color-mix(in srgb,var(--h) 42%,#111)}
+ha-card[data-theme=light] .sl.current{--h:var(--primary-color,#1976a2)}
+ha-card[data-theme=light] :is(.sl.time:not(.time-bad),.sl.fold-schedules,.panel.sched){--h:#5056ad}
+ha-card[data-theme=light] .limits:not(.controls){--h:#915000}
+ha-card[data-theme=light] .panel.adaptive{--h:#076b70}
+ha-card[data-theme=light] :is(.limit-tile.active .limit-toggle,.disable-all.active,.adaptive-cap b,.limits.controls .limit-toggle,.panel.history .tile-head){color:var(--primary-text-color)}
+ha-card[data-theme=light] .act-btn.on:not(.status-stop_charging) .act-state{color:var(--primary-text-color)}
+ha-card[data-theme=light][data-state=charging] .meter-value:not(.bad){text-shadow:none;color:var(--ev-ok)}
+ha-card[data-theme=light] .safety-ground i.good{background:var(--ev-ok)}
+ha-card[data-theme=light] .sl.safety.safety-good>ha-icon{color:var(--ev-ok)}
+ha-card :is(button,select,input):focus-visible{outline:2px solid var(--primary-color,#3498db);outline-offset:-2px}
+@media(prefers-reduced-motion:reduce){ha-card[data-state],ha-card[data-state] *{animation:none!important;transition:none!important}}
+
+/* Set to: the requested current in its own chip; the actual-current tick matches the thumb. */
+.sl.current .readout>b.sv{box-sizing:border-box;min-width:53px;text-align:center;border-radius:9px;background:color-mix(in srgb,var(--h) 15%,transparent);padding:6px 5px}
+.sl.current .label{font-size:13px}
+.sl.current .mk{width:3px;box-shadow:0 0 0 1px #513103}
+
+/* Finish time with Tomorrow or a date. */
+.soc-tile .soc-finish{background:color-mix(in srgb,var(--h) 14%,transparent);padding:2px 5px;border-radius:6px;font-size:12px;letter-spacing:0}
+.soc-tile .tile-head:has(.soc-finish){flex-wrap:wrap;row-gap:2px}
+.soc-tile .soc-goal{color:var(--primary-text-color);font-weight:650}
+
+/* Which limits are on, and the Disable all button. */
+.limits-head .disable-all{min-height:28px;padding:0 8px;gap:3px;font-size:12px;color:var(--primary-text-color);border:1px solid color-mix(in srgb,var(--h) 32%,transparent)}
+.limits-head .disable-all.active{background:color-mix(in srgb,var(--h) 18%,transparent)}
+.limits-head .enabled-count{color:var(--primary-text-color);padding:3px 5px;background:color-mix(in srgb,var(--h) 14%,transparent);border-radius:6px;min-width:0;white-space:nowrap}
+@container(max-width:330px){.limits-head .disable-all{padding:0 5px}.limits-head .disable-all ha-icon{display:none}.limits-head .enabled-count{margin:0;padding:2px 3px}}
+
+/* REVE: locks on the limits that change only during a charge. */
+.limit-toggle .session-lock{--mdc-icon-size:12px;position:absolute;right:0;top:50%;transform:translateY(-50%)}
+.limit-tile.active:has(.session-lock) .session-lock{color:currentColor}
+.limit-toggle:has(.session-lock)>span{padding-right:12px}
+.limit-tile:has(.session-lock) :is(button.limit-toggle,button.limit-value-btn,.limit-value b){opacity:1}
+.limit-tile.inactive:has(.session-lock) :is(button.limit-toggle,button.limit-value-btn,.limit-value b){color:var(--secondary-text-color)}
+.limit-tile:has(.session-lock) .tile-unit{opacity:1}
+.limits .override.quiet{padding:4px 6px;font-size:12px;line-height:1.3}
+.limits .override.quiet strong{display:block;color:var(--primary-text-color);font-weight:650}
+.limits-head .limits-note{white-space:normal;line-height:1.2;text-align:left}
+
+/* Fault and overheating: the alert shield and the hot reading stand out. */
+.sl.status.status-alert-fault .status-state{color:var(--primary-text-color)}
+.sl.status.status-alert-fault .status-note{font-size:13px;line-height:1.35;text-wrap:pretty;opacity:1}
+.sl.status.status-alert-fault .status-main>ha-icon,.sl.safety.safety-bad>ha-icon{color:#fff;background:color-mix(in srgb,var(--error-color,#cf342b) 85%,#000)}
+.sl.safety.safety-bad .safety-row .safety-value.good{color:var(--primary-text-color)}
+.sl.safety.safety-bad .safety-ground:has(i.bad){outline:2px dashed var(--primary-text-color);outline-offset:1px}
+.sl.safety.safety-bad .safety-item:not([data-more-info=connection_quality]):has(.bad){border-radius:6px;background:color-mix(in srgb,var(--error-color,#cf342b) 85%,#000);box-shadow:0 0 0 2px color-mix(in srgb,var(--error-color,#cf342b) 85%,#000)}
+.sl.safety.safety-bad .safety-item:not([data-more-info=connection_quality]):has(.bad) :is(ha-icon,.safety-value){color:white}
+.sl.safety.safety-bad .safety-item:not([data-more-info=connection_quality]):has(.bad) svg{fill:white}
+.sl.safety.safety-bad .safety-ground i.bad{background:white}
+.sl.safety.safety-bad .safety-row{padding:3px;gap:4px;box-sizing:border-box}
+.sl.safety.safety-bad .safety-item{min-height:20px}
 `;
 
 const ADVANCED_SECTIONS = ['advanced_info', 'advanced_controls'];

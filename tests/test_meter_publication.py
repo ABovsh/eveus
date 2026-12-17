@@ -1,6 +1,8 @@
 """Meter publication preserves endpoints while limiting ordinary state changes."""
+import asyncio
 from datetime import datetime, timezone
-from unittest.mock import Mock
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from conftest import PayloadUpdater
@@ -317,3 +319,96 @@ def test_session_cost_tail_is_published_when_its_field_goes_missing_on_reve(monk
     updater.unsupported_fields = frozenset({field})
     entity._handle_coordinator_update()
     assert [value for value, _ in rows][:2] == [10, 10.5]
+
+
+@pytest.mark.parametrize(
+    ("session_time", "cost", "new_window", "family", "old_time", "old_cost"),
+    [
+        pytest.param(3600, 12, True, "classic", 4800, 10, id="missed_replug"),
+        pytest.param(5000, 12, False, "classic", 4800, 10, id="continuing"),
+        pytest.param(5000, 8, True, "classic", 4800, 10, id="cost_drop"),
+        pytest.param(3600, 10, True, "classic", 4800, 10, id="same_cost_replug"),
+        pytest.param(1800, 6.48, True, "reve", 600, 2.16, id="reve_clock_overtook_old_session"),
+        pytest.param(7800, 6.48, False, "reve", 600, 2.16, id="reve_continuing_after_gap"),
+    ],
+)
+def test_session_cost_window_on_restore(
+    monkeypatch, session_time, cost, new_window, family, old_time, old_cost,
+):
+    sensor, updater, _, _ = make_meter(monkeypatch, "session_cost")
+    updater.firmware_family = family
+    updater.data.update(sessionTime=old_time, sessionEnergy=0.5, sessionMoney=old_cost)
+    sensor._handle_coordinator_update()
+    old_reset = sensor.last_reset
+    stored = sensor.extra_restore_state_data.as_dict()
+    state = SimpleNamespace(state=str(old_cost), attributes={"last_reset": old_reset.isoformat()})
+
+    sensor, updater, clock, _ = make_meter(monkeypatch, "session_cost")
+    updater.firmware_family = family
+    sensor.async_get_last_extra_data = AsyncMock(return_value=SimpleNamespace(as_dict=lambda: stored))
+    asyncio.run(sensor._async_restore_state(state))
+    if family == "reve":
+        updater.session_energy_measured = False
+        updater.data.update(sessionTime=old_time, sessionEnergy=0.5, sessionMoney=old_cost)
+        clock[0] = 7305
+        sensor._update_availability_state()
+        sensor._update_native_value()
+        assert sensor.last_reset == old_reset
+        assert sensor.extra_restore_state_data.as_dict()["session_time_at"] == stored["session_time_at"]
+        updater.session_energy_measured = True
+
+    clock[0] = 7320
+    updater.data.update(sessionTime=session_time, sessionEnergy=1.5, sessionMoney=cost)
+    sensor._update_availability_state()
+    sensor._update_native_value()
+    expected_reset = datetime.fromtimestamp(7320, timezone.utc) if new_window else old_reset
+    assert sensor.last_reset == expected_reset
+    assert sensor.native_value == cost
+
+    clock[0] = 7380
+    sensor._handle_coordinator_update()
+    assert sensor.last_reset == expected_reset
+    sensor.async_write_ha_state.reset_mock()
+    clock[0] = 7440
+    sensor._handle_coordinator_update()
+    sensor.async_write_ha_state.assert_not_called()
+
+
+def test_session_cost_compares_the_saved_clock_after_an_offline_start(monkeypatch):
+    sensor, updater, clock, _ = make_meter(monkeypatch, "session_cost")
+    updater.data.update(sessionTime=4800, sessionEnergy=2.5)
+    sensor._handle_coordinator_update()
+    old_reset = sensor.last_reset
+    # The sensor is already unavailable by the time HA saves its state.
+    updater.available = False
+    updater.data = {}
+    sensor._handle_coordinator_update()
+    stored = sensor.extra_restore_state_data.as_dict()
+
+    sensor, updater, clock, _ = make_meter(monkeypatch, "session_cost")
+    sensor.async_get_last_extra_data = AsyncMock(return_value=SimpleNamespace(as_dict=lambda: stored))
+    updater.available = False
+    updater.data = {}
+    state = SimpleNamespace(state="unavailable", attributes={})
+    asyncio.run(sensor._async_restore_state(state))
+    sensor._update_availability_state()
+    sensor._update_native_value()
+    sensor._handle_coordinator_update()
+    assert sensor.last_reset == old_reset
+
+    updater.available = True
+    poll(sensor, updater, clock, 7320, sessionTime=3600, sessionEnergy=3.0, sessionMoney=12)
+    assert sensor.native_value == 12
+    assert sensor.last_reset == datetime.fromtimestamp(7320, timezone.utc)
+
+
+def test_idle_reve_session_cost_keeps_its_window_across_a_polling_gap(monkeypatch):
+    sensor, updater, clock, _ = make_meter(monkeypatch, "session_cost")
+    updater.firmware_family = "reve"
+    poll(sensor, updater, clock, 120, state=2, sessionTime=600, sessionMoney=2.16)
+    old_reset = sensor.last_reset
+    sensor.async_write_ha_state.reset_mock()
+
+    poll(sensor, updater, clock, 7320, state=2, sessionTime=600, sessionMoney=2.16)
+    assert sensor.last_reset == old_reset
+    sensor.async_write_ha_state.assert_not_called()

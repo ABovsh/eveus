@@ -235,6 +235,7 @@ class EveusSnapshot:
         unsupported: frozenset[str] = frozenset(),
         legacy_firmware: bool = False,
         state_ambiguous: bool = False,
+        stop_flag_ambiguous: bool = False,
     ) -> "EveusSnapshot":
         """Build a snapshot from a validated ``/main`` payload."""
         if not isinstance(payload, Mapping):
@@ -245,6 +246,9 @@ class EveusSnapshot:
         if state_ambiguous:
             values.pop("state", None)
             values.pop("subState", None)
+        if state_ambiguous or stop_flag_ambiguous:
+            # Firmware 1.33 keeps evseEnabled at 1 even while charging.
+            values.pop("evseEnabled", None)
         return cls(
             raw=payload,
             values=values,

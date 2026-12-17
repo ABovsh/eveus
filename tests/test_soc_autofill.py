@@ -748,7 +748,7 @@ def test_only_advanced_mode_builds_the_initial_soc_entity(mode) -> None:
 # Surviving a config-entry reload mid-session
 # ---------------------------------------------------------------------------
 
-def _reload(entity, monkeypatch, *, restored_value, seeded, session_time=None, session_energy=None):
+def _reload(entity, monkeypatch, *, restored_value, seeded, session_time=None, session_energy=None, session_time_at=None):
     """Bring the entity up the way HA does after a reload, with stored data."""
     monkeypatch.setattr(
         number_module.BaseEveusEntity,
@@ -765,6 +765,8 @@ def _reload(entity, monkeypatch, *, restored_value, seeded, session_time=None, s
             stored["session_time"] = session_time
         if session_energy is not None:
             stored["session_energy"] = session_energy
+        if session_time_at is not None:
+            stored["session_time_at"] = session_time_at
         return SimpleNamespace(as_dict=lambda: stored)
 
     monkeypatch.setattr(

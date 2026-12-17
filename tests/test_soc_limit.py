@@ -975,6 +975,8 @@ def _real_stack(monkeypatch, session):
     updater._device_available = True
     updater.last_update_success = True
     updater._schedule_post_command_refresh = lambda: None
+    # An R3 charger: its /main names the firmware, so its command forms are known.
+    updater._modern_firmware_seen = True
     _seed(updater, {"state": 4, "sessionEnergy": 30.0, "evseEnabled": 0, "suspendLimits": 0})
     hass = MagicMock()
     events: list = []

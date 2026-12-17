@@ -4,9 +4,12 @@ the result: Stop first, else One Charge, else normal (F086)."""
 from __future__ import annotations
 
 import asyncio
+from datetime import timedelta
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
+from freezegun import freeze_time
 
 from test_reve_graphql_writes import _inputs, _known, _known_charging, _send
 
@@ -459,7 +462,7 @@ def test_a_permanent_http_error_is_not_retried(monkeypatch: pytest.MonkeyPatch) 
     assert _send(updater, "evseEnabled", 1) is False
 
     assert updater.last_command_failure == REVE_REQUEST_REFUSED
-    assert charger.paths() == ["/graphql"]
+    assert _inputs(charger) == [{"chargingCommand": 2}]
 
 
 def test_a_refusal_and_an_outage_keep_their_texts(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -539,3 +542,99 @@ def test_each_clear_check_waits_the_clear_interval(monkeypatch: pytest.MonkeyPat
 
     assert reve.LIMIT_CLEAR_WAIT_SECONDS in waits
     assert None not in waits
+
+
+@pytest.mark.parametrize("intervening_poll", [False, True], ids=["between_polls", "polled"])
+def test_stop_release_does_not_restore_one_charge_cancelled_in_app(monkeypatch, intervening_poll):
+    with freeze_time("2026-01-01") as clock:
+        charger, updater = _known(monkeypatch)
+        charger.charging_command = 0
+        assert _poll(updater)["oneCharge"] == 1
+        charger.charging_command = 1
+        clock.tick(timedelta(seconds=10))
+        if intervening_poll:
+            assert _poll(updater)["oneCharge"] == 0
+
+        assert _send(updater, "evseEnabled", 1)
+        assert charger.charging_command == 2
+        clock.tick(timedelta(seconds=5))
+        assert _poll(updater)["evseEnabled"] == 1
+        charger.calls.clear()
+
+        assert _send(updater, "evseEnabled", 0)
+        assert _inputs(charger) == [{"chargingCommand": 1}]
+
+
+def test_stop_restores_one_charge_started_in_app_between_polls(monkeypatch):
+    charger, updater = _known(monkeypatch)
+    assert _poll(updater)["oneCharge"] == 0
+    charger.charging_command = 0
+    assert _send(updater, "evseEnabled", 1)
+    assert _send(updater, "evseEnabled", 0)
+    assert charger.charging_command == 0
+
+
+def test_stop_release_leaves_one_charge_started_in_app_after_stop(monkeypatch):
+    charger, updater = _known(monkeypatch)
+    assert _send(updater, "evseEnabled", 1)
+    charger.charging_command = 0
+    charger.calls.clear()
+
+    assert _send(updater, "evseEnabled", 0)
+
+    assert _inputs(charger) == []
+    assert charger.charging_command == 0
+
+
+def test_stop_preflight_runs_after_the_charging_command_read(monkeypatch):
+    from custom_components.eveus.reve import CHARGING_COMMAND_QUERY
+
+    charger, updater = _known(monkeypatch)
+    post = charger.post
+    eligible = True
+
+    def lose_eligibility_during_read(url, **kwargs):
+        nonlocal eligible
+        if url.endswith("/graphql") and _graphql_body(kwargs)["query"] == CHARGING_COMMAND_QUERY:
+            eligible = False
+        return post(url, **kwargs)
+
+    charger.post = lose_eligibility_during_read
+    manager = updater._command_manager
+    assert not asyncio.run(manager.send_command("evseEnabled", 1, preflight=lambda: eligible))
+    assert [body["query"] for _, body in charger.calls] == [CHARGING_COMMAND_QUERY]
+    assert _inputs(charger) == []
+    assert manager._last_command_time is None
+    assert not manager.reply_lost
+
+
+def test_stop_still_sends_when_the_charging_command_cannot_be_read(monkeypatch):
+    from custom_components.eveus.reve import CHARGING_COMMAND_QUERY
+
+    charger, updater = _known(monkeypatch)
+    charger.charging_command = 0
+    assert _poll(updater)["oneCharge"] == 1
+    post = charger.post
+
+    def fail_read(url, **kwargs):
+        if url.endswith("/graphql") and _graphql_body(kwargs)["query"] == CHARGING_COMMAND_QUERY:
+            return _Response(200, {"data": {"stationData": {}}})
+        return post(url, **kwargs)
+
+    charger.post = fail_read
+    assert _send(updater, "evseEnabled", 1)
+    assert charger.charging_command == 2
+    charger.post = post
+    assert _send(updater, "evseEnabled", 0)
+    assert charger.charging_command == 1
+
+
+def test_automatic_stop_does_not_reassert_a_stop_just_set_in_app(monkeypatch):
+    charger, updater = _known(monkeypatch)
+    charger.charging_command = 2
+    preflight = Mock(return_value=True)
+    assert not asyncio.run(
+        updater._command_manager.send_command("evseEnabled", 1, preflight=preflight)
+    )
+    preflight.assert_not_called()
+    assert _inputs(charger) == []

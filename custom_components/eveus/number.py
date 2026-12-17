@@ -62,6 +62,7 @@ from .common_base import (
 )
 from .control_base import CommandBackedEntity
 from .reve import FAMILY_REVE
+from .soc_limit import session_clock_fell_behind, stored_nonnegative_number
 from .utils import normalize_soc_input
 
 _LOGGER = logging.getLogger(__name__)
@@ -755,6 +756,7 @@ class _InitialSocStoredData(NumberExtraStoredData):
     seeded: bool
     # The charger's session clock last seen in this plug-in cycle (seconds).
     session_time: int | None
+    session_time_at: float | None
     # The session energy last measured in this plug-in cycle (kWh), so a
     # charger restart across an HA restart can still carry the estimate.
     session_energy: float | None
@@ -801,6 +803,7 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         # only runs on within a cycle and starts over with the next, so a lower
         # reading proves a plug-in nobody saw (the charger was switched off).
         self._cycle_session_time: int | None = None
+        self._cycle_session_time_at: float | None = None
         # The session energy last measured in this plug-in cycle, and whether
         # the clock started over since: a charger restart with the car still
         # plugged in zeroes the meter, and this is what it had counted.
@@ -815,6 +818,7 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
             **dataclasses.asdict(base),
             seeded=self._session_seeded,
             session_time=self._cycle_session_time,
+            session_time_at=self._cycle_session_time_at,
             session_energy=self._cycle_session_energy,
         )
 
@@ -824,8 +828,8 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         A config entry is reloaded whenever options are saved, which happens
         routinely mid-charge. Without the flag the rebuilt entity would look
         unseeded, re-anchor from the car on its first poll and silently discard
-        a value the user had corrected by hand. Only unplugging clears it, so a
-        cycle that never managed to seed still keeps retrying after a reload.
+        a value the user had corrected by hand. A cycle that never managed to
+        seed still keeps retrying after a reload.
         """
         await super().async_added_to_hass()
         stored = await self.async_get_last_extra_data()
@@ -835,11 +839,28 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
             # damaged record must not switch the car reading off for the cycle.
             self._session_seeded = data.get("seeded") is True and self._value_restored
             self._cycle_session_time = _stored_session_clock(data.get("session_time"))
+            self._cycle_session_time_at = stored_nonnegative_number(data.get("session_time_at"))
             self._cycle_session_energy = _stored_session_energy(data.get("session_energy"))
         # Setup polls before entities restore. Reconcile that snapshot too:
         # an observed unplug ends the restored cycle, and an active unseeded
         # cycle must use the car's SOC before limit enforcement starts.
         self._maybe_seed_from_external_soc()
+        if self._external_soc_entity_id():
+            runtime_data = getattr(self._updater.config_entry, "runtime_data", None)
+            if runtime_data is not None:
+                self.async_on_remove(
+                    runtime_data.soc_limit.listen_for_clock_gap(self._reseed_after_clock_gap)
+                )
+
+    def _reseed_after_clock_gap(self) -> None:
+        """Read the car when the SOC controller detects a missed replug."""
+        self._forget_seed()
+        self._maybe_seed_from_external_soc()
+
+    def _forget_seed(self) -> None:
+        self._session_seeded = False
+        self._seed_warned = False
+        self._soc_calculator.last_seed = {}
 
     @callback
     def _handle_coordinator_update(self) -> None:
@@ -890,30 +911,26 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
             return
         if state not in CONNECTED_STATES and state not in PLUG_UNKNOWN_STATES:
             # Car unplugged: the next plug-in is a new session and seeds again.
-            # Unplugging is the ONLY thing that re-arms it, because it is the
-            # only thing that zeroes the charger's energy counter (see the
-            # invariant in const.py). Pause, manual stop, Charge Complete and a
+            # Pause, manual stop, Charge Complete and a
             # recovered fault all leave that counter running, so re-anchoring
             # on any of them would subtract energy that is still on the meter.
             # Error is excluded because it hides the plug status rather than
             # reporting it, and must not re-arm seeding mid-session.
-            self._session_seeded = False  # pragma: no mutate - False and None are equally falsy here; the flag is only ever read for truthiness
-            self._seed_warned = False  # pragma: no mutate - False and None are equally falsy here; the flag is only ever read for truthiness
-            self._soc_calculator.last_seed = {}
-            # The next plug-in's first measured reading clears the restart flag
-            # with nothing to carry, so only the energy needs forgetting here.
+            self._forget_seed()
+            # The next plug-in has no energy to carry or elapsed gap to check.
             self._cycle_session_energy = None
-            return
-        if state in CONNECTED_STATES:
-            self._note_session_clock(self._updater.snapshot.session_time_s)
-            self._note_session_energy()
-        if self._session_seeded or state not in SESSION_ACTIVE_STATES:
+            self._cycle_session_time_at = None
             return
         if not getattr(self._updater, "session_energy_measured", True):
             # REVE's /main fallback holds the last GraphQL session: rebasing a
             # live car reading against that older energy would bias the anchor
             # for the rest of the session. Seeding stays armed for the next
             # poll that measures it.
+            return
+        if state in CONNECTED_STATES:
+            self._note_session_clock(self._updater.snapshot.session_time_s)
+            self._note_session_energy()
+        if self._session_seeded or state not in SESSION_ACTIVE_STATES:
             return
         entity_id = self._external_soc_entity_id()
         if not entity_id or self.hass is None:
@@ -960,12 +977,19 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         if clock is None:
             return
         last = self._cycle_session_time
+        last_at = self._cycle_session_time_at
+        is_reve = getattr(self._updater, "firmware_family", None) == FAMILY_REVE
+        observed_at = time.time() if is_reve else None
         if last is not None and clock < last:
             self._clock_restarted = True
-            self._session_seeded = False  # pragma: no mutate - False and None are equally falsy here; the flag is only ever read for truthiness
-            self._seed_warned = False  # pragma: no mutate - False and None are equally falsy here; the flag is only ever read for truthiness
-            self._soc_calculator.last_seed = {}  # pragma: no mutate - both readers take `last_seed or {}`, so None reads the same as {}
+            self._forget_seed()
+        elif (
+            observed_at is not None and last_at is not None
+            and session_clock_fell_behind(clock, last, observed_at - last_at)
+        ):
+            self._forget_seed()
         self._cycle_session_time = clock
+        self._cycle_session_time_at = observed_at
 
     def _note_session_energy(self) -> None:
         """Carry the SOC estimate over a charger restart, then note the meter.
@@ -981,8 +1005,6 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         charger was switched off. A car sensor, when configured, still replaces
         the carried value once the new session charges.
         """
-        if not getattr(self._updater, "session_energy_measured", True):
-            return
         energy = self._updater.snapshot.session_energy_kwh
         if energy is None:
             return

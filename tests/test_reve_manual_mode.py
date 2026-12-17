@@ -486,3 +486,134 @@ def test_stop_and_one_charge_without_a_car_leave_the_manual_mode_they_started(
     assert _send(updater, "evseEnabled", 0) is True
 
     assert _inputs(charger) == [{"chargingCommand": 1}, {"chargingManualControl": False}]
+
+
+def test_a_poll_gap_checks_the_session_age_on_the_next_reading(monkeypatch: pytest.MonkeyPatch) -> None:
+    """S3-02: an outage can hide an unplug and the next plug-in; a session
+    clock too young for the time since the latch then ends manual mode."""
+    now = [1000.0]
+    monkeypatch.setattr(reve.time, "time", lambda: now[0])
+    manual = reve.ManualMode()
+    manual.observe(_payload(sessionTime=90), charging_command=2)
+    assert manual.on is True
+    manual.poll_gap()
+    now[0] += 1800
+    manual.observe(_payload(sessionTime=400), charging_command=1)
+    assert manual.on is False
+
+    now[0] = 1000.0
+    manual = reve.ManualMode()
+    manual.observe(_payload(sessionTime=90), charging_command=2)
+    manual.poll_gap()
+    now[0] += 1800
+    manual.observe(_payload(sessionTime=1890), charging_command=1)
+    assert manual.on is True, "a clock that ran through the gap is the same session"
+    now[0] += 60
+    manual.observe(_payload(sessionTime=1950), charging_command=1)
+    assert manual.on is True
+
+
+def _manual_mode_across_an_outage(monkeypatch: pytest.MonkeyPatch, recovered_clock: int) -> tuple[bool, bool]:
+    from custom_components.eveus import common_network
+
+    offset = [0.0]
+    wall, mono = reve.time.time, reve.time.monotonic
+    monkeypatch.setattr(reve.time, "time", lambda: wall() + offset[0])
+    monkeypatch.setattr(reve.time, "monotonic", lambda: mono() + offset[0])
+    charger, updater = _known(monkeypatch)
+    assert "chargingManualControl" not in charger.station
+
+    def poll() -> None:
+        updater.data = asyncio.run(updater._async_update_data())
+
+    charger.station.update(isOneChargeEnabled=False, isSessionStarted=True)
+    charger.charging_command = 2
+    _plugged(charger, state=5, session_time=90)
+    charger.station["stationSubState"] = 9
+    poll()
+    offset[0] = 10
+    charger.charging_command = 1
+    charger.station["stationSubState"] = 0
+    charger.station["measurements"].update(curMeasurement1=7, powerMeasurement=1589)
+    _plugged(charger, state=4, session_time=100)
+    poll()
+    assert updater.reve_manual_mode is True
+    offset[0] = 20
+    charger.graphql_status = charger.main_status = 503
+    with pytest.raises(common_network.UpdateFailed):
+        poll()
+    charger.graphql_status = charger.main_status = 200
+    offset[0] = 1810
+    _plugged(charger, state=4, session_time=recovered_clock)
+    poll()
+    offset[0] += 60
+    _plugged(charger, state=4, session_time=recovered_clock + 60)
+    poll()
+    return updater.reve_manual_mode, updater.command_refusal("energyLimit") is not None
+
+
+def test_a_new_session_found_after_an_outage_leaves_manual_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    """S3-02 through the coordinator: older REVE, Stop then Start, then a link
+    outage across an unplug and the next plug-in."""
+    assert _manual_mode_across_an_outage(monkeypatch, 400) == (False, False)
+
+
+def test_the_same_session_after_an_outage_keeps_manual_mode(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _manual_mode_across_an_outage(monkeypatch, 1900) == (True, True)
+
+
+def test_main_fallback_keeps_manual_mode_during_a_continuing_session(monkeypatch):
+    from custom_components.eveus import common_network
+
+    offset = [0.0]
+    wall, mono = reve.time.time, reve.time.monotonic
+    monkeypatch.setattr(reve.time, "time", lambda: wall() + offset[0])
+    monkeypatch.setattr(reve.time, "monotonic", lambda: mono() + offset[0])
+    charger, updater = _in_manual_mode(monkeypatch, reve._COMMAND_STOP, flag=None)
+
+    def poll():
+        updater.data = asyncio.run(updater._async_update_data())
+
+    charger.main["state"] = 4
+    charger.charging_command = 1
+    offset[0] = 590
+    poll()
+    assert updater.snapshot.session_time_s == 600
+    assert updater.reve_manual_mode is True
+    charger.graphql_status = charger.main_status = 503
+    for elapsed in (30, 15):
+        offset[0] += elapsed
+        with pytest.raises(common_network.UpdateFailed):
+            poll()
+    charger.graphql_status = charger.main_status = 200
+    offset[0] += 30
+    _plugged(charger, session_time=675)
+    poll()
+    assert updater.session_energy_measured is False
+    assert updater.snapshot.known_state == 4
+    assert updater.snapshot.session_time_s == 600
+    assert updater.reve_manual_mode is True
+    assert updater.command_refusal("energyLimit") is not None
+
+    offset[0] += 15
+    _plugged(charger, session_time=690)
+    poll()
+    assert updater.session_energy_measured is True
+    assert updater.reve_manual_mode is True
+    assert updater.command_refusal("energyLimit") is not None
+
+
+@pytest.mark.parametrize("state", [2, 4], ids=["observed_unplug", "still_connected"])
+def test_main_fallback_leaves_the_age_check_for_a_measured_clock(monkeypatch, state):
+    now = [1000.0]
+    monkeypatch.setattr(reve.time, "time", lambda: now[0])
+    manual = reve.ManualMode()
+    manual.observe(_payload(sessionTime=600), charging_command=2)
+    manual.poll_gap()
+    now[0] += 3600
+
+    manual.observe(_payload(state=state, sessionTime=600), session_measured=False)
+    assert manual.on is (state == 4)
+
+    manual.observe(_payload(sessionTime=650), charging_command=1)
+    assert manual.on is False

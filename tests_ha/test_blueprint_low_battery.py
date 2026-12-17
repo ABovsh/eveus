@@ -335,3 +335,99 @@ async def test_a_complete_choice_reports_nothing(hass, inputs):
     await _settle()
     assert create == []
     assert len(dismiss) == 1  # a notice left from an earlier mistake goes away
+
+
+# --- a battery already low when the rule is attached --------------------------
+
+
+async def test_a_battery_already_low_at_start_is_stopped_after_two_minutes(hass):
+    _notifications(hass)
+    hass.set_state(CoreState.not_running)
+    _set(hass, soc=35)
+    calls = await _setup(hass, battery_soc=SOC, threshold=40)
+    await hass.async_start()
+    await _wait(hass, HOLD - timedelta(seconds=10))
+    assert calls == []
+    await _wait(hass, HOLD + timedelta(seconds=5))
+    assert _stopped(calls) == [STOP]
+
+
+async def test_a_battery_low_at_start_that_recovers_within_two_minutes_stops_nothing(hass):
+    _notifications(hass)
+    hass.set_state(CoreState.not_running)
+    _set(hass, soc=35)
+    calls = await _setup(hass, battery_soc=SOC, threshold=40)
+    await hass.async_start()
+    await _wait(hass, timedelta(seconds=60))
+    _set(hass, soc=60)
+    await _wait(hass, HOLD + RETRY)
+    assert calls == []
+    assert hass.states.get("automation.automation_0").attributes["current"] == 0
+
+
+async def test_a_battery_already_low_when_automations_reload_is_stopped(hass):
+    _notifications(hass)
+    _set(hass, soc=35)
+    calls = await _setup(hass, battery_soc=SOC, threshold=40)
+    hass.bus.async_fire("automation_reloaded")
+    await _wait(hass, HOLD + timedelta(seconds=5))
+    assert _stopped(calls) == [STOP]
+
+
+async def test_a_stop_you_lifted_stays_off_when_another_automation_reloads(hass, freezer):
+    """Saving any other automation fires the same reload event: the rule was
+    not attached anew, so the stop the user lifted is left alone."""
+    _notifications(hass)
+    _set(hass)
+    await _setup(hass, battery_soc=SOC, threshold=40)
+    calls = []
+
+    async def turn_on(call):  # the charger takes the stop, as a real switch does
+        calls.append(call)
+        hass.states.async_set(STOP, "on")
+
+    hass.services.async_register("switch", "turn_on", turn_on)
+    _set(hass, soc=35)
+    await _wait(hass, HOLD + timedelta(seconds=5))
+    assert len(calls) == 1
+    assert hass.states.get("automation.automation_0").attributes["current"] == 0
+    hass.states.async_set(STOP, "off")  # the user lifts it, the battery still low
+    freezer.tick(timedelta(minutes=10))
+    hass.bus.async_fire("automation_reloaded")
+    await _wait(hass, HOLD + timedelta(seconds=5))
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize("changed", [True, False])
+async def test_a_real_reload_acts_only_when_this_rule_was_saved(hass, freezer, changed):
+    """Through the reload service: an edited rule is attached anew and checks the
+    low battery; an unchanged one keeps running as it was and does nothing."""
+    from unittest.mock import patch
+
+    _notifications(hass)
+    _set(hass, soc=35)
+    calls = await _setup(hass, battery_soc=SOC, threshold=40)
+    freezer.tick(timedelta(minutes=10))
+    config = {"automation": {"use_blueprint": {
+        "path": f"eveus/{BLUEPRINT.name}",
+        "input": {"stop_switch": STOP, "battery_soc": SOC, "threshold": 41 if changed else 40},
+    }}}
+    with patch("homeassistant.config.load_yaml_config_file", return_value=config):
+        await hass.services.async_call("automation", "reload", blocking=True)
+    await _wait(hass, HOLD + timedelta(seconds=5))
+    assert _stopped(calls) == ([STOP] if changed else [])
+
+
+async def test_a_stop_already_on_when_the_rule_is_saved_stays_off_once_you_lift_it(hass):
+    """R-07: the battery is low and Stop is already on when this rule is saved.
+    Nothing is left to do, so lifting the stop during the two-minute check
+    must not bring it back (README: once on, it is not turned on again)."""
+    _notifications(hass)
+    _set(hass, soc=35)
+    calls = await _setup(hass, battery_soc=SOC, threshold=40)
+    hass.states.async_set(STOP, "on")
+    hass.bus.async_fire("automation_reloaded")
+    await _wait(hass, timedelta(seconds=60))
+    hass.states.async_set(STOP, "off")  # the user resumes charging on purpose
+    await _wait(hass, HOLD + timedelta(seconds=5))
+    assert calls == []

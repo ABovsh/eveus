@@ -1,5 +1,39 @@
 # Changelog
 
+## 4.34.1 - 2026-12-17
+
+### 🔧 Changed
+
+- **Card: the Battery tiles stay visible when a plugged-in car stops at its Target SOC.** With the SOC limit on, the Target tile shows “Target reached” and “Hold to edit target”.
+- **Card: the light theme has clearer contrast.** Status text, battery figures and active buttons stand out more, while inactive buttons and tiles are more subdued.
+- **Card: the current slider says “Set to” when the charger is online.** The actual-current tick lines up with the slider position for the reading shown in the Meter.
+- **Card: finish times show the day when charging runs past midnight.** The Target tile and Status show “Tomorrow” or “tomorrow” for the next day, and a date for later days.
+- **Card: folded Limits shows which limits are on.** It shows the Target SOC percentage when that is the only active limit, or the number of active limits otherwise.
+- **Card, Eveus: the Ukrainian “Disable all” button is clearer.** In Limits it now says “Вимкнути всі” in place of “Без лімітів”.
+- **Card, REVE: locked limits show a padlock.** If the Target SOC control is available while session limits are locked until charging, the note starts with “Target SOC is editable now.”
+- **Card: faults and overheating stand out in Safety.** An alert shield flags the problem and any affected Safety reading is highlighted.
+
+### 🐛 Fixed
+
+- **The low house battery automation no longer mishandles brief dips or an already-low battery.** Recovery ends retries, and a new dip or low battery at Home Assistant restart or automation save gets a two-minute check.
+- **The grid automations no longer leave charging running during an outage or stopped after it.**
+  - Saving the grid outage automation during an outage starts a fresh five-minute check if the voltage sensor still reads below the threshold.
+  - The grid return automation waits up to an hour for an unreachable charger, requires five uninterrupted minutes above the return threshold and sends the release again if the charger missed it.
+- **Session Cost statistics no longer undercount a new charge that starts while Home Assistant is offline.** The full cost counts when the charger's session clock shows that a new session began.
+- **Eveus: “Limit: SOC enabled” no longer stays on after a quick toggle of “Limit: disable all”.** It switches off as soon as the charger accepts Limit: disable all and stays off until you re-enable it.
+- **Eveus: Stop Charging no longer shows on incorrectly during a charge at startup on firmware 1.33.** While identifying 1.x or 2.x firmware, Home Assistant shows unknown and blocks commands that could use the wrong format or units, asking you to retry in a few minutes.
+- **REVE: a replug missed while Home Assistant was offline or the charger was unreachable no longer carries the previous charge over.**
+  - The SOC limit reads the configured car sensor before deciding whether to stop, instead of the previous charge's Initial SOC.
+  - Before REVE_PLUS 1.0.3, Manual Mode clears when the session clock shows a new charge, so the limits can be set.
+- **REVE: releasing Stop Charging no longer restores One Charge after you cancel it in the charger app.** Home Assistant checks whether One Charge is still on before sending Stop Charging.
+- **REVE: a saved limit value is no longer lost around a failed reading or an unplug.**
+  - A limit that is off keeps showing its saved value, not 0, when the detailed charger reading fails.
+  - An edit made just as the car is unplugged is refused instead of replacing the saved value.
+- **REVE: Last Session sensors no longer show an older charge or become unknown after the charger was unreachable.**
+  - Last Session Min Voltage, Max Voltage and Max Box Temperature read the newest record once the charger answers after an unplug it missed.
+  - Last Session Energy, Cost and Duration keep the last reported values when a charge ends while the REVE interface has not answered for over five minutes.
+- **Card: an open edit no longer applies to another charger.** If the card has no charger selected and switches after its current charger is removed from Home Assistant, it closes open editors and lists.
+
 ## 4.34.0 - 2026-12-12
 
 ### ✨ New

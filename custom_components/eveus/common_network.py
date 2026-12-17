@@ -134,6 +134,28 @@ class EveusUnreachable(UpdateFailed):
     """
 
 
+_SESSION_FIGURES: Final = (
+    ("sessionEnergy", float, MAX_ENERGY_KWH),
+    ("sessionMoney", float, MAX_COST_VALUE),
+    ("sessionTime", int, MAX_SESSION_TIME_SECONDS),
+)
+
+
+def _carry_session_figures(prior: Any, current: dict[str, Any]) -> dict[str, Any]:
+    """This charging poll as the finish sample, keeping a session figure from
+    the previous charging poll of the same charge when this one has none (a
+    REVE /main fallback stops carrying the counters after five minutes)."""
+    if prior is None:
+        return current
+    carried = {
+        key: prior[key]
+        for key, kind, maximum in _SESSION_FIGURES
+        if _bounded(get_safe_value(current, key, kind), maximum) is None
+        and _bounded(get_safe_value(prior, key, kind), maximum) is not None
+    }
+    return {**current, **carried} if carried else current
+
+
 def _final(charging: Any, stopped: Any, key: str, kind: type, maximum: float) -> Any:
     """A session figure as the charge ended: the stop poll's when it grew past
     the last charging poll (the charge ran on between them), else the last
@@ -243,6 +265,8 @@ _MANUAL_MODE_STORAGE_KEY: Final = "manual_mode_started_at"
 _R3018_WIFI_STORAGE_KEY: Final = "r3018_wifi_host"
 # Stop deferring state interpretation after this many failed discovery attempts.
 _INIT_STATE_DEFER_ATTEMPTS: Final = 3
+# HTTP answers to /init that may change on the next try; any other status is final.
+_INIT_RETRY_STATUSES: Final = frozenset({408, 425, 429, 500, 502, 503, 504})
 # Pre-R3 Minimum voltage is readable only from /init; a change made on the
 # charger's own page shows up within this period.
 _LEGACY_INIT_REFRESH_SECONDS: Final = 900
@@ -434,6 +458,8 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         self._init_fw_fetch_done = False
         self._init_fw_lock = asyncio.Lock()
         self._init_fw_failures = 0
+        # /init replies in a row that were not JSON: the same page three times is final.
+        self._init_fw_bad_replies = 0
         self._init_fw_task: asyncio.Task | None = None
         self._legacy_tariff_hold_until: float | None = None
         self._legacy_init_read_at: float | None = None
@@ -491,6 +517,10 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         self._manual_mode_loaded = False
         self._last_session_lock = asyncio.Lock()
         self._last_session_read: tuple[float, dict[str, Any]] | None = None
+        # Reads finished so far, and whether the last one gave nothing: a
+        # reader that waited behind a read shares its outcome, a failure too.
+        self._last_session_reads = 0
+        self._last_session_empty = False
         # Typed view of the last SUCCESSFUL payload. Held (not cleared) across a
         # failed poll, exactly like `self.data`, so an entity inside its
         # availability grace window keeps republishing the reading behind it.
@@ -563,9 +593,27 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
     def command_refusal(self, command: str) -> str | None:
         """Why this charger cannot take the command now, said before it is sent;
         ``None`` to send it (always, except REVE's session limits)."""
+        if self.write_profile_pending:
+            return "The charger's firmware is not identified yet, so the command form is unknown: try again in a few minutes"  # pragma: no mutate - message text
         if not self._reve_seen:
             return None
         return snapshot_limit_refusal(command, self._snapshot, self._reve.manual_mode)
+
+    @property
+    def write_profile_pending(self) -> bool:
+        """Whether a classic charger answers /main without saying which firmware
+        it runs and /init has not told yet: 1.x and newer firmware take
+        different command forms and units, so nothing is sent on a guess."""
+        return self._write_profile_pending(self.data)
+
+    def _write_profile_pending(self, data: dict[str, Any] | None) -> bool:
+        return (
+            bool(data)
+            and not self._reve_seen
+            and not (self._modern_firmware_seen or _modern_payload(data or {}))
+            and not self._legacy_confirmed
+            and not self._init_fw_fetch_done
+        )
 
     @property
     def reve_api_answering(self) -> bool | None:
@@ -592,17 +640,24 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         or None: classic firmware, no session, or the read failed.
 
         Sensors ask together; reads within ``LAST_SESSION_SHARE_SECONDS`` share
-        one answer, so a finish costs one request. A failed read is not shared.
+        one answer, so a finish costs one request. A failed read is shared only
+        with the readers that waited behind it; a later reader asks again.
         """
         if not self._reve_seen:
             return None
+        reads_before = self._last_session_reads
         async with self._last_session_lock:
             now = time.monotonic()
             cached = self._last_session_read
             if cached is not None and now - cached[0] < LAST_SESSION_SHARE_SECONDS:
                 return cached[1]
+            if self._last_session_reads != reads_before and self._last_session_empty:
+                # A read that finished while this one waited gave nothing.
+                return None
             result = await self._reve.read_last_session()
             self._last_session_read = None if result is None else (time.monotonic(), result)
+            self._last_session_reads += 1
+            self._last_session_empty = result is None
             return result
 
     async def async_load_meter_baseline(self) -> None:
@@ -886,6 +941,7 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         self._legacy_car_present = None  # pragma: no mutate - read only through `is True`, so any falsy reset is the same
         self._forget_event_state()
         self._forget_state_since()
+        self._reve.manual_mode.poll_gap()
 
     def _forget_event_state(self) -> None:
         """End the sequence of comparable state readings."""
@@ -1495,7 +1551,7 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         # Charging: the session summary must reflect the last reading of the
         # session, and a continuing session returns early below.
         if state == DEVICE_STATE_CHARGING:
-            self._event_charging_payload = new_data
+            self._event_charging_payload = _carry_session_figures(self._event_charging_payload, new_data)
         if previous is None or self._shutting_down:
             # First poll after start/offline gap: remember the fault code so a
             # later code change within a persisting Error state still fires.
@@ -1832,8 +1888,10 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
                 _LOGGER.debug(
                     "Eveus /init firmware fallback fetch failed: %s", type(err).__name__
                 )
-                transient = not (isinstance(err, aiohttp.ClientResponseError) and err.status == 404)
+                transient = self._init_failure_transient(err)
                 init_data = None
+            else:
+                self._init_fw_bad_replies = 0
             # A poll that normalised its reply while /init was pending must
             # publish before discovery can reinterpret that snapshot.
             async with self._poll_lock:
@@ -1841,6 +1899,23 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
                     init_data, reconnect=reconnect, transient=transient,
                     min_voltage_write=min_voltage_write,
                 )
+
+    def _init_failure_transient(self, err: BaseException) -> bool:
+        """Whether a failed /init may still identify the charger on a retry.
+
+        Only 1.x and 2.x carry ESP_SW_version there. A charger that refuses
+        the page outright, or answers it with the same non-JSON page three
+        times, is not one of them: its writes are not held for an answer that
+        never comes. A timeout, a lost connection or a busy server says nothing.
+        """
+        if isinstance(err, ValueError):
+            self._init_fw_bad_replies += 1
+            return self._init_fw_bad_replies < _INIT_STATE_DEFER_ATTEMPTS
+        self._init_fw_bad_replies = 0
+        return not (
+            isinstance(err, aiohttp.ClientResponseError)
+            and err.status not in _INIT_RETRY_STATUSES
+        )
 
     def _apply_init_firmware_result(
         self, init_data: Any, *, reconnect: bool, transient: bool, min_voltage_write: object,
@@ -1936,6 +2011,10 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         state_needs_map = raw_state is None and _state_needs_firmware(data)
         legacy = self.is_legacy_firmware
         previous_state = self._snapshot.known_state
+        stop_flag_withheld = (
+            get_safe_value(data, "evseEnabled", int) in (0, 1)
+            and self._snapshot.get_int("evseEnabled") is None
+        )
         if legacy:
             if self._pilot_unknown(data):
                 self._event_prev_plugged = None
@@ -1946,14 +2025,20 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
                 self._normalize_legacy_controls(data, raw_state)
             self.data = data
         elif (not self._modern_firmware_seen and _possible_legacy_pilot_fault(data)) or not (
-            state_needs_map and self._snapshot.raw is data and previous_state is None
+            self._snapshot.raw is data
+            and ((state_needs_map and previous_state is None) or (
+                stop_flag_withheld and not self.write_profile_pending
+            ))
         ):
             return
 
-        self._snapshot = EveusSnapshot.parse(data, self._model, legacy_firmware=legacy)
+        self._snapshot = EveusSnapshot.parse(
+            data, self._model, legacy_firmware=legacy,
+            stop_flag_ambiguous=self.write_profile_pending,
+        )
         if legacy:
             self._observe_legacy_socket_mode()
-        if self.available and state_needs_map:
+        if self.available and state_needs_map and (legacy or previous_state is None):
             self._seed_init_event_state(data, previous_state)
         self.async_update_listeners()
 
@@ -2040,6 +2125,7 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
                     new_data, self._model, unsupported=unsupported,
                     legacy_firmware=legacy,
                     state_ambiguous=state_ambiguous,
+                    stop_flag_ambiguous=self._write_profile_pending(new_data),
                 )
                 if self._reve_seen:
                     self._reve_stop_readback = self._reve.measured_stop
@@ -2231,6 +2317,7 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
                 unsupported = unsupported - {LEAKAGE_KEY}
             self._reve.manual_mode.observe(
                 new_data, charging_command=self._reve.measured_charging_command,
+                session_measured=self.session_energy_measured,
             )
         if self._poll_stopping:
             raise asyncio.CancelledError

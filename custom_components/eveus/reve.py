@@ -1041,6 +1041,7 @@ class ManualMode:
     def __init__(self) -> None:
         self._started_at: float | None = None
         self._restore_age_pending = False
+        self._gap_age_pending = False
         self._session_time: float | None = None
         self._unplugged = False
         self._reported: bool | None = None
@@ -1065,6 +1066,11 @@ class ManualMode:
         self._started_at = None
         self._restore_age_pending = False
         self._reported = None
+
+    def poll_gap(self) -> None:
+        """A poll failed: an unplug and the next plug-in may have passed unseen,
+        so the next session clock must be old enough to be the latched one."""
+        self._gap_age_pending = self._started_at is not None
 
     @property
     def on(self) -> bool:
@@ -1107,7 +1113,10 @@ class ManualMode:
             self._started_at = started_at
             self._restore_age_pending = session is None
 
-    def observe(self, payload: Mapping[str, Any], *, charging_command: int | None = None) -> None:
+    def observe(
+        self, payload: Mapping[str, Any], *, charging_command: int | None = None,
+        session_measured: bool = True,
+    ) -> None:
         """Reconcile the session and the charging command measured in this poll."""
         state = payload.get("state")
         self._unplugged = (
@@ -1116,14 +1125,16 @@ class ManualMode:
         if self._unplugged:
             self._started_at = None
             self._restore_age_pending = False
+            self._gap_age_pending = False
             self._session_time = None
             return
-        elapsed = payload.get("sessionTime")
+        elapsed = payload.get("sessionTime") if session_measured else None
         if type(elapsed) in (int, float):
             if self._session_time is not None and elapsed < self._session_time:
                 self._started_at = None
-            if self._restore_age_pending:
+            if self._restore_age_pending or self._gap_age_pending:
                 self._restore_age_pending = False
+                self._gap_age_pending = False
                 if (
                     self._started_at is not None
                     and elapsed + _RESTORE_SLACK_SECONDS < time.time() - self._started_at
@@ -1577,6 +1588,11 @@ class ReveApi:
         if fallback:
             self._main_fallbacks += 1
         payload = {key: value for key, value in main.items() if key not in SESSION_FIELDS}
+        # /main has nowhere for a value saved while its limit is off; show the
+        # one switching the limit on applies, as a GraphQL read does.
+        for key, flag, _field, _factor in _LIMIT_WRITES:
+            if key in self._limit_values and get_safe_value(main, flag, int) == 0:
+                payload[key] = self._limit_values[key]
         state = get_safe_value(main, "state", int)  # pragma: no mutate - a float state equals the same int code; a fractional one matches neither branch
         if state == DEVICE_STATE_STANDBY:
             self._session_unplugged = True
@@ -1668,6 +1684,8 @@ class ReveApi:
         self._require_limit_window(key)
         written = _whole(value)
         enabled = await self._limit_enabled(field)
+        # A poll may have seen an unplug while that read was out: check again.
+        self._require_limit_window(key)
         if enabled is None:
             enabled = self._written_limit_flags.get(flag, self._updater.snapshot.get_int(flag) == 1)
         if enabled:
@@ -1784,16 +1802,25 @@ class ReveApi:
     async def set_station_current(self, value: Any) -> None:
         await self._mutate({"stationCurrent": _whole(value)})
 
-    async def set_stop(self, value: Any) -> Callable[[], Awaitable[None]] | None:
+    async def set_stop(
+        self, value: Any, *, preflight: Callable[[], bool] | None = None,
+    ) -> Callable[[], Awaitable[None]] | bool | None:
         """Stop (1) or release (0) charging the way the vendor app does; a
         release also leaves manual mode where the station can be told to.
 
         Stop outranks One Charge: a Stop over a One Charge keeps it for the
         release, which then goes back to charging now."""
         if _bool(value):
-            # The last known command, from the settings or from a measurement
-            # read: the settings cache may never have been read.
-            held = self._one_charge_held or self.charging_command == _COMMAND_CHARGE_NOW
+            try:
+                command = await self._fetch_charging_command()
+            except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
+                # Still try to Stop, without restoring an unverified One Charge.
+                command = None
+            if preflight is not None and (command == _COMMAND_STOP or not preflight()):
+                return False
+            held = command == _COMMAND_CHARGE_NOW or (
+                command == _COMMAND_STOP and self._one_charge_held
+            )
             await self._write_charging_command(_COMMAND_STOP, one_charge_held=held)
             return None
         held = self._one_charge_held

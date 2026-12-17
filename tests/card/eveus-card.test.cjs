@@ -935,7 +935,7 @@ test('uk: the whole card speaks Ukrainian when Home Assistant does', () => {
   assert.doesNotMatch(folded, ENGLISH, folded.match(ENGLISH)?.[0]);
   for (const word of ['SOC', 'Розклади', 'Лічильники']) assert.ok(folded.includes(word), word);
   for (const word of ['Заряджання', 'Один заряд', 'Стоп', 'Батарея', 'Ціль', 'Напруга', 'Потужність', 'Струм',
-    'Адаптивне заряджання', 'Сесія', 'Ліміти', 'Без лімітів', 'Енергія', 'Час', 'Вартість', 'Загалом', 'Лічильник A', 'Безпека']) {
+    'Адаптивне заряджання', 'Сесія', 'Ліміти', 'Вимкнути всі', 'Енергія', 'Час', 'Вартість', 'Загалом', 'Лічильник A', 'Безпека']) {
     assert.ok(text.includes(word), word);
   }
   assert.match(html(), /2<small>год<\/small>\s*15<small>хв<\/small>/); // time to target
@@ -2128,14 +2128,14 @@ const ENERGY_OFF = {limit_energy_enabled:['switch.lee','off']};
 const LOCKED = (h, key) => /disabled/.test(h.match(new RegExp(`data-limit-toggle="${key}_enabled"[^>]*>`))[0])
   && [`data-limit-step="${key}" data-dir="-1"`, `data-limit-edit-trigger="${key}"`, `data-limit-step="${key}" data-dir="1"`]
     .every((attr) => /disabled/.test(h.match(new RegExp(`${attr}[^>]*>`))[0]));
-const IDLE_NOTE = /<div class="override quiet" role="note"><ha-icon icon="mdi:lock-clock"><\/ha-icon><span>REVE keeps the Energy, Time and Cost limits only for the current charge: change them while the car is charging or a limit has stopped it. Target SOC works at any time<\/span><\/div>/;
+const IDLE_NOTE = /<div class="override quiet" role="note"><ha-icon icon="mdi:lock-clock"><\/ha-icon><span><strong>Target SOC is editable now.<\/strong> Change energy, time and cost during charging or after a limit stop. They apply to this session only.<\/span><\/div>/;
 const MANUAL_NOTE = /<div class="override" role="note"><ha-icon icon="mdi:hand-back-right"><\/ha-icon><span>REVE manual mode ignores the limits until the connector is replugged; they can be changed after that<\/span><\/div>/;
 test('REVE idle: the charger limits are locked, Target SOC is not, and a note says why and when they work', () => {
   const h = setupAll({sections:['limits'], charging:false, over:{...MANUAL('off'), ...ENERGY_OFF, limit_soc_enabled:['switch.socen','off']}}).html();
   assert.match(h, IDLE_NOTE);
   for (const key of ['limit_energy', 'limit_time', 'limit_cost']) assert.ok(LOCKED(h, key), key);
   assert.doesNotMatch(h, /data-limit-toggle="limit_soc_enabled"[^>]*disabled|data-limit-step="target_soc"[^>]*disabled/, 'Target SOC is stopped by Home Assistant');
-  assert.match(setupAll({sections:['limits'], charging:false, locale:'uk', over:{...MANUAL('off'), ...ENERGY_OFF, limit_soc_enabled:['switch.socen','off']}}).html(), /REVE зберігає ліміти енергії, часу й вартості лише для поточного заряджання: змінюйте їх, поки авто заряджається або коли заряджання зупинив ліміт. Цільовий SOC діє завжди/);
+  assert.match(setupAll({sections:['limits'], charging:false, locale:'uk', over:{...MANUAL('off'), ...ENERGY_OFF, limit_soc_enabled:['switch.socen','off']}}).html(), /Цільовий SOC можна змінити зараз\./);
 });
 test('Target SOC in Limits and Advanced controls: a tap opens only the editor that was tapped', () => {
   for (const [scope, before] of [['limits', true], ['controls', false]]) {
@@ -2156,7 +2156,7 @@ test('REVE idle with only Target SOC shown: nothing is locked, so no lock note',
 });
 test('REVE idle, folded: the row says briefly when the limits work', () => {
   const h = setupAll({sections:['limits'], fold:true, charging:false, over:{...MANUAL('off'), ...ENERGY_OFF}}).html();
-  assert.match(h, /<small class="limits-note" title="REVE keeps the Energy, Time and Cost limits only for the current charge: change them while the car is charging or a limit has stopped it. Target SOC works at any time">change while charging<\/small>/);
+  assert.match(h, /<small class="limits-note" title="REVE keeps the Energy, Time and Cost limits only for the current charge: change them while the car is charging or a limit has stopped it. Target SOC works at any time">Only Target SOC is editable<\/small>/);
   assert.doesNotMatch(h, /class="override/);
 });
 test('REVE: a limit that is on is locked outside a charge too, and the note says why', () => {
@@ -2168,7 +2168,7 @@ test('REVE stopped by a limit outside manual mode: limits can be raised or switc
   for (const reason of ['Energy Limit Reached', 'Time Limit Reached', 'Cost Limit Reached']) {
     const h = setupAll({sections:['limits'], charging:false, over:{...MANUAL('off'), limit_energy_enabled:['switch.lee','on'], not_charging_reason:['sensor.reason', reason]}}).html();
     assert.doesNotMatch(h, /data-limit-toggle="limit_energy_enabled"[^>]*disabled|data-limit-step="limit_energy"[^>]*disabled/, reason);
-    assert.doesNotMatch(h, /class="override|change while charging/, reason);
+    assert.doesNotMatch(h, /class="override|Only Target SOC is editable|Locked until charging/, reason);
   }
   const manual = setupAll({sections:['limits'], charging:false, over:{...MANUAL('on'), limit_energy_enabled:['switch.lee','on'], not_charging_reason:['sensor.reason','Energy Limit Reached']}}).html();
   assert.ok(LOCKED(manual, 'limit_energy'), 'manual mode still locks them');
@@ -2185,7 +2185,7 @@ test('REVE charging outside manual mode: every limit can be set and switched, no
     const h = setupAll({sections:['limits'], charging:true, over:{...MANUAL('off'), limit_energy_enabled:['switch.lee', on]}}).html();
     assert.doesNotMatch(h, /data-limit-toggle="limit_energy_enabled"[^>]*disabled/);
     assert.doesNotMatch(h, /data-limit-step="limit_energy"[^>]*disabled|data-limit-edit-trigger="limit_energy"[^>]*disabled/);
-    assert.doesNotMatch(h, /class="override|change while charging|manual mode/);
+    assert.doesNotMatch(h, /class="override|Only Target SOC is editable|Locked until charging|manual mode/);
   }
 });
 test('REVE manual mode: the limits are locked and the note says why and until when', () => {
@@ -2204,7 +2204,7 @@ test('REVE manual mode, folded: the row says manual mode with the hand flag', ()
 test('a charger without Manual Mode (other firmware) keeps every limit enabled', () => {
   const h = setupAll({sections:['limits'], charging:false, over:ENERGY_OFF}).html();
   assert.doesNotMatch(h, /data-limit-toggle="limit_energy_enabled"[^>]*disabled|data-limit-step="limit_energy"[^>]*disabled/);
-  assert.doesNotMatch(h, /change while charging|class="override/);
+  assert.doesNotMatch(h, /Only Target SOC is editable|Locked until charging|class="override/);
 });
 
 // ---- Polish pass: errors that outlive their moment, gestures, empty grids ----
@@ -2607,7 +2607,7 @@ test('the start leads the power and the finish',()=>{
     Object.assign(x.card._ids,{power:'sensor.pw',current:'sensor.cur',time_to_target_soc:'sensor.ttt',charging_finish_time:'sensor.fin'});x.card.hass=x.hass;
     return x.html();
   });
-  assert.match(html,/status-since">since 19:05<\/span><span class="status-note">3\.2 kW · 7 A · until 02:10</);
+  assert.match(html,/status-since">since 19:05<\/span><span class="status-note">3\.2 kW · 7 A · until tomorrow 02:10</);
 });
 
 test('a charge from yesterday says yesterday, from this week the weekday, from before it the date — always with the time',()=>{
@@ -2690,7 +2690,7 @@ test('power and current show beside a running charge by default',()=>{
 
 test('status.power hidden: no power or current, the finish stays',()=>{
   const html=chargingWith({hide:['status.power'],finish:true});
-  assert.match(html,/status-since">since 19:05<\/span><span class="status-note">until 02:10<\/span>/);
+  assert.match(html,/status-since">since 19:05<\/span><span class="status-note">until tomorrow 02:10<\/span>/);
   assert.doesNotMatch(html,/kW|7 A/);
 });
 
@@ -3731,4 +3731,141 @@ test('F081: Auto (follow Home Assistant) is not offered for a fractional zone, w
   assert.match(at('Etc/GMT-2', 'off'), /value="__auto__"/);
   assert.doesNotMatch(at('Asia/Kolkata', 'off'), /value="__auto__"/);
   assert.match(at('Asia/Kolkata', 'on'), /value="__auto__" selected/, 'already on: still shown, so it can be turned off');
+});
+test('a registry refresh that moves a default card to another charger drops the open edit', async () => {
+  const tick = () => new Promise((r) => setImmediate(r));
+  for (const moves of [false, true]) {
+    const x = setupLimits();
+    let registryEvent;
+    x.hass.connection = {subscribeEvents:async (cb) => { registryEvent = cb; return () => {}; }};
+    const a = {...x.card._ids};
+    x.hass.callWS = async () => ({entities:a, device_id:'a'});
+    await x.card._resolve();
+    x.card.hass = x.hass;
+    await tick();
+    x.card._startLimitEdit('target_soc', 'limits');
+    assert.equal(x.card._editingLimit, 'target_soc');
+    const b = Object.fromEntries(Object.entries(a).map(([k, id]) => [k, id.replace('.', '.b_')]));
+    for (const [k, id] of Object.entries(b)) x.states[id] = {...x.states[a[k]]};
+    x.states['number.b_soc'] = {...x.states['number.soc'], state:'60'};
+    x.hass.callWS = async () => moves ? {entities:b, device_id:'b'} : {entities:a, device_id:'a'};
+    registryEvent({data:{action:'remove', entity_id:'switch.cost'}});
+    await tick();
+    if (moves) {
+      assert.equal(x.card._editingLimit, null, 'the edit begun for charger A must not survive the move to B');
+    } else {
+      assert.equal(x.card._editingLimit, 'target_soc', 'the same charger keeps the open edit');
+      await x.card._commitLimitEdit('target_soc', '90');
+      assert.equal(JSON.stringify(x.calls), JSON.stringify([['number', 'set_value', {entity_id:'number.soc', value:90}]]));
+    }
+    x.card.disconnectedCallback();
+  }
+});
+
+test('R-03: a move to another charger redraws every section, so no open control of the old one survives', async () => {
+  const tick = () => new Promise((r) => setImmediate(r));
+  const x = setupLimits();
+  let registryEvent;
+  x.hass.connection = {subscribeEvents:async (cb) => { registryEvent = cb; return () => {}; }};
+  const a = {...x.card._ids};
+  x.hass.callWS = async () => ({entities:a, device_id:'a'});
+  await x.card._resolve();
+  x.card.hass = x.hass;
+  await tick();
+  // In a browser _patch keeps every section whose markup is unchanged, an open <select> included.
+  const haCard = {setAttribute(){}, removeAttribute(){}, innerHTML:''};
+  const query = x.card.shadowRoot.querySelector;
+  x.card.shadowRoot.querySelector = (selector) => selector === 'ha-card' ? haCard : query.call(x.card.shadowRoot, selector);
+  const seen = [];
+  const patch = x.card._patch.bind(x.card);
+  x.card._patch = (haCard, body) => { seen.push(x.card._parts); return patch(haCard, body); };
+  x.card._parts = ['drawn for charger A'];
+  const b = Object.fromEntries(Object.entries(a).map(([k, id]) => [k, id.replace('.', '.b_')]));
+  for (const [k, id] of Object.entries(b)) x.states[id] = {...x.states[a[k]]};
+  x.hass.callWS = async () => ({entities:b, device_id:'b'});
+  registryEvent({data:{action:'remove', entity_id:'switch.cost'}});
+  await tick();
+  assert.ok(seen.length > 0, 'the move redraws the card');
+  assert.equal(seen[0], null, 'the first draw for charger B must not reuse sections drawn for A');
+  x.card.disconnectedCallback();
+});
+
+// ---- Card round 2026-12-15: ideas 2, 3, 5, 6, 8, 9, 11 from the 61-eveus-card proposal ----
+test('idea 2: a stopped car at its Target SOC keeps the battery and says how to change the goal', () => {
+  const stopped = (over) => setupAll({sections:ALL_SECTIONS, charging:false, over:{
+    state:['sensor.state','Connected'], car_connected:['binary_sensor.car','on'], stop_charging:['switch.stop','on'], ...over}}).html();
+  const reached = stopped({soc_percent:['sensor.soc',80]});
+  assert.ok(sectionLabels(reached).includes('Battery charge'));
+  assert.match(reached, /Target reached<\/b><\/span>\s*<span class="tile-sub" data-fit="12">Hold to edit target</);
+  assert.ok(!sectionLabels(stopped({})).includes('Battery charge'), 'below the goal the Stop hides it as before');
+  assert.ok(!sectionLabels(stopped({soc_percent:['sensor.soc',80], limit_soc_enabled:['switch.socen','off']})).includes('Battery charge'), 'no SOC limit');
+  assert.ok(!sectionLabels(stopped({soc_percent:['sensor.soc',80], limit_disable_all:['switch.dis','on']})).includes('Battery charge'), 'limits suspended');
+  assert.match(setupAll({sections:['advanced_info'], locale:'uk', over:{soc_percent:['sensor.soc',80]}}).html(), /Утримуйте для зміни/);
+});
+test('idea 5: the slider says Set to while the meter keeps Current; the tick sits under the 22 px thumb centre', () => {
+  const {card} = setup();
+  const h = card.shadowRoot.innerHTML;
+  assert.match(h, /class="label">Set to</);
+  const [, pct, px] = h.match(/class="mk" style="left:calc\(([\d.]+)% \+ ([-\d.]+)px\)"/);
+  assert.ok(Math.abs(Number(px) - (11 - 22 * Number(pct) / 100)) < 1e-9, `${pct}% + ${px}px`);
+  assert.match(setupAll({sections:['current'], locale:'uk', over:{charging_current:['number.cc',16,{min:6,max:16,step:1}]}}).html(), /class="label">Задано</);
+});
+test('idea 6: a finish after midnight says Tomorrow, later days the date, today only the time', () => {
+  const at = (finish, language) => atNow(() => {
+    const x = setupAll({sections:['advanced_info'], ...(language ? {locale:language} : {}), over:{charging_finish_time:['sensor.finish', finish]}});
+    x.hass.config = {time_zone:'Europe/Kyiv'}; x.card._lastSignature = x.card._lastRefs = null; x.card._render();
+    return x.html().match(/class="soc-finish"[^>]*>([^<]*)</)[1];
+  });
+  assert.equal(at('2026-10-21T21:16:00Z'), 'Tomorrow 00:16');
+  assert.equal(at('2026-10-21T21:16:00Z', 'uk'), 'Завтра 00:16');
+  assert.equal(at('2026-10-21T20:50:00Z'), '23:50');
+  assert.equal(at('2026-10-22T22:10:00Z'), '23.10 01:10');
+});
+test('R-12: a status-only card says Tomorrow or the date in its finish time too', () => {
+  const at = (finish, language) => atNow(() => {
+    const x = setupAll({sections:['status'], ...(language ? {locale:language} : {}), over:{charging_finish_time:['sensor.finish', finish]}});
+    x.hass.config = {time_zone:'Europe/Kyiv'}; x.card._lastSignature = x.card._lastRefs = null; x.card._render();
+    return x.html();
+  });
+  assert.match(at('2026-10-21T21:16:00Z'), /until tomorrow 00:16/);
+  assert.match(at('2026-10-21T21:16:00Z', 'uk'), /до завтра 00:16/);
+  assert.match(at('2026-10-22T22:10:00Z'), /until 23\.10 01:10/);
+  assert.match(at('2026-10-21T20:50:00Z'), /until 23:50/);
+});
+test('idea 8: a folded Limits row says which limits are on; the button reads Disable all in both states', () => {
+  const folded = (over, locale) => setupAll({sections:['limits'], fold:true, ...(locale ? {locale} : {}), over}).html();
+  assert.match(folded({}), /class="limits-note enabled-count"[^>]*>SOC 75%</);
+  assert.match(folded({limit_energy_enabled:['switch.lee','on']}), /class="limits-note enabled-count"[^>]*>2 on</);
+  assert.match(folded({limit_energy_enabled:['switch.lee','on']}, 'uk'), />Увімкнено · 2</);
+  assert.doesNotMatch(setupAll({sections:['limits']}).html(), /enabled-count/, 'an open section shows the tiles instead');
+  for (const dis of ['off', 'on']) {
+    const uk = setupAll({sections:['limits'], locale:'uk', over:{limit_disable_all:['switch.dis', dis]}}).html();
+    assert.match(uk, /<span>Вимкнути всі<\/span><i><\/i>/, dis);
+    assert.doesNotMatch(uk, /Відновити|Без лімітів/, dis);
+  }
+});
+test('idea 9: REVE idle names what can change now and marks the locked tiles with a lock', () => {
+  const idle = {...MANUAL('off'), ...ENERGY_OFF};
+  const h = setupAll({sections:['limits'], charging:false, over:idle}).html();
+  assert.match(h, /mdi:lock-clock"><\/ha-icon><span><strong>Target SOC is editable now.<\/strong> Change energy, time and cost during charging or after a limit stop. They apply to this session only.<\/span>/);
+  for (const key of ['limit_energy', 'limit_time', 'limit_cost'])
+    assert.match(h, new RegExp(`data-limit-toggle="${key}_enabled"[^>]*>\\s*<span[^]*?</span><ha-icon class="session-lock" icon="mdi:lock-outline"></ha-icon>`), key);
+  assert.doesNotMatch(h.match(/data-limit-toggle="limit_soc_enabled"[^>]*>((?:(?!<\/button>)[^])*)<\/button>/)[1], /session-lock/, 'Target SOC is never locked');
+  assert.match(setupAll({sections:['limits'], fold:true, charging:false, over:idle}).html(), /class="limits-note" title="[^"]*">Only Target SOC is editable</);
+  assert.match(setupAll({sections:['limits'], fold:true, charging:false, hide:['limits.soc'], over:idle}).html(), /class="limits-note" title="[^"]*">Locked until charging</);
+  const uk = setupAll({sections:['limits'], charging:false, locale:'uk', over:idle}).html();
+  assert.match(uk, /<strong>Цільовий SOC можна змінити зараз.<\/strong> Енергію, час і вартість змінюйте під час заряджання або після зупинки за лімітом. Вони діють одну сесію./);
+});
+test('idea 11: the safety shield says alert, check or unknown', () => {
+  const icon = (x) => x.card.shadowRoot.innerHTML.match(/<section class="sl safety[^"]*"[^>]*>\s*<ha-icon icon="([^"]+)"/)[1];
+  assert.equal(icon(setupSafety()), 'mdi:shield-check');
+  assert.equal(icon(setupSafety({plug:86})), 'mdi:shield-alert');
+});
+test('R-11: a firmware fault turns the safety shield to alert even with normal readings', () => {
+  const x = setupSafety();
+  x.states['sensor.state'] = {state:'Error', attributes:{}};
+  x.card._lastSignature = x.card._lastRefs = null; x.card.hass = x.hass;
+  const h = x.card.shadowRoot.innerHTML;
+  assert.match(h, /<section class="sl safety safety-bad"[^>]*>\s*<ha-icon icon="mdi:shield-alert"/);
+  assert.doesNotMatch(h, /<section class="sl safety safety-good"|<ha-icon icon="mdi:shield-check"/);
 });

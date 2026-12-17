@@ -438,6 +438,105 @@ async def test_resume_sends_nothing_when_not_stopped_or_the_charger_is_away(
     assert off == []
 
 
+async def _charger_away_across_the_deadline(hass, clock) -> list:
+    """S2-03: the grid is back, but the charger is unreachable when the five minutes end."""
+    _, off = _services(hass)
+    await _state(hass)
+    await _setup(hass, _use(RESUME_BLUEPRINT))
+    await _stop_in_outage(hass)
+    await _set(hass, VOLTAGE, 230)
+    await clock.advance(hass, timedelta(seconds=120))
+    await _set(hass, STOP, "unavailable")
+    await _set(hass, ONE_CHARGE, "unavailable")
+    await clock.advance(hass, timedelta(seconds=190))
+    assert off == []
+    return off
+
+
+async def test_resume_lifts_the_stop_when_a_charger_away_at_the_deadline_returns(hass, clock):
+    off = await _charger_away_across_the_deadline(hass, clock)
+    await _set(hass, ONE_CHARGE, "off")
+    await _set(hass, STOP, "on")
+    await clock.advance(hass, timedelta(seconds=1))
+    assert _targets(off) == [STOP]
+
+
+async def test_resume_keeps_the_stop_when_the_charger_returns_without_grid(hass, clock):
+    off = await _charger_away_across_the_deadline(hass, clock)
+    await _set(hass, VOLTAGE, 0)
+    await _set(hass, ONE_CHARGE, "off")
+    await _set(hass, STOP, "on")
+    await clock.advance(hass, HOLD)
+    assert off == []
+
+
+async def test_resume_keeps_the_stop_when_the_charger_returns_with_one_charge_on(hass, clock):
+    off = await _charger_away_across_the_deadline(hass, clock)
+    await _set(hass, ONE_CHARGE, "on")
+    await _set(hass, STOP, "on")
+    await clock.advance(hass, HOLD)
+    assert off == []
+
+
+async def test_resume_gives_up_on_a_charger_away_for_an_hour(hass, clock):
+    off = await _charger_away_across_the_deadline(hass, clock)
+    await clock.advance(hass, timedelta(minutes=61))
+    await _set(hass, ONE_CHARGE, "off")
+    await _set(hass, STOP, "on")
+    await clock.advance(hass, HOLD)
+    assert off == []
+
+
+async def test_resume_a_dip_while_waiting_for_the_charger_restarts_the_five_minutes(hass, clock):
+    """R-08: the grid dips while the charger is still away; it must hold five
+    minutes again before the stop is lifted, not seconds."""
+    off = await _charger_away_across_the_deadline(hass, clock)
+    await _set(hass, VOLTAGE, 0)
+    await clock.advance(hass, timedelta(seconds=60))
+    await _set(hass, VOLTAGE, 230)
+    await clock.advance(hass, timedelta(seconds=5))
+    await _set(hass, ONE_CHARGE, "off")
+    await _set(hass, STOP, "on")
+    await clock.advance(hass, timedelta(seconds=1))
+    assert off == []
+    await clock.advance(hass, JUST_UNDER - timedelta(seconds=6))
+    assert off == []
+    await clock.advance(hass, timedelta(seconds=15))
+    assert _targets(off) == [STOP]
+
+
+async def test_resume_retries_a_release_the_charger_missed(hass, clock):
+    """R-09: the charger drops out just before the deadline while its switches
+    still show their last state, so the release fails; when it comes back with
+    the stop still on, the release is sent again."""
+    from homeassistant.exceptions import HomeAssistantError
+
+    calls = []
+
+    async def turn_off(call):
+        calls.append(call)
+        if len(calls) == 1:
+            raise HomeAssistantError("charger unreachable")
+        hass.states.async_set(STOP, "off")
+
+    async_mock_service(hass, "switch", "turn_on")
+    hass.services.async_register("switch", "turn_off", turn_off)
+    await _state(hass)
+    await _setup(hass, _use(RESUME_BLUEPRINT))
+    await _stop_in_outage(hass)
+    await _set(hass, VOLTAGE, 230)
+    await clock.advance(hass, JUST_OVER)
+    assert len(calls) == 1
+    await _set(hass, STOP, "unavailable")
+    await _set(hass, ONE_CHARGE, "unavailable")
+    await clock.advance(hass, timedelta(minutes=3))
+    await _set(hass, ONE_CHARGE, "off")
+    await _set(hass, STOP, "on")
+    await clock.advance(hass, timedelta(seconds=1))
+    assert len(calls) == 2
+    assert hass.states.get(STOP).state == "off"
+
+
 async def test_resume_does_not_lift_a_stop_on_a_restart_with_the_grid_present(hass, clock):
     _, off = _services(hass)
     await _state(hass, stop="on")

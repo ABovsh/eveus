@@ -1,12 +1,16 @@
 """Published meter states must add exactly the energy or cost delivered."""
 
+import asyncio
 from dataclasses import dataclass
 from datetime import datetime, timezone
+
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from conftest import PayloadUpdater, TEST_HOST
 from homeassistant.components.sensor import SensorStateClass
-from test_meter_publication import poll
+from test_meter_publication import make_meter, poll
 
 from custom_components.eveus import sensor_definitions as sd
 from custom_components.eveus.const import (
@@ -200,3 +204,24 @@ def test_published_statistics_sum(monkeypatch, family, spec, scenario):
     assert _recorder_sum(entity.state_class, readings) == pytest.approx(expected, abs=0.01), (
         f"{spec.key} published (value, last_reset) rows: {readings}"
     )
+
+
+@pytest.mark.parametrize(
+    ("key", "expected"), [("session_cost", 6.48), ("counter_a_cost", 4.32), ("counter_b_cost", 4.32)],
+)
+def test_restored_cost_statistics_after_a_missed_reve_replug(monkeypatch, key, expected):
+    old, updater, clock, field = make_meter(monkeypatch, key)
+    updater.firmware_family = FAMILY_REVE
+    poll(old, updater, clock, 120, sessionTime=600, sessionEnergy=0.5, **{field: 2.16})
+    stored = old.extra_restore_state_data.as_dict()
+    previous = (old.native_value, old.last_reset.isoformat())
+
+    sensor, updater, clock, field = make_meter(monkeypatch, key)
+    updater.firmware_family = FAMILY_REVE
+    sensor.async_get_last_extra_data = AsyncMock(return_value=SimpleNamespace(as_dict=lambda: stored))
+    state = SimpleNamespace(state=str(previous[0]), attributes={"last_reset": previous[1]})
+    asyncio.run(sensor._async_restore_state(state))
+    poll(sensor, updater, clock, 7320, sessionTime=1800, sessionEnergy=1.5, **{field: 6.48})
+
+    readings = [previous, (sensor.native_value, sensor.last_reset.isoformat())]
+    assert _recorder_sum(sensor.state_class, readings) == pytest.approx(expected)
