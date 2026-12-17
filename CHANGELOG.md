@@ -4,26 +4,35 @@
 
 ### 🔧 Changed
 
-- **Card: a stopped car that has reached its Target SOC keeps Battery SOC.** With the SOC limit on, the target tile says the target is reached and that holding it changes the target.
-- **Card: clearer light theme.** State, battery figures and active buttons have more contrast; inactive buttons and tiles are calmer.
-- **Card: the current slider is labelled Set to.** The Meter keeps the actual current; the actual-current tick now sits exactly under the slider position it marks.
-- **Card: a finish time after midnight says Tomorrow, or the date when it is later.**
-- **Card: a folded Limits row says which limits are on**, the Target SOC when it is the only one, otherwise how many. The Ukrainian **Без лімітів** button is now **Вимкнути всі**.
-- **Card on REVE: locked limits show a lock**, and the note says first that Target SOC can be changed now.
-- **Card: a fault or overheating is easier to spot.** The Safety row shows an alert shield and highlights the reading at fault.
+- **Card: the Battery tiles stay visible when a plugged-in car stops at its Target SOC.** With the SOC limit on, the Target tile shows “Target reached” and “Hold to edit target”.
+- **Card: the light theme has clearer contrast.** Status text, battery figures and active buttons stand out more, while inactive buttons and tiles are more subdued.
+- **Card: the current slider says “Set to” when the charger is online.** The actual-current tick lines up with the slider position for the reading shown in the Meter.
+- **Card: finish times show the day when charging runs past midnight.** The Target tile and Status show “Tomorrow” or “tomorrow” for the next day, and a date for later days.
+- **Card: folded Limits shows which limits are on.** It shows the Target SOC percentage when that is the only active limit, or the number of active limits otherwise.
+- **Card, Eveus: the Ukrainian “Disable all” button is clearer.** In Limits it now says “Вимкнути всі” in place of “Без лімітів”.
+- **Card, REVE: locked limits show a padlock.** If the Target SOC control is available while session limits are locked until charging, the note starts with “Target SOC is editable now.”
+- **Card: faults and overheating stand out in Safety.** An alert shield flags the problem and any affected Safety reading is highlighted.
 
 ### 🐛 Fixed
 
-- **The low house battery automation could stop charging on a brief dip after the battery had recovered, and did nothing when the battery was already low at a Home Assistant restart or when the automation was saved.** Recovery now ends the retries, a new dip must last two minutes, and a battery that is already low stops charging if it stays low for two minutes.
-- **The grid automations could leave charging running during an outage or stopped after it.** Saving the grid outage automation during an outage now starts a fresh five-minute check if the sensor still reads below the threshold. The grid return automation waits up to an hour for a charger that is unreachable when the grid has been back for five minutes, lifts the stop once the grid has held for five minutes, and sends the release again if the charger missed it.
-- **Session Cost statistics could undercount a new charge that began while Home Assistant was offline.** After a restart, the full cost of the new session counts when the charger's session clock has started over.
-- **Eveus: Turning Disable all limits on and off quickly could leave the SOC limit on.** The SOC limit now turns off as soon as the charger accepts Disable all limits and stays off until you turn it back on.
-- **Eveus 1.x and 2.x: right after a restart, before the charger's firmware was identified, Stop Charging could show on during a charge on 1.33, and a command could go out in the wrong form, a limit in the wrong units.** Until the charger's `/init` page answers, Stop Charging shows unknown and commands are refused with a message to try again in a few minutes.
-- **REVE: a replug while Home Assistant was offline or the charger was unreachable could carry the previous charge over.** The SOC limit could use the previous charge's Initial SOC; it now reads the configured car sensor before deciding whether to stop. Before REVE_PLUS 1.0.3, Manual Mode could stay on through the new charge; it now turns off when the session clock is too young for it, and the limits can be set.
-- **REVE: Releasing Stop Charging could bring back One Charge after you cancelled it in the app.** Home Assistant checks the charger's current setting before it sends Stop.
-- **REVE: a limit value could be wrong around a failed reading or an unplug.** A value saved while its limit was off could show 0 when the station's detailed reading failed; it now keeps the saved value, the one turning the limit on applies. A change made just as the car was unplugged could still reach the charger and replace the remembered value; it is now refused once the unplug is seen.
-- **REVE: Last Session sensors could show an older session or become unknown after the charger was unreachable.** Last Session Min Voltage, Max Voltage and Max Box Temperature now read the station's newest record once the charger answers again after an unplug it missed. Last Session Energy, Cost and Duration keep the last values the station reported when a charge ends while its REVE interface has not answered for over five minutes.
-- **Card: an open value editor could apply to another charger.** On a card without `device_id`, if its charger was removed from Home Assistant while you were editing a value, the card switched to the next charger and sent the value there. Open edits and lists are now dropped when the card switches charger.
+- **The low house battery automation no longer mishandles brief dips or an already-low battery.** Recovery ends retries, and a new dip or low battery at Home Assistant restart or automation save gets a two-minute check.
+- **The grid automations no longer leave charging running during an outage or stopped after it.**
+  - Saving the grid outage automation during an outage starts a fresh five-minute check if the voltage sensor still reads below the threshold.
+  - The grid return automation waits up to an hour for an unreachable charger, requires five uninterrupted minutes above the return threshold and sends the release again if the charger missed it.
+- **Session Cost statistics no longer undercount a new charge that starts while Home Assistant is offline.** The full cost counts when the charger's session clock shows that a new session began.
+- **Eveus: “Limit: SOC enabled” no longer stays on after a quick toggle of “Limit: disable all”.** It switches off as soon as the charger accepts Limit: disable all and stays off until you re-enable it.
+- **Eveus: Stop Charging no longer shows on incorrectly during a charge at startup on firmware 1.33.** While identifying 1.x or 2.x firmware, Home Assistant shows unknown and blocks commands that could use the wrong format or units, asking you to retry in a few minutes.
+- **REVE: a replug missed while Home Assistant was offline or the charger was unreachable no longer carries the previous charge over.**
+  - The SOC limit reads the configured car sensor before deciding whether to stop, instead of the previous charge's Initial SOC.
+  - Before REVE_PLUS 1.0.3, Manual Mode clears when the session clock shows a new charge, so the limits can be set.
+- **REVE: releasing Stop Charging no longer restores One Charge after you cancel it in the charger app.** Home Assistant checks whether One Charge is still on before sending Stop Charging.
+- **REVE: a saved limit value is no longer lost around a failed reading or an unplug.**
+  - A limit that is off keeps showing its saved value, not 0, when the detailed charger reading fails.
+  - An edit made just as the car is unplugged is refused instead of replacing the saved value.
+- **REVE: Last Session sensors no longer show an older charge or become unknown after the charger was unreachable.**
+  - Last Session Min Voltage, Max Voltage and Max Box Temperature read the newest record once the charger answers after an unplug it missed.
+  - Last Session Energy, Cost and Duration keep the last reported values when a charge ends while the REVE interface has not answered for over five minutes.
+- **Card: an open edit no longer applies to another charger.** If the card has no charger selected and switches after its current charger is removed from Home Assistant, it closes open editors and lists.
 
 ## 4.34.0 - 2026-12-12
 
