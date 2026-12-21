@@ -814,7 +814,8 @@ class EveusCard extends HTMLElement {
     const out = this.shadowRoot.querySelector('.cv');
     if (out) out.textContent = `${amps(value)} A`;
     const b = this._bounds;
-    if (b && e.target.style?.setProperty) e.target.style.setProperty('--fill', `${100 * (value - b.min) / (b.max - b.min)}%`);
+    const rail = e.target.parentElement?.style ?? e.target.style;
+    if (b && rail?.setProperty) rail.setProperty('--fill', `${100 * (value - b.min) / (b.max - b.min)}%`);
     if (!commit) return;
     if (this._commandError === 'current') this._showError(false);
     const current = this._num('charging_current');
@@ -2038,13 +2039,16 @@ class EveusCard extends HTMLElement {
     const disabled = !this._canControl || this._sent;
     // The slider is the requested current; the meter keeps the actual one as Current.
     const label = this._online ? t.setAmps : t.current;
+    // The Modern look draws the range as a scale: a mark per step, fewer when they would blur.
+    let marks = bounds ? Math.max(1, Math.round((bounds.max - bounds.min) / bounds.step)) : 1;
+    while (marks > 30) marks = Math.round(marks / 2);
     const range = bounds ? `min="${bounds.min}" max="${bounds.max}" step="${bounds.step}"` : 'min="0" max="0" step="1"';
     const output = this._asking
       ? `<button class="sv ok" data-confirm aria-label="${t.confirmIncrease} ${amps(value)} A"><span class="cv">${amps(value)} A</span><ha-icon icon="mdi:check"></ha-icon></button>`
       : `<b class="sv" title="${t.requested}"><span class="cv">${amps(value)} A</span></b>`;
     return `<section class="${['sl current', this._asking ? 'ask' : '', this._online ? '' : 'off'].filter(Boolean).join(' ')}" aria-label="${t.aria.current}">
       <ha-icon icon="mdi:current-ac"></ha-icon><span class="label">${label}</span>
-      <div class="rw"><div class="markers">${this._actualMarker()}</div><input aria-label="${t.requestedCharging}" type="range" data-slide="current" ${range} value="${value ?? bounds?.min ?? 0}" style="--fill:${bounds && value !== null ? Math.max(0, Math.min(100, 100 * (value - bounds.min) / (bounds.max - bounds.min))) : 0}%" ${disabled ? 'disabled' : ''}></div>
+      <div class="rw" style="--fill:${bounds && value !== null ? Math.max(0, Math.min(100, 100 * (value - bounds.min) / (bounds.max - bounds.min))) : 0}%;--marks:${marks}"><span class="amp-scale" aria-hidden="true"></span><div class="markers">${this._actualMarker()}</div><input aria-label="${t.requestedCharging}" type="range" data-slide="current" ${range} value="${value ?? bounds?.min ?? 0}" ${disabled ? 'disabled' : ''}></div>
       <div class="readout">${output}</div>
       </section>`;
   }
@@ -2719,6 +2723,7 @@ ha-card[data-state=charging] .sl.status>.status-main>ha-icon{animation:icon-glow
 .sl.current input::-webkit-slider-runnable-track{background:linear-gradient(90deg,#1f6fb2,#3498db var(--fill,100%),rgba(127,127,127,.28) var(--fill,100%))}
 .sl.current input::-moz-range-track{background:rgba(127,127,127,.28)}.sl.current input::-moz-range-progress{height:4px;border-radius:4px;background:linear-gradient(90deg,#1f6fb2,#3498db)}
 .sl.current input::-webkit-slider-thumb{box-shadow:0 0 0 3px color-mix(in srgb,#3498db 28%,transparent),0 0 8px #3498db99}
+.amp-scale{display:none}
 .sv{font-weight:750}
 /* ---- Bigger values and touch targets, one job per section. ---- */
 .sl{min-height:32px}
@@ -3091,7 +3096,7 @@ const MODERN_STYLE = `
    modern card, so nothing here reaches a classic one. A section is one borderless surface, the
    values sit on it directly, and only the state, the battery and what is switched on carry colour. */
 &{--surface:color-mix(in srgb,var(--primary-text-color) 5.5%,transparent);--raised:color-mix(in srgb,var(--primary-text-color) 8%,transparent);--hair:color-mix(in srgb,var(--primary-text-color) 11%,transparent);
-  gap:4px;padding:6px;border-radius:var(--ha-card-border-radius,22px);animation:none;
+  gap:4px;padding:4px 5px 5px;border-radius:var(--ha-card-border-radius,20px);animation:none;
   background:var(--ha-card-background,var(--card-background-color,#1c1c1c))}
 /* The state's light behind the card. Only its opacity moves, so the pulse costs no repaint. */
 &::before{content:'';position:absolute;inset:0;z-index:-1;pointer-events:none;border-radius:inherit;
@@ -3112,17 +3117,21 @@ const MODERN_STYLE = `
 & .limits.folded{padding-bottom:3px}
 & :is(.panel.adaptive,.panel.sched){padding:3px 5px 5px}
 
+/* One-line sections in a row join into a single list with a hairline between them. */
+& :is(.sl:not(.status,.safety-bad,.time-bad),.limits.folded,.panel.adaptive)+:is(.sl:not(.status,.safety-bad,.time-bad),.limits.folded,.panel.adaptive){margin-top:-4px;border-top-color:var(--hair);border-top-left-radius:0;border-top-right-radius:0}
+& :is(.sl:not(.status,.safety-bad,.time-bad),.limits.folded,.panel.adaptive):has(+:is(.sl:not(.status,.safety-bad,.time-bad),.limits.folded,.panel.adaptive)){border-bottom-width:0;border-bottom-left-radius:0;border-bottom-right-radius:0}
+
 /* Status: the headline, the reading under it, and a ring that turns while a charge runs. */
 & .sl.status:not(.status-alert-fault,.status-alert-offline){background:transparent}
 & .sl.status{padding:1px 8px 1px 5px}
-& .status-main{gap:10px;min-height:40px;height:auto}
-& .status-main>ha-icon{--mdc-icon-size:21px;position:relative;padding:8px;border-radius:50%;box-shadow:none;background:color-mix(in srgb,var(--c) 20%,transparent)}
+& .status-main{gap:10px;min-height:37px;height:auto}
+& .status-main>ha-icon{--mdc-icon-size:20px;position:relative;padding:8px;border-radius:50%;box-shadow:none;background:color-mix(in srgb,var(--c) 20%,transparent)}
 &[data-state=charging] .sl.status>.status-main>ha-icon{animation:none}
 &[data-state=charging] .status-main>ha-icon::before{content:'';position:absolute;inset:0;border-radius:50%;background:conic-gradient(from 0deg,transparent 25%,var(--c));
   -webkit-mask:radial-gradient(farthest-side,transparent calc(100% - 2.5px),#000 calc(100% - 2px));mask:radial-gradient(farthest-side,transparent calc(100% - 2.5px),#000 calc(100% - 2px));animation:modern-turn 2.4s linear infinite}
 @keyframes modern-turn{to{transform:rotate(360deg)}}
 & .status-state{font-size:19px;letter-spacing:-.01em;max-width:calc(100% - 47px)}
-& .sl.status .status-main:has(.status-note){display:grid;grid-template-columns:auto auto minmax(0,1fr);align-content:center;align-items:baseline;gap:3px 0;padding:0}
+& .sl.status .status-main:has(.status-note){display:grid;grid-template-columns:auto auto minmax(0,1fr);align-content:center;align-items:baseline;gap:2px 0;padding:0}
 & .status-main:has(.status-note)>ha-icon{grid-row:1/span 2;align-self:center;margin-right:10px}
 & .status-main:has(.status-note)>.status-state{grid-column:2;max-width:100%;line-height:1.1}
 & .status-main:has(.status-note)>.status-since{grid-column:3;margin-left:7px;color:var(--secondary-text-color)}
@@ -3131,44 +3140,51 @@ const MODERN_STYLE = `
 
 /* Buttons: one raised pill each; a switched-on one fills with its colour. */
 & .panel.actions{padding:0;gap:5px;background:none}
-& .panel.actions .act-btn{min-height:46px;border-radius:16px}
+& .panel.actions .act-btn{min-height:44px;border-radius:16px}
 & .panel.actions .act-btn:not(.on):not(.asking){background:var(--surface);border-color:transparent}
 & .act-btn:is(.on,.asking){border-color:transparent;box-shadow:none;background:color-mix(in srgb,var(--b) 26%,transparent)}
 
 /* Battery: one surface, larger figures, and a bar that is itself the battery. */
-& .panel.soc{gap:5px;padding:6px 5px 8px;background:linear-gradient(150deg,color-mix(in srgb,var(--h) 20%,transparent),color-mix(in srgb,var(--h) 6%,transparent) 75%)}
+& .panel.soc{gap:4px;padding:4px 5px 7px;background:linear-gradient(150deg,color-mix(in srgb,var(--h) 20%,transparent),color-mix(in srgb,var(--h) 6%,transparent) 75%)}
 & .panel.soc:is(.soc-idle,.soc-off){background:var(--surface)}
 & .panel.soc .tiles.two{gap:0}
 &[data-state] .panel.soc .soc-tile{border-color:transparent;background:transparent;box-shadow:none;padding:0 8px}
 &[data-state] .panel.soc .soc-tile+.soc-tile{border-radius:0;border-left:1px solid var(--hair)}
 & .soc-tile .tile-big{line-height:1.1;letter-spacing:-.02em}
-& .soc-bar{height:18px;margin:0 7px;border-radius:9px;background:var(--raised)}
-& .soc-base{border-radius:9px 0 0 9px;background:color-mix(in srgb,var(--h) 48%,transparent)}
-& .soc-fill{overflow:hidden;border-radius:0 9px 9px 0;background:var(--h);box-shadow:none}
-& .soc-base[style="width:0%"]+.soc-fill{border-radius:9px}
+& .soc-bar{height:15px;margin:0 7px;border-radius:5px;background:var(--raised)}
+& .soc-base{border-radius:5px 0 0 5px;background:color-mix(in srgb,var(--h) 48%,transparent)}
+& .soc-fill{overflow:hidden;border-radius:0 3px 3px 0;background:var(--h);box-shadow:none}
+& .soc-base[style="width:0%"]+.soc-fill{border-radius:5px 3px 3px 5px}
+/* A thin line every 10 %. */
+& .soc-bar::before{content:'';position:absolute;inset:0;z-index:1;border-radius:inherit;pointer-events:none;background:repeating-linear-gradient(90deg,transparent 0 calc(10% - 1.5px),var(--ha-card-background,var(--card-background-color,#1c1c1c)) 0 10%);opacity:.7}
 &[data-state=charging] .soc-fill{animation:none}
 /* The energy of this charge, moving towards the target. */
 &[data-state=charging] .soc-fill::after{content:'';position:absolute;inset:0;background:linear-gradient(100deg,transparent 20%,rgba(255,255,255,.45) 50%,transparent 80%);animation:modern-flow 2.4s ease-in-out infinite}
 @keyframes modern-flow{0%{transform:translateX(-100%)}70%,100%{transform:translateX(100%)}}
-& .soc-target{top:-3px;height:24px;width:3px}
-& .big .soc-bar{height:24px;border-radius:12px}
-& .big .soc-target{height:30px}
+& .soc-target{z-index:2;top:-3px;height:21px;width:3px}
+& .big .soc-bar{height:20px}
+& .big .soc-target{height:26px}
 
 /* Meter: three figures on one surface, divided by a hairline. */
-& .panel.meter{gap:0;padding:4px 0}
+& .panel.meter{gap:0;padding:2px 0}
 & .panel.meter .meter-item{border-radius:0;background:transparent}
 & .panel.meter .meter-item+.meter-item{border-left:1px solid var(--hair)}
 & .meter-head{font-size:12px}
 &[data-state=charging] .meter-value:not(.bad){text-shadow:none}
 
-/* Current: a filled track with the thumb inside it. */
-& .sl.current{min-height:42px}
-& .sl.current input::-webkit-slider-runnable-track{height:26px;border-radius:13px;background:linear-gradient(90deg,color-mix(in srgb,var(--h) 65%,transparent),var(--h) var(--fill,100%),var(--raised) var(--fill,100%))}
-& .sl.current input::-moz-range-track{height:26px;border-radius:13px;background:var(--raised)}
-& .sl.current input::-moz-range-progress{height:26px;border-radius:13px;background:linear-gradient(90deg,color-mix(in srgb,var(--h) 65%,transparent),var(--h))}
-& .sl.current input::-webkit-slider-thumb{margin-top:2px;background:#fff;box-shadow:0 1px 4px #0006}
-& .sl.current input::-moz-range-thumb{background:#fff;box-shadow:0 1px 4px #0006}
-& .sl.current .mk{top:10px;height:16px}
+/* Current: a rising scale with a mark per ampere and a slim needle. The arrow under it is the actual current. */
+& .sl.current{min-height:40px}
+& .sl.current .rw{margin:0 -4px 0 -8px}
+& .amp-scale{display:block;position:absolute;left:11px;right:11px;top:4px;height:23px;pointer-events:none;
+  background:linear-gradient(90deg,color-mix(in srgb,var(--h) 60%,transparent),var(--h)) 0 0/var(--fill,100%) 100% no-repeat,color-mix(in srgb,var(--primary-text-color) 15%,transparent);
+  clip-path:polygon(0 68%,100% 0,100% 100%,0 100%);
+  -webkit-mask:repeating-linear-gradient(90deg,#000 0 calc(100%/var(--marks) - 2px),transparent 0 calc(100%/var(--marks)));mask:repeating-linear-gradient(90deg,#000 0 calc(100%/var(--marks) - 2px),transparent 0 calc(100%/var(--marks)))}
+& .sl.current input{position:relative}
+& .sl.current input::-webkit-slider-runnable-track{height:36px;background:none}
+& .sl.current input::-moz-range-track,& .sl.current input::-moz-range-progress{height:36px;background:none}
+& .sl.current input::-webkit-slider-thumb{height:29px;margin-top:1px;border-radius:0;box-shadow:none;background:linear-gradient(var(--primary-text-color),var(--primary-text-color)) center/3px 100% no-repeat}
+& .sl.current input::-moz-range-thumb{height:29px;border-radius:0;box-shadow:none;background:linear-gradient(var(--primary-text-color),var(--primary-text-color)) center/3px 100% no-repeat}
+& .sl.current .mk{top:28px;width:10px;height:7px;border-radius:0;box-shadow:none;clip-path:polygon(50% 0,100% 100%,0 100%)}
 & .sl.current .readout>b.sv{background:none;min-width:46px;padding:0}
 
 /* Tiles inside a section, and switches drawn as switches. */

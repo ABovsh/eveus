@@ -3904,3 +3904,11 @@ test('look: the editor offers both and writes only modern',()=>{
   assert.match(source,/if \(look === 'modern'\) next.look = look; else delete next.look;/);
   assert.match(source,/look: this._config.look \|\| 'classic'/);
 });
+test('current scale: one mark per ampere, thinned on a wide range, and it follows the finger',()=>{
+  const marks=(max)=>Number(setup(max).card.shadowRoot.innerHTML.match(/--marks:(\d+)/)[1]);
+  assert.equal(marks(16),10);assert.equal(marks(32),26);assert.equal(marks(48),21,'42 A of range: one mark per 2 A');
+  const {card}=setup(16),set={},rail={style:{setProperty:(k,v)=>{set[k]=v;}}};
+  card._onSlide({target:{dataset:{slide:'current'},value:'11',parentElement:rail}},false);
+  assert.equal(set['--fill'],'50%','the scale and the track read one value');
+  assert.match(source.match(/const MODULAR_STYLE = `([^`]*)`/)[1],/\.amp-scale\{display:none\}/,'classic keeps its plain track');
+});

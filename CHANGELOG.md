@@ -4,7 +4,7 @@
 
 ### ✨ Added
 
-- **Card: a Modern look.** Borderless sections, a large status line, a thick battery bar and larger battery figures, in the dark and light themes. Sections, their order and all controls are the same. Cards already on a dashboard keep the Classic look until you choose **Look → Modern** in the card editor; newly added cards start in Modern.
+- **Card: a Modern look.** A large status line, larger battery figures over a bar marked every 10%, a current scale marked in amperes and one-line sections joined into a list, in the dark and light themes. Sections, their order and all controls are the same. Cards already on a dashboard keep the Classic look until you choose **Look → Modern** in the card editor; newly added cards start in Modern.
 
 ## 4.34.1 - 2026-12-17
 
