@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### ✨ Added
+
+- **Card: a Modern look.** Borderless sections, a large status line, a thick battery bar and larger battery figures, in the dark and light themes. Sections, their order and all controls are the same. Cards already on a dashboard keep the Classic look until you choose **Look → Modern** in the card editor; newly added cards start in Modern.
+
 ## 4.34.1 - 2026-12-17
 
 ### 🔧 Changed

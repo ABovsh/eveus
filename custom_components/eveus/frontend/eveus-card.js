@@ -36,6 +36,8 @@ const LARGE_MAX_ITEMS = 2;
 const LARGE_SCALE = 1.4, LARGE_SUB_SCALE = 1.15;
 // The last session's figures sit between separators, a little smaller than the live row's 15.
 const LAST_SESSION_FIT = 13;
+// Modern shows the battery figures this much larger, where they fit.
+const MODERN_LEAD_SCALE = 1.25;
 // Month energy comes from Home Assistant's long-term statistics, asked again at most this often.
 const MONTH_REFRESH_MS = 15 * 60000;
 // How far back the recorder is asked when an outage or a Stop began.
@@ -391,6 +393,7 @@ const EDITOR_I18N = {
     head: 'Sections', reset: 'Default order', advOnly: 'advanced mode only', up: 'Move up', down: 'Move down',
     device: 'Charger', mode: 'Mode', modeHelp: 'Empty follows the integration', language: 'Language',
     advanced: 'Advanced', basic: 'Basic', languages: {auto: 'Home Assistant language', uk: 'Українська', en: 'English'},
+    look: 'Look', lookHelp: 'Changes only the appearance; sections, order and controls stay the same', looks: {modern: 'Modern', classic: 'Classic'},
     fold: 'Fold settings', foldHelp: 'Long cards show settings as one-line summaries; tap one to open it',
     adapt: 'Fit to the charger\'s state', adaptHelp: 'With Status on the card: offline, only the status and the last session; in Standby or Stopped, Battery SOC and Meter are hidden; Charger clock stays visible',
     size: 'Size', sizes: {small: 'Small', normal: 'Normal', large: 'Large'}, largeHelp: 'Large: leave two items or fewer',
@@ -417,6 +420,7 @@ const EDITOR_I18N = {
     head: 'Розділи', reset: 'Типовий порядок', advOnly: 'лише розширений режим', up: 'Вище', down: 'Нижче',
     device: 'Станція', mode: 'Режим', modeHelp: 'Порожнє поле — як в інтеграції', language: 'Мова картки',
     advanced: 'Розширений', basic: 'Базовий', languages: {auto: 'Мова Home Assistant', uk: 'Українська', en: 'English'},
+    look: 'Вигляд', lookHelp: 'Змінює лише оформлення; розділи, порядок і керування лишаються', looks: {modern: 'Сучасний', classic: 'Класичний'},
     fold: 'Згортати налаштування', foldHelp: 'Довга картка показує налаштування одним рядком; натисніть рядок, щоб розгорнути',
     adapt: 'Підлаштовувати під стан станції', adaptHelp: 'Якщо на картці є Стан: без зв\'язку лишаються стан і остання сесія; в очікуванні або після Стоп приховані Заряд батареї й Показники; Годинник станції залишається',
     size: 'Розмір', sizes: {small: 'Малий', normal: 'Звичайний', large: 'Великий'}, largeHelp: 'Великий: залиште не більше двох елементів',
@@ -435,6 +439,9 @@ const VOLTAGE_LOW_V = 205, VOLTAGE_HIGH_V = 253;
 // Not Charging Reason states for a stop at a session limit.
 const LIMIT_STOPS = new Set(['Energy Limit Reached', 'Time Limit Reached', 'Cost Limit Reached']);
 
+// Classic is the look a saved card keeps; the card picker starts new cards in Modern.
+const LOOKS = ['classic', 'modern'];
+
 const validateSectionSizes = (sizes) => {
   for (const [section, size] of Object.entries(sizes || {})) {
     if (!sizesOf(section).includes(size)) throw new Error(`size: ${section} takes ${SECTIONS.includes(section) ? sizesOf(section).join(', ') : 'nothing'}`);
@@ -442,7 +449,7 @@ const validateSectionSizes = (sizes) => {
 };
 
 class EveusCard extends HTMLElement {
-  static getStubConfig() { return {sections: [...SECTIONS]}; }
+  static getStubConfig() { return {sections: [...SECTIONS], look: 'modern'}; }
   static getConfigElement() { return document.createElement('eveus-card-editor'); }
   setConfig(config) {
     const sections = sectionsOf(config);
@@ -450,6 +457,7 @@ class EveusCard extends HTMLElement {
       throw new Error(`Available sections: ${SECTIONS.join(', ')}`);
     }
     validateSectionSizes(config.size);
+    if (config.look && !LOOKS.includes(config.look)) throw new Error(`look: ${LOOKS.join(', ')}`);
     this._clearInteractions();
     this._config = {...config, sections: [...new Set(sections)]};
     this._ids = null;
@@ -2391,15 +2399,17 @@ class EveusCard extends HTMLElement {
     // old card's slow pulse. A data attribute, not a class: alert tints stay section-scoped.
     const mood = this._resolved && this._ids?.state ? this._statusView().cls : 'idle';
     const light = this._hass.themes?.darkMode === false;
+    const modern = this._config.look === 'modern';
     // Keep the ha-card and swap only what is inside it: a freshly created ha-card renders its
     // slot a frame later, the card is 0 px tall for that frame, and the page scrolls to the top.
     const haCard = this.shadowRoot.querySelector?.('ha-card');
     if (haCard) {
       haCard.setAttribute('data-state', mood);
       if (light) haCard.setAttribute('data-theme', 'light'); else haCard.removeAttribute('data-theme');
+      if (modern) haCard.setAttribute('data-look', 'modern'); else haCard.removeAttribute('data-look');
       this._patch(haCard, body);
     } else {
-      this.shadowRoot.innerHTML = `<style>${MODULAR_STYLE}</style><ha-card data-state="${mood}"${light ? ' data-theme="light"' : ''}>${body}</ha-card>`;
+      this.shadowRoot.innerHTML = `<style>${MODULAR_STYLE}${MODERN_RULES}</style><ha-card data-state="${mood}"${light ? ' data-theme="light"' : ''}${modern ? ' data-look="modern"' : ''}>${body}</ha-card>`;
       this._parts = null;
     }
     // The browser's top layer puts the question above every dashboard card: a fixed bar
@@ -2451,8 +2461,10 @@ class EveusCard extends HTMLElement {
       range.selectNodeContents(el);
       return range.getBoundingClientRect().width > el.getBoundingClientRect().width + 0.01;
     };
+    const modern = this._config?.look === 'modern';
     const fit = (el) => {
-      let size = Math.max(11, Number(el.dataset.fit) || 18);
+      const lead = modern && el.matches?.('.soc-tile .tile-big b') ? MODERN_LEAD_SCALE : 1;
+      let size = Math.max(11, Math.round((Number(el.dataset.fit) || 18) * lead));
       el.style.fontSize = `${size}px`;
       while (size > 11 && overflows(el)) {
         size = Math.max(11, size - 1);
@@ -3074,6 +3086,122 @@ ha-card :is(button,select,input):focus-visible{outline:2px solid var(--primary-c
 .sl.safety.safety-bad .safety-item{min-height:20px}
 `;
 
+const MODERN_STYLE = `
+/* The Modern look: the same markup, restyled. Every selector starts with &, which stands for the
+   modern card, so nothing here reaches a classic one. A section is one borderless surface, the
+   values sit on it directly, and only the state, the battery and what is switched on carry colour. */
+&{--surface:color-mix(in srgb,var(--primary-text-color) 5.5%,transparent);--raised:color-mix(in srgb,var(--primary-text-color) 8%,transparent);--hair:color-mix(in srgb,var(--primary-text-color) 11%,transparent);
+  gap:4px;padding:6px;border-radius:var(--ha-card-border-radius,22px);animation:none;
+  background:var(--ha-card-background,var(--card-background-color,#1c1c1c))}
+/* The state's light behind the card. Only its opacity moves, so the pulse costs no repaint. */
+&::before{content:'';position:absolute;inset:0;z-index:-1;pointer-events:none;border-radius:inherit;
+  background:radial-gradient(110% 210px at 12% 0,color-mix(in srgb,var(--c) 34%,transparent),transparent 72%),radial-gradient(80% 190px at 100% 90px,color-mix(in srgb,var(--c) 14%,transparent),transparent 75%);opacity:.75}
+&[data-state=idle]::before{opacity:.5}
+&[data-state=charging]::before{animation:modern-breathe 3.6s ease-in-out infinite}
+@keyframes modern-breathe{0%,100%{opacity:.6}50%{opacity:1}}
+& :is(.sl,.limits,.panel):not(.safety-bad,.time-bad,.asking-reset,.status-alert-fault,.status-alert-offline,.ask){border-color:transparent;background:var(--surface)}
+& :is(.sl,.limits,.panel){border-radius:16px}
+&[data-theme=light]{--surface:color-mix(in srgb,var(--primary-text-color) 4.5%,transparent)}
+&[data-theme=light]::before{opacity:.45}
+
+/* Lead icons are round and lose their outline. */
+& :is(.sl>ha-icon,.limits-head>span ha-icon:not(.override-flag),.panel-title>ha-icon,.fold-btn>ha-icon:first-child,.fold-head>ha-icon:first-child,.limits-head>.fold-title>ha-icon:first-child){border-radius:50%;padding:4px;box-shadow:none;background:color-mix(in srgb,var(--h) 17%,transparent)}
+& .sl{padding:2px 10px 2px 5px}
+& .sl.fold{padding:2px 8px 2px 5px}
+& .limits{padding:3px 4px 4px}
+& .limits.folded{padding-bottom:3px}
+& :is(.panel.adaptive,.panel.sched){padding:3px 5px 5px}
+
+/* Status: the headline, the reading under it, and a ring that turns while a charge runs. */
+& .sl.status:not(.status-alert-fault,.status-alert-offline){background:transparent}
+& .sl.status{padding:1px 8px 1px 5px}
+& .status-main{gap:10px;min-height:40px;height:auto}
+& .status-main>ha-icon{--mdc-icon-size:21px;position:relative;padding:8px;border-radius:50%;box-shadow:none;background:color-mix(in srgb,var(--c) 20%,transparent)}
+&[data-state=charging] .sl.status>.status-main>ha-icon{animation:none}
+&[data-state=charging] .status-main>ha-icon::before{content:'';position:absolute;inset:0;border-radius:50%;background:conic-gradient(from 0deg,transparent 25%,var(--c));
+  -webkit-mask:radial-gradient(farthest-side,transparent calc(100% - 2.5px),#000 calc(100% - 2px));mask:radial-gradient(farthest-side,transparent calc(100% - 2.5px),#000 calc(100% - 2px));animation:modern-turn 2.4s linear infinite}
+@keyframes modern-turn{to{transform:rotate(360deg)}}
+& .status-state{font-size:19px;letter-spacing:-.01em;max-width:calc(100% - 47px)}
+& .sl.status .status-main:has(.status-note){display:grid;grid-template-columns:auto auto minmax(0,1fr);align-content:center;align-items:baseline;gap:3px 0;padding:0}
+& .status-main:has(.status-note)>ha-icon{grid-row:1/span 2;align-self:center;margin-right:10px}
+& .status-main:has(.status-note)>.status-state{grid-column:2;max-width:100%;line-height:1.1}
+& .status-main:has(.status-note)>.status-since{grid-column:3;margin-left:7px;color:var(--secondary-text-color)}
+& .sl.status .status-note{grid-column:2/-1;padding-left:0;font-size:14px;line-height:1.2}
+& .status-note::before{display:none}
+
+/* Buttons: one raised pill each; a switched-on one fills with its colour. */
+& .panel.actions{padding:0;gap:5px;background:none}
+& .panel.actions .act-btn{min-height:46px;border-radius:16px}
+& .panel.actions .act-btn:not(.on):not(.asking){background:var(--surface);border-color:transparent}
+& .act-btn:is(.on,.asking){border-color:transparent;box-shadow:none;background:color-mix(in srgb,var(--b) 26%,transparent)}
+
+/* Battery: one surface, larger figures, and a bar that is itself the battery. */
+& .panel.soc{gap:5px;padding:6px 5px 8px;background:linear-gradient(150deg,color-mix(in srgb,var(--h) 20%,transparent),color-mix(in srgb,var(--h) 6%,transparent) 75%)}
+& .panel.soc:is(.soc-idle,.soc-off){background:var(--surface)}
+& .panel.soc .tiles.two{gap:0}
+&[data-state] .panel.soc .soc-tile{border-color:transparent;background:transparent;box-shadow:none;padding:0 8px}
+&[data-state] .panel.soc .soc-tile+.soc-tile{border-radius:0;border-left:1px solid var(--hair)}
+& .soc-tile .tile-big{line-height:1.1;letter-spacing:-.02em}
+& .soc-bar{height:18px;margin:0 7px;border-radius:9px;background:var(--raised)}
+& .soc-base{border-radius:9px 0 0 9px;background:color-mix(in srgb,var(--h) 48%,transparent)}
+& .soc-fill{overflow:hidden;border-radius:0 9px 9px 0;background:var(--h);box-shadow:none}
+& .soc-base[style="width:0%"]+.soc-fill{border-radius:9px}
+&[data-state=charging] .soc-fill{animation:none}
+/* The energy of this charge, moving towards the target. */
+&[data-state=charging] .soc-fill::after{content:'';position:absolute;inset:0;background:linear-gradient(100deg,transparent 20%,rgba(255,255,255,.45) 50%,transparent 80%);animation:modern-flow 2.4s ease-in-out infinite}
+@keyframes modern-flow{0%{transform:translateX(-100%)}70%,100%{transform:translateX(100%)}}
+& .soc-target{top:-3px;height:24px;width:3px}
+& .big .soc-bar{height:24px;border-radius:12px}
+& .big .soc-target{height:30px}
+
+/* Meter: three figures on one surface, divided by a hairline. */
+& .panel.meter{gap:0;padding:4px 0}
+& .panel.meter .meter-item{border-radius:0;background:transparent}
+& .panel.meter .meter-item+.meter-item{border-left:1px solid var(--hair)}
+& .meter-head{font-size:12px}
+&[data-state=charging] .meter-value:not(.bad){text-shadow:none}
+
+/* Current: a filled track with the thumb inside it. */
+& .sl.current{min-height:42px}
+& .sl.current input::-webkit-slider-runnable-track{height:26px;border-radius:13px;background:linear-gradient(90deg,color-mix(in srgb,var(--h) 65%,transparent),var(--h) var(--fill,100%),var(--raised) var(--fill,100%))}
+& .sl.current input::-moz-range-track{height:26px;border-radius:13px;background:var(--raised)}
+& .sl.current input::-moz-range-progress{height:26px;border-radius:13px;background:linear-gradient(90deg,color-mix(in srgb,var(--h) 65%,transparent),var(--h))}
+& .sl.current input::-webkit-slider-thumb{margin-top:2px;background:#fff;box-shadow:0 1px 4px #0006}
+& .sl.current input::-moz-range-thumb{background:#fff;box-shadow:0 1px 4px #0006}
+& .sl.current .mk{top:10px;height:16px}
+& .sl.current .readout>b.sv{background:none;min-width:46px;padding:0}
+
+/* Tiles inside a section, and switches drawn as switches. */
+& :is(.limit-tile,.hist-tile){border-color:transparent;border-radius:12px;background:var(--raised)}
+& .limits-grid{gap:3px}& .panel.history .tiles{gap:4px}
+& .limit-tile.active{border-color:transparent;background:color-mix(in srgb,#2ecc71 20%,transparent)}
+& button.limit-toggle i{top:3px;right:1px;width:17px;height:10px;border-radius:5px;opacity:1;box-shadow:none;background:color-mix(in srgb,var(--primary-text-color) 24%,transparent)}
+& button.limit-toggle i::after{content:'';position:absolute;top:1.5px;left:1.5px;width:7px;height:7px;border-radius:50%;background:#fff}
+& .limit-tile.active button.limit-toggle i{background:#2ecc71}
+& .limit-tile.active button.limit-toggle i::after{left:8.5px}
+& .limits-grid.suspended .limit-tile.saved button.limit-toggle i{background:#f39c12;opacity:.8}
+& button.limit-toggle:not(:has(.session-lock))>span{padding-right:18px}
+/* Four tiles on a small phone: a smaller switch leaves the longer Ukrainian names whole. */
+@container (min-width:341px) and (max-width:380px){
+  & .limits-grid.four .limit-toggle{font-size:10px}& .limits-grid.four .limit-tile{padding-left:1px;padding-right:1px}& .limits-grid.four button.limit-toggle:not(:has(.session-lock))>span{padding-right:13px}
+  & .limits-grid.four button.limit-toggle i{top:4px;width:13px;height:8px}& .limits-grid.four button.limit-toggle i::after{top:1px;left:1px;width:6px;height:6px}
+  & .limits-grid.four .limit-tile.active button.limit-toggle i::after{left:6px}
+}
+& :is(.disable-all,.adaptive-mode,.time-zone,.time-sync:not(.time-fix)){border-color:transparent;background:var(--raised)}
+& .limits-head .disable-all.active{border-color:transparent;background:color-mix(in srgb,var(--h) 26%,transparent)}
+& .time-sync.done{background:var(--h)}
+& .panel.history{padding:5px}
+& .sched-row{border-color:transparent;border-radius:12px;background:var(--raised)}
+& .sched-row.on{border-color:transparent;background:color-mix(in srgb,var(--h) 20%,transparent)}
+& .panel.sched.overridden .sched-row.on{border-color:transparent;background:var(--raised)}
+& :is(.sched-toggle,.sched-num) ha-icon{border-radius:50%;box-shadow:none}
+& .sched-lim{border-color:transparent}
+& .override{border-color:transparent;border-radius:12px}
+& .sl.safety.safety-good{background:var(--surface)}
+`;
+// The attribute is named twice to outrank the classic theme and state rules above it.
+const MODERN_RULES = MODERN_STYLE.replaceAll('&', 'ha-card[data-look=modern][data-look]');
+
 const ADVANCED_SECTIONS = ['advanced_info', 'advanced_controls'];
 
 class EveusCardEditor extends HTMLElement {
@@ -3120,6 +3248,7 @@ class EveusCardEditor extends HTMLElement {
       {name: 'device_id', selector: {device: {integration: 'eveus'}}},
       {name: 'mode', selector: {select: {options: [{value: 'advanced', label: l.advanced}, {value: 'basic', label: l.basic}]}}},
       {name: 'language', selector: {select: {mode: 'dropdown', options: Object.entries(l.languages).map(([value, label]) => ({value, label}))}}},
+      {name: 'look', selector: {select: {options: [{value: 'modern', label: l.looks.modern}, {value: 'classic', label: l.looks.classic}]}}},
       {name: 'fold', selector: {boolean: {}}},
       {name: 'adapt', selector: {boolean: {}}},
     ];
@@ -3252,13 +3381,15 @@ class EveusCardEditor extends HTMLElement {
     if (!this._hass) return;
     if (!this._form) {
       this._form = document.createElement('ha-form');
-      this._form.computeLabel = (f) => ({device_id: this._labels().device, mode: this._labels().mode, language: this._labels().language, fold: this._labels().fold, adapt: this._labels().adapt})[f.name];
-      this._form.computeHelper = (f) => ({mode: this._labels().modeHelp, fold: this._labels().foldHelp, adapt: this._labels().adaptHelp})[f.name];
+      this._form.computeLabel = (f) => ({device_id: this._labels().device, mode: this._labels().mode, language: this._labels().language, look: this._labels().look, fold: this._labels().fold, adapt: this._labels().adapt})[f.name];
+      this._form.computeHelper = (f) => ({mode: this._labels().modeHelp, look: this._labels().lookHelp, fold: this._labels().foldHelp, adapt: this._labels().adaptHelp})[f.name];
       this._form.addEventListener('value-changed', (e) => {
         e.stopPropagation();
-        const {device_id, mode, language, fold, adapt} = e.detail.value, next = {...this._config};
+        const {device_id, mode, language, look, fold, adapt} = e.detail.value, next = {...this._config};
         // "auto" is the default, so it is not written into the card's YAML.
         for (const [k, v] of Object.entries({device_id, mode, language})) { if (v && v !== 'auto') next[k] = v; else delete next[k]; }
+        // Classic is the default, so only Modern is written.
+        if (look === 'modern') next.look = look; else delete next.look;
         // Folding follows the card's length unless set the other way.
         if (typeof fold !== 'boolean' || fold === this._foldDefault) delete next.fold; else next.fold = fold;
         // On by default: only Off is written.
@@ -3272,7 +3403,7 @@ class EveusCardEditor extends HTMLElement {
     }
     this._form.hass = this._hass;
     this._form.schema = this._schema();
-    this._form.data = {device_id: this._config.device_id, mode: this._config.mode, language: this._config.language || 'auto', fold: this._config.fold ?? this._foldDefault, adapt: this._config.adapt !== false};
+    this._form.data = {device_id: this._config.device_id, mode: this._config.mode, language: this._config.language || 'auto', look: this._config.look || 'classic', fold: this._config.fold ?? this._foldDefault, adapt: this._config.adapt !== false};
   }
 }
 const EDITOR_CSS = `

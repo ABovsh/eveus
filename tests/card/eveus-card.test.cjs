@@ -618,7 +618,7 @@ test('no alert strip when healthy, or when the status row already shows the aler
 });
 
 // ---------- Meter, Battery SOC, SOC settings, Adaptive charging ----------
-function setupAll({sections, mode, over={}, charging=true, locale, language, hide, fold, size}={}) {
+function setupAll({sections, mode, over={}, charging=true, locale, language, hide, fold, size, look}={}) {
   const registry = {}, timers = new Map(); let timer = 0;
   class HTMLElement extends EventTarget {
     attachShadow() { return this.shadowRoot = {innerHTML:'', addEventListener(){}, querySelector(){return null;}, querySelectorAll(){return [];}}; }
@@ -626,7 +626,7 @@ function setupAll({sections, mode, over={}, charging=true, locale, language, hid
   const sandbox = {HTMLElement, CustomEvent, console, Date, setTimeout(fn){timers.set(++timer, fn);return timer;}, clearTimeout(id){timers.delete(id);},
     customElements:{define:(k,v)=>registry[k]=v}, window:{customCards:[]}};
   runCard(sandbox);
-  const card = new registry['eveus-card'](); card.setConfig({sections, ...(mode ? {mode} : {}), ...(language ? {language} : {}), ...(hide ? {hide} : {}), ...(fold === undefined ? {} : {fold}), ...(size ? {size} : {})});
+  const card = new registry['eveus-card'](); card.setConfig({sections, ...(mode ? {mode} : {}), ...(language ? {language} : {}), ...(hide ? {hide} : {}), ...(fold === undefined ? {} : {fold}), ...(size ? {size} : {}), ...(look ? {look} : {})});
   const st = (s,attributes={})=>({state:String(s),attributes});
   const base = {
     state:['sensor.state', charging ? 'Charging' : 'Connected'],
@@ -986,7 +986,7 @@ test('uk: editor follows Home Assistant language and offers the card language', 
   const html = editor._sectionsHtml();
   assert.match(html, /Повзунок струму/); assert.match(html, /Безпека/); assert.doesNotMatch(html, /Current slider|Safety/);
   const names = editor._schema().map((f) => f.name);
-  assert.equal(JSON.stringify(names), JSON.stringify(['device_id', 'mode', 'language', 'fold', 'adapt']));
+  assert.equal(JSON.stringify(names), JSON.stringify(['device_id', 'mode', 'language', 'look', 'fold', 'adapt']));
   assert.equal(JSON.stringify(editor._schema()[2].selector.select.options.map((o) => o.label)), JSON.stringify(['Мова Home Assistant', 'Українська', 'English']));
   assert.equal(editor._labels().head, 'Розділи');
 });
@@ -2776,7 +2776,8 @@ test('REVE 1.0.3, manual mode off: no notice', () => {
 // A shrinking state lost a sub-pixel share of every overflow, and the ellipsis turned that
 // into "Заряджан…" beside a long "since yesterday" (measured live at 390 px, 2026-10-30).
 test('the status state does not shrink; only a state wider than the row beside the icon ends in an ellipsis',()=>{
-  const rules=[...source.matchAll(/\.status-state\{([^}]*)\}/g)].map((m)=>m[1]);
+  const classic=source.match(/const MODULAR_STYLE = `([^`]*)`/)[1];
+  const rules=[...classic.matchAll(/\.status-state\{([^}]*)\}/g)].map((m)=>m[1]);
   const last=(prop)=>rules.map((r)=>r.match(new RegExp(`(?:^|;)${prop}:([^;]+)`))?.[1]).filter(Boolean).at(-1);
   assert.equal(last('flex-shrink'),'0');
   assert.equal(last('max-width'),'calc(100% - 31px)','31 px = the icon badge and its gap');
@@ -3868,4 +3869,38 @@ test('R-11: a firmware fault turns the safety shield to alert even with normal r
   const h = x.card.shadowRoot.innerHTML;
   assert.match(h, /<section class="sl safety safety-bad"[^>]*>\s*<ha-icon icon="mdi:shield-alert"/);
   assert.doesNotMatch(h, /<section class="sl safety safety-good"|<ha-icon icon="mdi:shield-check"/);
+});
+test('look: a saved card without the option renders exactly as before; modern only adds its marker',()=>{
+  const plain=setupAll({sections:ALL_SECTIONS}).html(), classic=setupAll({sections:ALL_SECTIONS,look:'classic'}).html();
+  const modern=setupAll({sections:ALL_SECTIONS,look:'modern'}).html();
+  assert.doesNotMatch(plain,/<ha-card[^>]*data-look/);
+  assert.equal(classic,plain);
+  assert.match(modern,/<ha-card data-state="charging" data-look="modern">/);
+  assert.equal(modern.replace(' data-look="modern"',''),plain,'same sections, controls and values');
+});
+test('look: every modern rule is scoped, so none can reach a classic card',()=>{
+  const css=source.match(/const MODERN_STYLE = `([^`]*)`/)[1].replace(/\/\*[\s\S]*?\*\//g,'').replace(/@keyframes [\w-]+\{(?:[^{}]*\{[^{}]*\})*\}/g,'');
+  const split=(list)=>{let depth=0,part='';const out=[];for(const c of list){if(c==='(')depth++;if(c===')')depth--;if(c===','&&!depth){out.push(part);part='';}else part+=c;}return [...out,part];};
+  const selectors=[...css.matchAll(/([^{}]+)\{/g)].map((m)=>m[1].trim()).filter((s)=>!s.startsWith('@'));
+  assert.ok(selectors.length>20);
+  for(const selector of selectors) for(const part of split(selector)) assert.match(part.trim(),/^&/,part);
+});
+test('look: an unknown name is refused, a new card starts modern',()=>{
+  assert.throws(()=>setupAll({sections:['status'],look:'neon'}),/look: classic, modern/);
+  const {Card}=setupEditor({sections:['current']});
+  assert.equal(Card.getStubConfig().look,'modern');
+});
+test('look: the marker follows a config change on the kept ha-card',()=>{
+  const x=setupAll({sections:['session'],look:'modern'}), attrs={};
+  const haCard={innerHTML:'',setAttribute:(k,v)=>{attrs[k]=v;},removeAttribute:(k)=>{delete attrs[k];}};
+  x.card.shadowRoot.querySelector=(s)=>s==='ha-card'?haCard:null;
+  x.card._render();assert.equal(attrs['data-look'],'modern');
+  x.card._config={...x.card._config,look:undefined};x.card._render();assert.ok(!('data-look' in attrs));
+});
+test('look: the editor offers both and writes only modern',()=>{
+  const {editor}=setupEditor({sections:['status']});
+  const field=editor._schema().find((f)=>f.name==='look');
+  assert.deepEqual(JSON.parse(JSON.stringify(field.selector.select.options.map((o)=>o.value))),['modern','classic']);
+  assert.match(source,/if \(look === 'modern'\) next.look = look; else delete next.look;/);
+  assert.match(source,/look: this._config.look \|\| 'classic'/);
 });
