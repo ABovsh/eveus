@@ -149,7 +149,7 @@ const STATUS_BUTTONS = [
 // (заряджання, Лічильник A, SOC) and the classic card's short labels.
 const I18N = {
   en: {
-    editGoal: 'Hold to edit target', setAmps: 'Set to', tomorrow: 'Tomorrow', limitsOn: (n) => `${n} on`,
+    editGoal: 'Hold to edit target', tomorrow: 'Tomorrow', limitsOn: (n) => `${n} on`,
     onlyGoal: 'Only Target SOC is editable', sessionLocks: 'Locked until charging', changeGoal: 'Target SOC is editable now.',
     sessionOnly: 'Change energy, time and cost during charging or after a limit stop. They apply to this session only.',
     loading: 'Loading…', details: 'tap for details',
@@ -219,7 +219,7 @@ const I18N = {
     states: {},
   },
   uk: {
-    editGoal: 'Утримуйте для зміни', setAmps: 'Задано', tomorrow: 'Завтра', limitsOn: (n) => `Увімкнено · ${n}`,
+    editGoal: 'Утримуйте для зміни', tomorrow: 'Завтра', limitsOn: (n) => `Увімкнено · ${n}`,
     onlyGoal: 'Можна змінити лише Цільовий SOC', sessionLocks: 'Заблоковано до заряджання', changeGoal: 'Цільовий SOC можна змінити зараз.',
     sessionOnly: 'Енергію, час і вартість змінюйте під час заряджання або після зупинки за лімітом. Вони діють одну сесію.',
     loading: 'Завантаження…', details: 'натисніть, щоб побачити деталі',
@@ -813,9 +813,7 @@ class EveusCard extends HTMLElement {
     this._sliding = !commit;
     const out = this.shadowRoot.querySelector('.cv');
     if (out) out.textContent = `${amps(value)} A`;
-    const b = this._bounds;
-    const rail = e.target.parentElement?.style ?? e.target.style;
-    if (b && rail?.setProperty) rail.setProperty('--fill', `${100 * (value - b.min) / (b.max - b.min)}%`);
+    e.target.parentElement?.style?.setProperty('--n', String(this._slidePart(value)));
     if (!commit) return;
     if (this._commandError === 'current') this._showError(false);
     const current = this._num('charging_current');
@@ -2031,24 +2029,24 @@ class EveusCard extends HTMLElement {
       return `<button class="${cls}" data-status-toggle="${b.key}" data-status-want="${on ? 'off' : 'on'}" role="switch" aria-checked="${on}" title="${idle ? t.blockTitle : t[b.title]}" ${!this._online || !known ? 'disabled' : ''}><span class="act-icon">${icon}</span><span class="act-text"><span class="act-label" data-fit="14">${label}</span><span class="act-state" data-fit="11.5">${state}</span></span></button>`;
     }).join('')}</section>`;
   }
+  // Where the slider stands: 0 at the lowest current the charger accepts, 1 at the highest.
+  _slidePart(value) {
+    const b = this._bounds;
+    return b && value !== null && b.max > b.min ? Math.max(0, Math.min(1, (value - b.min) / (b.max - b.min))) : 0;
+  }
   _currentSection() {
     const t = this._t;
     if (!this._ids?.charging_current) return `<div class="message">${t.none.current}</div>`;
     const bounds = this._bounds;
     const value = this._draft ?? (this._online ? this._num('charging_current') : null);
     const disabled = !this._canControl || this._sent;
-    // The slider is the requested current; the meter keeps the actual one as Current.
-    const label = this._online ? t.setAmps : t.current;
-    // The Modern look draws the range as a scale: a mark per step, fewer when they would blur.
-    let marks = bounds ? Math.max(1, Math.round((bounds.max - bounds.min) / bounds.step)) : 1;
-    while (marks > 30) marks = Math.round(marks / 2);
     const range = bounds ? `min="${bounds.min}" max="${bounds.max}" step="${bounds.step}"` : 'min="0" max="0" step="1"';
     const output = this._asking
       ? `<button class="sv ok" data-confirm aria-label="${t.confirmIncrease} ${amps(value)} A"><span class="cv">${amps(value)} A</span><ha-icon icon="mdi:check"></ha-icon></button>`
       : `<b class="sv" title="${t.requested}"><span class="cv">${amps(value)} A</span></b>`;
     return `<section class="${['sl current', this._asking ? 'ask' : '', this._online ? '' : 'off'].filter(Boolean).join(' ')}" aria-label="${t.aria.current}">
-      <ha-icon icon="mdi:current-ac"></ha-icon><span class="label">${label}</span>
-      <div class="rw" style="--fill:${bounds && value !== null ? Math.max(0, Math.min(100, 100 * (value - bounds.min) / (bounds.max - bounds.min))) : 0}%;--marks:${marks}"><span class="amp-scale" aria-hidden="true"></span><div class="markers">${this._actualMarker()}</div><input aria-label="${t.requestedCharging}" type="range" data-slide="current" ${range} value="${value ?? bounds?.min ?? 0}" ${disabled ? 'disabled' : ''}></div>
+      <ha-icon icon="mdi:current-ac"></ha-icon><span class="label">${t.current}</span>
+      <div class="rw" style="--n:${this._slidePart(value)}"><div class="markers">${this._actualMarker()}</div><input aria-label="${t.requestedCharging}" type="range" data-slide="current" ${range} value="${value ?? bounds?.min ?? 0}" ${disabled ? 'disabled' : ''}></div>
       <div class="readout">${output}</div>
       </section>`;
   }
@@ -2720,10 +2718,9 @@ ha-card[data-state=charging] .sl.status>.status-main>ha-icon{animation:icon-glow
 @keyframes icon-glow{0%,100%{filter:drop-shadow(0 0 2px color-mix(in srgb,var(--c) 40%,transparent))}50%{filter:drop-shadow(0 0 8px color-mix(in srgb,var(--c) 85%,transparent))}}
 .panel.soc{flex-direction:row;align-items:center;gap:8px;padding:4px 6px 4px 4px;overflow:hidden;position:relative}
 /* Slider: filled gradient up to the thumb, dim rest, glowing thumb. */
-.sl.current input::-webkit-slider-runnable-track{background:linear-gradient(90deg,#1f6fb2,#3498db var(--fill,100%),rgba(127,127,127,.28) var(--fill,100%))}
+.sl.current input::-webkit-slider-runnable-track{background:linear-gradient(90deg,#1f6fb2,#3498db calc(var(--n,1)*100%),rgba(127,127,127,.28) calc(var(--n,1)*100%))}
 .sl.current input::-moz-range-track{background:rgba(127,127,127,.28)}.sl.current input::-moz-range-progress{height:4px;border-radius:4px;background:linear-gradient(90deg,#1f6fb2,#3498db)}
 .sl.current input::-webkit-slider-thumb{box-shadow:0 0 0 3px color-mix(in srgb,#3498db 28%,transparent),0 0 8px #3498db99}
-.amp-scale{display:none}
 .sv{font-weight:750}
 /* ---- Bigger values and touch targets, one job per section. ---- */
 .sl{min-height:32px}
@@ -3172,19 +3169,21 @@ const MODERN_STYLE = `
 & .meter-head{font-size:12px}
 &[data-state=charging] .meter-value:not(.bad){text-shadow:none}
 
-/* Current: a rising scale with a mark per ampere and a slim needle. The arrow under it is the actual current. */
+/* Current: a thick bar whose filled end, with a thin line in it, is the handle. The native thumb is 22px wide and invisible; the line stands 2.5px right of its centre, and so does the arrow of the actual current. */
 & .sl.current{min-height:40px}
-& .sl.current .rw{margin:0 -4px 0 -8px}
-& .amp-scale{display:block;position:absolute;left:11px;right:11px;top:4px;height:23px;pointer-events:none;
-  background:linear-gradient(90deg,color-mix(in srgb,var(--h) 60%,transparent),var(--h)) 0 0/var(--fill,100%) 100% no-repeat,color-mix(in srgb,var(--primary-text-color) 15%,transparent);
-  clip-path:polygon(0 68%,100% 0,100% 100%,0 100%);
-  -webkit-mask:repeating-linear-gradient(90deg,#000 0 calc(100%/var(--marks) - 2px),transparent 0 calc(100%/var(--marks)));mask:repeating-linear-gradient(90deg,#000 0 calc(100%/var(--marks) - 2px),transparent 0 calc(100%/var(--marks)))}
-& .sl.current input{position:relative}
+& .sl.current .rw{margin:0 2px}
+& .sl.current .rw::before,& .sl.current .rw::after{content:"";position:absolute;left:0;top:5px;height:26px;pointer-events:none}
+& .sl.current .rw::before{right:0;border-radius:9px;background:var(--raised)}
+& .sl.current .rw::after{width:calc(22px + (100% - 22px)*var(--n,0));border-radius:9px 5px 5px 9px;
+  background:linear-gradient(color-mix(in srgb,var(--h) 38%,#06121d),color-mix(in srgb,var(--h) 38%,#06121d)) right 7px center/3px 14px no-repeat,linear-gradient(90deg,color-mix(in srgb,var(--h) 60%,transparent),var(--h))}
+& .sl.current .rw:has(input:disabled)::after{opacity:.45}
+& .sl.current input{position:relative;z-index:1}
 & .sl.current input::-webkit-slider-runnable-track{height:36px;background:none}
 & .sl.current input::-moz-range-track,& .sl.current input::-moz-range-progress{height:36px;background:none}
-& .sl.current input::-webkit-slider-thumb{height:29px;margin-top:1px;border-radius:0;box-shadow:none;background:linear-gradient(var(--primary-text-color),var(--primary-text-color)) center/3px 100% no-repeat}
-& .sl.current input::-moz-range-thumb{height:29px;border-radius:0;box-shadow:none;background:linear-gradient(var(--primary-text-color),var(--primary-text-color)) center/3px 100% no-repeat}
-& .sl.current .mk{top:28px;width:10px;height:7px;border-radius:0;box-shadow:none;clip-path:polygon(50% 0,100% 100%,0 100%)}
+& .sl.current input::-webkit-slider-thumb{height:36px;margin-top:0;opacity:0}
+& .sl.current input::-moz-range-thumb{height:36px;opacity:0}
+& .sl.current .markers{left:2.5px;right:-2.5px}
+& .sl.current .mk{top:31px;width:10px;height:7px;border-radius:0;box-shadow:none;clip-path:polygon(50% 0,100% 100%,0 100%)}
 & .sl.current .readout>b.sv{background:none;min-width:46px;padding:0}
 
 /* Tiles inside a section, and switches drawn as switches. */

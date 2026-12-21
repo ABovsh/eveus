@@ -167,7 +167,7 @@ browser or reset the app's frontend cache.
 | **Battery SOC** | Estimated SOC and where the session started; while charging, time left and finish time (with **Tomorrow** or the date when it is a later day); energy and cost to target, and before the charge the price per kWh; **Advanced mode only** |
 | **SOC settings** | **Initial**, **Target**, **Capacity** and **Loss**; **Advanced mode only** |
 | **Meter** | Voltage, power and current; with nothing flowing, a slim voltage row |
-| **Current slider** | The charging current you set, labelled **Set to** (the Meter shows the actual current) |
+| **Current slider** | The charging current you set (the Meter shows the actual current) |
 | **Adaptive charging** | Adaptive Mode, its voltage threshold and current cap |
 | **Session** | Session energy, cost and time, and on REVE its voltage range and highest box temperature; with the car unplugged, the last session |
 | **Limits** | Energy, time, cost and SOC limits, **Disable all** (not on REVE); folded, which limits are on |

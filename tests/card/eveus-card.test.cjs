@@ -3803,13 +3803,15 @@ test('idea 2: a stopped car at its Target SOC keeps the battery and says how to 
   assert.ok(!sectionLabels(stopped({soc_percent:['sensor.soc',80], limit_disable_all:['switch.dis','on']})).includes('Battery charge'), 'limits suspended');
   assert.match(setupAll({sections:['advanced_info'], locale:'uk', over:{soc_percent:['sensor.soc',80]}}).html(), /Утримуйте для зміни/);
 });
-test('idea 5: the slider says Set to while the meter keeps Current; the tick sits under the 22 px thumb centre', () => {
+test('idea 5: the slider is always labelled Current, whatever the look or the charger state; the tick sits under the 22 px thumb centre', () => {
   const {card} = setup();
   const h = card.shadowRoot.innerHTML;
-  assert.match(h, /class="label">Set to</);
+  assert.match(h, /class="label">Current</);
   const [, pct, px] = h.match(/class="mk" style="left:calc\(([\d.]+)% \+ ([-\d.]+)px\)"/);
   assert.ok(Math.abs(Number(px) - (11 - 22 * Number(pct) / 100)) < 1e-9, `${pct}% + ${px}px`);
-  assert.match(setupAll({sections:['current'], locale:'uk', over:{charging_current:['number.cc',16,{min:6,max:16,step:1}]}}).html(), /class="label">Задано</);
+  for (const look of ['classic','modern']) for (const state of [16,'unavailable'])
+    assert.match(setupAll({sections:['current'], locale:'uk', look, over:{charging_current:['number.cc',state,{min:6,max:16,step:1}]}}).html(), /class="label">Струм</, `${look} ${state}`);
+  assert.doesNotMatch(source, /Set to'|Задано/);
 });
 test('idea 6: a finish after midnight says Tomorrow, later days the date, today only the time', () => {
   const at = (finish, language) => atNow(() => {
@@ -3904,11 +3906,20 @@ test('look: the editor offers both and writes only modern',()=>{
   assert.match(source,/if \(look === 'modern'\) next.look = look; else delete next.look;/);
   assert.match(source,/look: this._config.look \|\| 'classic'/);
 });
-test('current scale: one mark per ampere, thinned on a wide range, and it follows the finger',()=>{
-  const marks=(max)=>Number(setup(max).card.shadowRoot.innerHTML.match(/--marks:(\d+)/)[1]);
-  assert.equal(marks(16),10);assert.equal(marks(32),26);assert.equal(marks(48),21,'42 A of range: one mark per 2 A');
+test('current slider: the fill starts at the lowest current, ends at the highest and follows the finger',()=>{
+  const at=(value,min=7,max=16)=>{
+    const x=setup(max);
+    x.states['number.amps']={state:String(value),attributes:{min,max,step:1}};x.card.hass={...x.hass};
+    return Number(x.card.shadowRoot.innerHTML.match(/--n:([\d.]+)/)[1]);
+  };
+  assert.equal(at(7),0);assert.equal(at(16),1);assert.ok(Math.abs(at(10)-1/3)<1e-9);assert.equal(at('unavailable'),0);
   const {card}=setup(16),set={},rail={style:{setProperty:(k,v)=>{set[k]=v;}}};
   card._onSlide({target:{dataset:{slide:'current'},value:'11',parentElement:rail}},false);
-  assert.equal(set['--fill'],'50%','the scale and the track read one value');
-  assert.match(source.match(/const MODULAR_STYLE = `([^`]*)`/)[1],/\.amp-scale\{display:none\}/,'classic keeps its plain track');
+  assert.deepEqual({...set},{'--n':'0.5'});
+});
+test('current slider: modern has no knob, only a line in the fill; classic keeps its knob',()=>{
+  const modern=source.match(/const MODERN_STYLE = `([^`]*)`/)[1];
+  for(const thumb of ['-webkit-slider-thumb','-moz-range-thumb'])assert.match(modern,new RegExp(`& \\.sl\\.current input::${thumb}\\{[^}]*opacity:0`));
+  assert.doesNotMatch(source,/amp-scale|--marks|--lit/);
+  assert.match(source.match(/const MODULAR_STYLE = `([^`]*)`/)[1],/\.sl\.current input::-webkit-slider-thumb\{width:22px/);
 });
