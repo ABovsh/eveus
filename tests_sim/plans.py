@@ -81,7 +81,8 @@ class Author:
         """Someone uses Home Assistant."""
         rng = self.rng
         choice = rng.choice(
-            ["stop", "release", "release", "target", "one", "limit", "all", "current", "energy", "many"]
+            ["stop", "release", "release", "target", "one", "limit", "all", "current", "energy", "many",
+             "reset"]
         )
         if choice in ("stop", "release"):
             self.add("ha", "stop_charging", choice == "stop")
@@ -96,6 +97,8 @@ class Author:
             self.wait(5, 200)
             self.add("ha", "limit_disable_all", False)
             self.add("ha", "limit_soc_enabled", True)
+        elif choice == "reset":
+            self.add("ha", rng.choice(["reset_counter_a", "reset_counter_b"]))
         elif choice == "current":
             self.add("ha", "charging_current", rng.choice([8, 10, 12, 16]))
         elif choice == "energy" and self.family != "legacy":
@@ -111,8 +114,10 @@ class Author:
     def at_charger(self) -> None:
         """Someone uses the charger or its own app."""
         rng = self.rng
-        name = rng.choice(["stop", "stop", "stop", "one", "current"])
-        value = rng.choice([8, 12, 16]) if name == "current" else rng.random() < 0.5
+        name = rng.choice(["stop", "stop", "stop", "one", "current", "adaptive"])
+        value = {"current": rng.choice([8, 12, 16]), "adaptive": rng.choice([0, 1, 4 if self.family == "legacy" else 2])}.get(
+            name, rng.random() < 0.5
+        )
         self.add("app", name, value)
         self.wait(15, 90, 600)
 
@@ -128,7 +133,7 @@ class Author:
         """Something breaks for a while, and life goes on meanwhile."""
         rng = self.rng
         self.faults -= 1
-        kinds = ["net", "power", "down", "down", "crash", "reload", "lose", "slow", "damage", "car"]
+        kinds = ["net", "power", "down", "down", "crash", "reload", "lose", "ignore", "slow", "damage", "car"]
         kind = rng.choice(kinds + ["graphql"] * 3 * (self.family == "reve"))
         if kind == "reload":
             self.add("reload")
@@ -136,6 +141,10 @@ class Author:
             self.add("lose_replies", 1)
             self.add("ha", "stop_charging", rng.random() < 0.5)
             self.add("lose_replies", 0)
+        elif kind == "ignore":
+            self.add("ignore_writes", 1)
+            self.add("ha", *rng.choice([("stop_charging", True), ("charging_current", 9)]))
+            self.add("ignore_writes", 0)
         elif kind == "car":
             self.add("car_sensor", False)
             self.meanwhile(rng.choice(LONG))
@@ -149,7 +158,7 @@ class Author:
                 "slow": (["latency", 3.0], ["latency", 0.1], (300,)),
                 "graphql": (["graphql", False], ["graphql", True], LONG),
                 "damage": (
-                    ["damage", rng.choice(["timeout", "error", "garbage", "cut", "partial", "page"]),
+                    ["damage", rng.choice(["timeout", "error", "garbage", "cut", "partial", "page", "absurd"]),
                      rng.choice([0.4, 1.0])],
                     ["damage", None], SHORT,
                 ),

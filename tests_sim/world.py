@@ -19,7 +19,7 @@ from typing import Any
 
 from homeassistant import bootstrap, loader
 from homeassistant.config_entries import ConfigEntryState
-from homeassistant.core import CoreState
+from homeassistant.core import CoreState, callback
 from homeassistant.helpers import (
     area_registry,
     category_registry,
@@ -203,10 +203,12 @@ class World:
             ):
                 module.async_get_clientsession = lambda *_a, **_k: self.charger
 
+    @callback
     def _on_event(self, event) -> None:
         name = event.event_type.removeprefix("eveus_")
         self.events.append((self.clock.monotonic(), name, dict(event.data)))
 
+    @callback
     def _on_change(self, event) -> None:
         entity_id = event.data["entity_id"]
         if PREFIX in entity_id:

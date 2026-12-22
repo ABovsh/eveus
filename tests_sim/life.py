@@ -34,6 +34,7 @@ REASONS = {
     1: "Stopped by User", 2: "Energy Limit Reached", 3: "Time Limit Reached",
     5: "Waiting for Schedule",
 }
+ADAPTIVE = {0: "Off", 1: "Voltage", 2: "Auto", 3: "Power", 4: "Auto 2"}
 # Kept by Home Assistant itself, so an unreachable charger does not hide them.
 ALWAYS_SHOWN = (
     "connection_quality", "last_session", "initial_soc", "target_soc", "battery_capacity",
@@ -124,6 +125,7 @@ class Life:
             self.world.loaded and charger.power and charger.net and charger.damage is None
             and getattr(charger, "graphql", True) and charger.latency < 2
             and not charger.zero_meters and not charger.lost_replies
+            and not charger.ignored_writes
         )
 
     def settled(self, seconds: float = SETTLE) -> bool:
@@ -376,10 +378,13 @@ class Life:
             self.asked(name, value, refusal)
 
     def asked(self, name: str, value: Any, refusal: str | None) -> None:
+        if name.startswith(("reset_counter", "force_refresh")):
+            return
         if name == "stop_charging" and not value:
             # Even a release whose reply was lost may have reached the charger.
             self.resumed = True
-        if refusal:
+        if refusal or self.charger.took_no_notice:
+            self.charger.took_no_notice = False
             self.wanted.pop(name, None)
             return
         if name == "target_soc":
@@ -441,6 +446,11 @@ class Life:
         self.charger.lost_replies = count
         self.note_trouble("lost replies", count)
 
+    async def do_ignore_writes(self, count: int) -> None:
+        """The charger answers yes to the next commands and does nothing."""
+        self.charger.ignored_writes = count
+        self.note_trouble("ignored writes", count)
+
     async def do_zero_meters(self, count: int) -> None:
         self.charger.zero_meters = count
         self.note_trouble("zero meters", count)
@@ -491,6 +501,7 @@ class Life:
         self.check_state(entities)
         self.check_session(entities)
         self.check_controls(entities)
+        self.check_readings(entities)
         self.check_battery(entities)
         self.check_meters(entities)
         self.check_events()
@@ -521,6 +532,7 @@ class Life:
         self.show(entities, "session_active", charger.charging)
         if not (charger.family == "legacy" and charger.stop):
             self.show(entities, "car_connected", charger.plugged)
+        self.show(entities, "adaptive_mode", (ADAPTIVE[charger.adaptive],))
         reason = self.true_reason()
         if reason:
             self.show(entities, "not_charging_reason", (reason,))
@@ -563,6 +575,8 @@ class Life:
                 continue
             if isinstance(truth, bool):
                 self.show(entities, name, truth)
+            elif isinstance(truth, str):
+                self.show(entities, name, (truth,))
             elif not name.startswith("limit_") or truth:
                 self.show(entities, name, truth, 0.06)
         truths = self.charger.controls()
@@ -577,6 +591,11 @@ class Life:
         if isinstance(truth, bool):
             return truth == bool(value)
         return near(value, truth, 0.06)
+
+    def check_readings(self, entities: dict) -> None:
+        for name, truth in self.charger.readings().items():
+            # Slow readings keep to a grid, so they may trail by a step.
+            self.show(entities, name, truth, max(0.21, 0.03 * truth))
 
     def check_battery(self, entities: dict) -> None:
         charger = self.charger

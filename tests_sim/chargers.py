@@ -117,6 +117,7 @@ class Charger:
         self.power = self.net = True
         self.latency = 0.1
         self.lost_replies = self.ignored_writes = 0
+        self.took_no_notice = False
         self.damage: tuple[str, float] | None = None
         self.zero_meters = 0
 
@@ -278,6 +279,7 @@ class Charger:
             return await self._damaged(path, data, options.get("headers") or {}, limit)
         if write and self.ignored_writes:
             self.ignored_writes -= 1
+            self.took_no_notice = True
             return self.ignore(path)
         reply = self.answer(path, data, options.get("headers") or {})
         self._note_state()
