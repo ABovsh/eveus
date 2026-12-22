@@ -187,11 +187,14 @@ def test_a_late_reading_after_turning_the_limits_back_on_keeps_the_soc_limit(mas
     asyncio.run(master.async_turn_off())
     asyncio.run(local.async_turn_on())
     poll(1, 1)
-    assert local.is_on and controller.enabled
+    assert local.is_on
+    assert controller.enabled
     poll(0, 3)
-    assert local.is_on and controller.enabled
+    assert local.is_on
+    assert controller.enabled
     poll(1, 60)  # switched on in the charger's app
-    assert not local.is_on and not controller.enabled
+    assert not local.is_on
+    assert not controller.enabled
 
 
 def test_a_contrary_reading_that_stays_is_believed(master_and_soc, monkeypatch):
@@ -206,7 +209,8 @@ def test_a_contrary_reading_that_stays_is_believed(master_and_soc, monkeypatch):
     assert local.is_on
     clock[0] += 0.1
     local._handle_coordinator_update()
-    assert not local.is_on and not controller.enabled
+    assert not local.is_on
+    assert not controller.enabled
 
 
 def test_a_late_reading_after_disabling_the_limits_does_not_let_a_stop_through(master_and_soc, monkeypatch):
