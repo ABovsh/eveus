@@ -3912,3 +3912,16 @@ test('battery tiles: the hold dot stays in the tile padding, clear of a full-wid
   const right=Number(css.match(/& \.soc-tile\[data-hold\]::before\{right:(\d+)px\}/)?.[1] ?? 5), dot=4;
   assert.ok(pad-right-dot>=2,`${pad-right-dot} px between the caption and the dot`);
 });
+test('schedule times grow back on a wider card, beside rate rows that have no size of their own',()=>{
+  let box=90;
+  const x=setupStatus({sections:['status']});
+  const row=(dataset)=>({dataset,style:{},querySelector:()=>null,
+    get scrollWidth(){return Math.round(parseFloat(this.style.fontSize)*6.4);},get clientWidth(){return box;}});
+  const schedule=row({fit:'17'}), rate=row({}), all=[schedule,rate];
+  x.card.shadowRoot={innerHTML:'',querySelector:()=>null,
+    querySelectorAll:(q)=>q==='.sched-window'?all:q==='[data-fit]'?[schedule]:[]};
+  x.card._fitLimitValues();
+  assert.deepEqual(all.map((el)=>el.style.fontSize),['14px','14px'],'one size for the table');
+  box=200; x.card._fitLimitValues();
+  assert.deepEqual(all.map((el)=>el.style.fontSize),['17px','17px']);
+});

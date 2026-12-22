@@ -2548,9 +2548,10 @@ class EveusCard extends HTMLElement {
         section.classList.add(step);
       }
     }
-    // Both schedule rows read as one table: they share the smaller of their two sizes.
+    // The schedule rows read as one table: they share the smallest size fitted above. A row without
+    // data-fit (a rate) is not fitted, so its size is the last pass's and must not count.
     const windows = [...this.shadowRoot.querySelectorAll('.sched-window')];
-    const min = Math.min(...windows.map((el) => parseFloat(el.style.fontSize) || Infinity));
+    const min = Math.min(...windows.map((el) => (el.dataset.fit && parseFloat(el.style.fontSize)) || Infinity));
     if (Number.isFinite(min)) for (const el of windows) el.style.fontSize = `${min}px`;
     // A status note cut short beside the state takes its own line, as a fault's does;
     // measured on one line each time, so a wider card brings it back.

@@ -10,6 +10,7 @@
 ### 🐛 Fixed
 
 - **Eveus 1.x and 2.x: Adaptive Charging showed Unknown in Auto 2.** Adaptive Mode already named the mode; the sensor now does too.
+- **Card, REVE: schedule times stayed small after the card had been narrow.** Beside tariff rows they kept the smallest size until the section was redrawn; they now grow back with the card.
 
 ## 4.34.1 - 2026-12-17
 
