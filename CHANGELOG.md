@@ -10,7 +10,7 @@
 ### 🐛 Fixed
 
 - **Eveus 1.x and 2.x: Adaptive Charging showed Unknown in Auto 2.** Adaptive Mode already named the mode; the sensor now does too.
-- **During a scheduled charge, the finish time and cost ignored the end of the schedule.** If it closes before the Target SOC, Time to Target SOC, Charging Finish Time and Cost to Target SOC now count the rest in the next window.
+- **During a scheduled charge, the finish time and cost ignored the end of the schedule.** Whatever does not fit before it closes is now counted in the next window.
 - **The SOC limit forgot its stop if Home Assistant reloaded in the next few seconds.** The “SOC limit reached” event still comes, and a charge you resume is not stopped again.
 - **Card, REVE: schedule times could stay at a small size.** Beside tariff rows, one fit in a narrow or unfinished layout kept them small until the section was redrawn.
 
