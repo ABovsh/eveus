@@ -1,0 +1,12 @@
+{
+  "source": "GRM070A-R3.05.4, recorded 2026-09-14 (tests/fixtures/traces/idle_current_setpoint_r3054.json)",
+  "family": "classic",
+  "clock": "12:00",
+  "schedule": ["23:00", "07:00"],
+  "steps": [
+    {"note": "No car, outside the schedule window", "see": {"state": 2, "substate": 5, "reply.currentSet": 16}},
+    {"write": {"currentSet": 15}, "wait": 0.1509, "see": {"reply.currentSet": 16}},
+    {"wait": 1.01, "see": {"reply.currentSet": 15}},
+    {"wait": 10, "see": {"reply.currentSet": 15}}
+  ]
+}

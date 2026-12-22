@@ -1,0 +1,183 @@
+"""Random lives. The same seed gives the same life on every version."""
+
+from __future__ import annotations
+
+import random
+from typing import Any
+
+VERSIONS = {
+    "classic": [None],
+    "legacy": ["1.51", "1.33"],
+    "reve": ["REVE_PLUS_1.0.0", "REVE_PLUS_1.0.5"],
+}
+SHORT, LONG = (20, 70, 400), (20, 70, 400, 4000)
+
+
+class Author:
+    """Writes one life step by step, following it just enough to make sense."""
+
+    def __init__(self, seed: int, family: str) -> None:
+        self.rng = random.Random(f"{family}-{seed}")
+        self.family = family
+        self.plugged = False
+        self.steps: list[list[Any]] = []
+
+    def add(self, *step: Any) -> None:
+        self.steps.append(list(step))
+
+    def wait(self, *choices: float) -> None:
+        self.add("wait", self.rng.choice(choices))
+
+    def plug(self) -> None:
+        self.plugged = True
+        soc = round(self.rng.uniform(20, 90), 1)
+        self.add("plug", soc)
+        self.typed_soc = soc
+
+    typed_soc = 40.0
+
+    def unplug(self) -> None:
+        self.plugged = False
+        self.add("unplug")
+
+    def write(self) -> dict[str, Any]:
+        rng = self.rng
+        car = rng.choices(["live", "rare", "none"], [6, 2, 2])[0]
+        version = rng.choice(VERSIONS[self.family])
+        self.add("ha", "limit_soc_enabled", True)
+        self.faults = rng.choice([0, 1, 2, 2])
+        for _ in range(rng.randint(8, 16)):
+            self.act(car)
+            self.add("check")
+        plan = {"family": self.family, "car": car, "steps": self.steps}
+        if version:
+            plan["version"] = version
+        return plan
+
+    def act(self, car: str) -> None:
+        rng = self.rng
+        if not self.plugged and rng.random() < 0.6:
+            self.plug()
+            if car == "none":
+                self.wait(5, 40)
+                self.add("ha", "initial_soc", self.typed_soc)
+            self.wait(40, 300, 3600)
+            return
+        actions = [self.sleep] * 4 + [self.person] * 4 + [self.at_charger] * 3 + [self.schedule]
+        if self.plugged:
+            actions += [self.leave] * 2
+        if self.faults:
+            actions += [self.fault] * 5
+        rng.choice(actions)()
+
+    def sleep(self) -> None:
+        self.wait(300, 1800, 7200)
+
+    def leave(self) -> None:
+        self.unplug()
+        self.wait(20, 90, 900)
+
+    def person(self) -> None:
+        """Someone uses Home Assistant."""
+        rng = self.rng
+        choice = rng.choice(
+            ["stop", "release", "release", "target", "one", "limit", "all", "current", "energy", "many"]
+        )
+        if choice in ("stop", "release"):
+            self.add("ha", "stop_charging", choice == "stop")
+        elif choice == "target":
+            self.add("ha", "target_soc", rng.choice([50, 60, 70, 80, 90, 95]))
+        elif choice == "one":
+            self.add("ha", "one_charge", rng.random() < 0.7)
+        elif choice == "limit":
+            self.add("ha", "limit_soc_enabled", rng.random() < 0.6)
+        elif choice == "all" and self.family == "classic":
+            self.add("ha", "limit_disable_all", True)
+            self.wait(5, 200)
+            self.add("ha", "limit_disable_all", False)
+            self.add("ha", "limit_soc_enabled", True)
+        elif choice == "current":
+            self.add("ha", "charging_current", rng.choice([8, 10, 12, 16]))
+        elif choice == "energy" and self.family != "legacy":
+            self.add("ha", "limit_energy", rng.choice([5, 10, 20]))
+            self.add("ha", "limit_energy_enabled", rng.random() < 0.6)
+        else:
+            self.add("together", [
+                ["stop_charging", True], ["stop_charging", False],
+                ["charging_current", rng.choice([8, 10, 16])],
+            ][: rng.randint(2, 3)])
+        self.wait(5, 200, 1800)
+
+    def at_charger(self) -> None:
+        """Someone uses the charger or its own app."""
+        rng = self.rng
+        name = rng.choice(["stop", "stop", "stop", "one", "current"])
+        value = rng.choice([8, 12, 16]) if name == "current" else rng.random() < 0.5
+        self.add("app", name, value)
+        self.wait(15, 90, 600)
+
+    def schedule(self) -> None:
+        rng = self.rng
+        window = rng.choice([None, [-30, 120], [-300, 420], [60, 480], [300, 600]])
+        self.add("app", "schedule", window)
+        if rng.random() < 0.5:
+            self.add("app", "night_rate", rng.choice([None, [-60, 480, 2.16], [120, 480, 2.16]]))
+        self.wait(100, 900)
+
+    def fault(self) -> None:
+        """Something breaks for a while, and life goes on meanwhile."""
+        rng = self.rng
+        self.faults -= 1
+        kinds = ["net", "power", "down", "down", "crash", "reload", "lose", "slow", "damage", "car"]
+        kind = rng.choice(kinds + ["graphql"] * 3 * (self.family == "reve"))
+        if kind == "reload":
+            self.add("reload")
+        elif kind == "lose":
+            self.add("lose_replies", 1)
+            self.add("ha", "stop_charging", rng.random() < 0.5)
+            self.add("lose_replies", 0)
+        elif kind == "car":
+            self.add("car_sensor", False)
+            self.meanwhile(rng.choice(LONG))
+            self.add("car_sensor", True)
+        else:
+            begin, end, times = {
+                "net": (["net", False], ["net", True], LONG),
+                "power": (["power", False], ["power", True], LONG),
+                "down": (["ha_down"], ["ha_up"], (20, 60, 900, 9000)),
+                "crash": (["ha_down", True], ["ha_up"], (20, 60, 900, 9000)),
+                "slow": (["latency", 3.0], ["latency", 0.1], (300,)),
+                "graphql": (["graphql", False], ["graphql", True], LONG),
+                "damage": (
+                    ["damage", rng.choice(["timeout", "error", "garbage", "cut", "partial", "page"]),
+                     rng.choice([0.4, 1.0])],
+                    ["damage", None], SHORT,
+                ),
+            }[kind]
+            self.add(*begin)
+            self.meanwhile(rng.choice(times))
+            if kind == "power" and rng.random() < 0.5:
+                self.add("zero_meters", rng.choice([1, 2]))
+            self.add(*end)
+        self.wait(20, 120)
+
+    def meanwhile(self, seconds: float) -> None:
+        rng = self.rng
+        self.add("wait", round(seconds * rng.uniform(0.1, 0.6)))
+        if rng.random() < 0.45:
+            if not self.plugged:
+                self.plug()
+            else:
+                hidden = rng.choice(["replug", "unplug", "stop", "resume"])
+                if hidden in ("stop", "resume"):
+                    self.add("app", "stop", hidden == "stop")
+                else:
+                    self.unplug()
+                    if hidden == "replug":
+                        self.wait(30, 200)
+                        self.plug()
+        self.add("wait", round(seconds * 0.4))
+
+
+def random_life(seed: int, family: str) -> dict[str, Any]:
+    return Author(seed, family).write()

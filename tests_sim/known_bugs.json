@@ -1,0 +1,514 @@
+[
+ {
+  "id": "finish-misses-last-poll",
+  "family": "classic",
+  "broken": "v4.27.0",
+  "fixed": "v4.28.0",
+  "bug": "Charging finished lost the energy, cost and time since the last poll",
+  "signs": []
+ },
+ {
+  "id": "one-missed-reply-unavailable",
+  "family": "classic",
+  "broken": "v4.27.0",
+  "fixed": "v4.28.0",
+  "bug": "One missed reply made every entity unavailable",
+  "signs": []
+ },
+ {
+  "id": "meters-counted-twice",
+  "family": "any",
+  "broken": "v4.28.0",
+  "fixed": "v4.29.0",
+  "bug": "A charger restart added the whole lifetime energy to the statistics again",
+  "signs": []
+ },
+ {
+  "id": "rate-3-price",
+  "family": "reve",
+  "broken": "v4.28.0",
+  "fixed": "v4.29.0",
+  "bug": "Active Rate Cost was unavailable during the third or fourth rate",
+  "signs": []
+ },
+ {
+  "id": "adaptive-current-lag",
+  "family": "reve",
+  "broken": "v4.28.0",
+  "fixed": "v4.29.0",
+  "bug": "Adaptive Current Limit lagged five minutes behind the charger",
+  "signs": []
+ },
+ {
+  "id": "soc-of-previous-car",
+  "family": "any",
+  "broken": "v4.29.0",
+  "fixed": "v4.30.0",
+  "bug": "The SOC limit stopped a new charge on the previous Initial SOC",
+  "signs": []
+ },
+ {
+  "id": "limit-misses-quick-replug",
+  "family": "any",
+  "broken": "v4.29.0",
+  "fixed": "v4.30.0",
+  "bug": "The SOC limit skipped a charge that began between two polls",
+  "signs": []
+ },
+ {
+  "id": "soc-after-unplug-with-power-off",
+  "family": "any",
+  "broken": "v4.29.0",
+  "fixed": "v4.30.0",
+  "bug": "Initial SOC was not read again when the unplug happened with the charger off",
+  "signs": []
+ },
+ {
+  "id": "typed-soc-overwritten",
+  "family": "any",
+  "broken": "v4.29.0",
+  "fixed": "v4.30.0",
+  "bug": "An Initial SOC set by hand was overwritten when the car sensor came back",
+  "signs": []
+ },
+ {
+  "id": "duration-in-hours",
+  "family": "any",
+  "broken": "v4.29.0",
+  "fixed": "v4.30.0",
+  "bug": "Last Session Duration shown in hours shrank at every restart",
+  "signs": []
+ },
+ {
+  "id": "corrupt-final-poll",
+  "family": "any",
+  "broken": "v4.29.0",
+  "fixed": "v4.30.0",
+  "bug": "Last Session lost its values when the final poll was corrupt",
+  "signs": []
+ },
+ {
+  "id": "replug-behind-silent-api",
+  "family": "reve",
+  "broken": "v4.29.0",
+  "fixed": "v4.30.0",
+  "bug": "A new charge was stopped on the previous charge's energy",
+  "signs": []
+ },
+ {
+  "id": "app-schedule-late",
+  "family": "reve",
+  "broken": "v4.29.0",
+  "fixed": "v4.30.0",
+  "bug": "Schedules changed in the app were delayed by every command",
+  "signs": []
+ },
+ {
+  "id": "later-schedule-reason",
+  "family": "reve",
+  "broken": "v4.29.0",
+  "fixed": "v4.30.0",
+  "bug": "Not Charging Reason ignored the schedules after the second",
+  "signs": []
+ },
+ {
+  "id": "soc-offset-behind-silent-api",
+  "family": "reve",
+  "broken": "v4.30.0",
+  "fixed": "v4.31.0",
+  "bug": "Initial SOC was offset while only the status page answered",
+  "signs": []
+ },
+ {
+  "id": "soc-drops-without-energy",
+  "family": "reve",
+  "broken": "v4.30.0",
+  "fixed": "v4.31.0",
+  "bug": "SOC Percent fell to Initial SOC when session energy was not reported",
+  "signs": []
+ },
+ {
+  "id": "off-limit-lost-at-reload",
+  "family": "reve",
+  "broken": "v4.30.0",
+  "fixed": "v4.31.0",
+  "bug": "A limit value set while the limit was off was lost at a reload",
+  "signs": []
+ },
+ {
+  "id": "poll-under-way-restores-old",
+  "family": "reve",
+  "broken": "v4.30.0",
+  "fixed": "v4.31.0",
+  "bug": "A poll under way brought back the previous limit or released a Stop",
+  "signs": []
+ },
+ {
+  "id": "schedule-change-after-unload",
+  "family": "reve",
+  "broken": "v4.30.0",
+  "fixed": "v4.31.0",
+  "bug": "A waiting schedule change was sent after the integration stopped",
+  "signs": []
+ },
+ {
+  "id": "reset-counter-returns",
+  "family": "any",
+  "broken": "v4.30.0",
+  "fixed": "v4.31.0",
+  "bug": "A counter returned to its old value after a reset and a crash",
+  "signs": []
+ },
+ {
+  "id": "controls-not-obeyed",
+  "family": "legacy",
+  "broken": "v4.31.0",
+  "fixed": "v4.31.1",
+  "bug": "Controls were sent in a form 1.x does not accept",
+  "signs": []
+ },
+ {
+  "id": "edited-limit-lost-in-crash",
+  "family": "reve",
+  "broken": "v4.31.0",
+  "fixed": "v4.31.1",
+  "bug": "An edited limit was lost in an abrupt restart",
+  "signs": []
+ },
+ {
+  "id": "not-recognized-when-silent-at-start",
+  "family": "legacy",
+  "broken": "v4.31.1",
+  "fixed": "v4.32.0",
+  "bug": "1.x was not recognized when it was silent at startup",
+  "signs": []
+ },
+ {
+  "id": "stop-not-shown",
+  "family": "legacy",
+  "broken": "v4.31.1",
+  "fixed": "v4.32.0",
+  "bug": "Stop, schedule and limit switches did not show the charger's state",
+  "signs": []
+ },
+ {
+  "id": "schedules-missing",
+  "family": "legacy",
+  "broken": "v4.31.1",
+  "fixed": "v4.32.0",
+  "bug": "Schedules could not be read or changed",
+  "signs": []
+ },
+ {
+  "id": "energy-limit-1000",
+  "family": "legacy",
+  "broken": "v4.31.1",
+  "fixed": "v4.32.0",
+  "bug": "An energy limit was sent 1000 times too large",
+  "signs": []
+ },
+ {
+  "id": "car-lost-during-stop",
+  "family": "legacy",
+  "broken": "v4.31.1",
+  "fixed": "v4.32.0",
+  "bug": "Stop and Resume reported the car leaving and coming back",
+  "signs": []
+ },
+ {
+  "id": "ground-reversed",
+  "family": "legacy",
+  "broken": "v4.31.1",
+  "fixed": "v4.32.0",
+  "bug": "Ground Protection was shown and set the wrong way round",
+  "signs": []
+ },
+ {
+  "id": "tariffs-wrong",
+  "family": "legacy",
+  "broken": "v4.31.1",
+  "fixed": "v4.32.0",
+  "bug": "Tariff sensors showed the wrong prices",
+  "signs": []
+ },
+ {
+  "id": "leakage-100",
+  "family": "classic",
+  "broken": "v4.32.0",
+  "fixed": "v4.32.1",
+  "bug": "Leakage Current was shown 100 times too high",
+  "signs": []
+ },
+ {
+  "id": "commands-out-of-order",
+  "family": "any",
+  "broken": "v4.32.1",
+  "fixed": "v4.33.0",
+  "bug": "Commands could run in a different order than they were given",
+  "signs": []
+ },
+ {
+  "id": "lost-reply-not-checked",
+  "family": "any",
+  "broken": "v4.32.1",
+  "fixed": "v4.33.0",
+  "bug": "A command whose reply was lost was not checked",
+  "signs": []
+ },
+ {
+  "id": "meters-zero-after-brief-cuts",
+  "family": "any",
+  "broken": "v4.32.1",
+  "fixed": "v4.33.0",
+  "bug": "Energy totals dropped to zero after brief power cuts",
+  "signs": []
+ },
+ {
+  "id": "number-jumps-back",
+  "family": "any",
+  "broken": "v4.32.1",
+  "fixed": "v4.33.0",
+  "bug": "A number control jumped back after a change",
+  "signs": []
+ },
+ {
+  "id": "stopped-again-after-resume",
+  "family": "any",
+  "broken": "v4.32.1",
+  "fixed": "v4.33.0",
+  "bug": "The SOC limit stopped a charge again after it was resumed",
+  "signs": []
+ },
+ {
+  "id": "limit-misses-next-charge",
+  "family": "any",
+  "broken": "v4.32.1",
+  "fixed": "v4.33.0",
+  "bug": "The SOC limit missed the next charge after an unplug",
+  "signs": []
+ },
+ {
+  "id": "disable-all-after-restart",
+  "family": "classic",
+  "broken": "v4.32.1",
+  "fixed": "v4.33.0",
+  "bug": "A restart with Disable all limits on turned the SOC limit off",
+  "signs": []
+ },
+ {
+  "id": "stop-without-event",
+  "family": "any",
+  "broken": "v4.32.1",
+  "fixed": "v4.33.0",
+  "bug": "A SOC stop went without its event when the reply was lost",
+  "signs": []
+ },
+ {
+  "id": "charger-restart-resets-soc",
+  "family": "any",
+  "broken": "v4.32.1",
+  "fixed": "v4.33.0",
+  "bug": "A charger restart sent SOC back to Initial SOC",
+  "signs": []
+ },
+ {
+  "id": "typed-soc-blocks-sensor",
+  "family": "any",
+  "broken": "v4.32.1",
+  "fixed": "v4.33.0",
+  "bug": "A value typed before the plug-in kept the car sensor from being read",
+  "signs": []
+ },
+ {
+  "id": "window-closed-reads-complete",
+  "family": "reve",
+  "broken": "v4.32.1",
+  "fixed": "v4.33.0",
+  "bug": "A window that closed during a charge read Charge Complete",
+  "signs": []
+ },
+ {
+  "id": "unseen-plug-in-overcharges",
+  "family": "reve",
+  "broken": "v4.32.1",
+  "fixed": "v4.33.0",
+  "bug": "A charge plugged in unseen could run past the target",
+  "signs": []
+ },
+ {
+  "id": "stop-and-one-undo-each-other",
+  "family": "reve",
+  "broken": "v4.32.1",
+  "fixed": "v4.33.0",
+  "bug": "Stop Charging and One Charge undid each other",
+  "signs": []
+ },
+ {
+  "id": "stop-gone-without-schedules",
+  "family": "reve",
+  "broken": "v4.32.1",
+  "fixed": "v4.33.0",
+  "bug": "Stop Charging was unavailable when the schedules could not be read",
+  "signs": []
+ },
+ {
+  "id": "reached-but-still-charging",
+  "family": "any",
+  "broken": "v4.32.1",
+  "fixed": "v4.33.0",
+  "bug": "The target was reported as reached while the car kept charging",
+  "signs": []
+ },
+ {
+  "id": "limit-value-switches-limit",
+  "family": "reve",
+  "broken": "v4.32.1",
+  "fixed": "v4.33.0",
+  "bug": "A limit value switched the limit on or off",
+  "signs": []
+ },
+ {
+  "id": "manual-mode-wrong",
+  "family": "reve",
+  "broken": "v4.32.1",
+  "fixed": "v4.33.0",
+  "bug": "Manual Mode was wrong after a restart or a replug",
+  "signs": []
+ },
+ {
+  "id": "fault-as-charging",
+  "family": "legacy",
+  "broken": "v4.32.1",
+  "fixed": "v4.33.0",
+  "bug": "A charger fault could appear as Charging",
+  "signs": []
+ },
+ {
+  "id": "stalls-after-reconnect",
+  "family": "legacy",
+  "broken": "v4.32.1",
+  "fixed": "v4.33.0",
+  "bug": "Readings stalled after the charger reconnected",
+  "signs": []
+ },
+ {
+  "id": "cost-statistics-unseen-replug",
+  "family": "any",
+  "broken": "v4.32.1",
+  "fixed": "v4.33.0",
+  "bug": "Session Cost statistics joined two sessions after an unseen replug",
+  "signs": []
+ },
+ {
+  "id": "offline-polled-too-often",
+  "family": "any",
+  "broken": "v4.32.1",
+  "fixed": "v4.33.0",
+  "bug": "A charger off since startup was polled every 30 s",
+  "signs": []
+ },
+ {
+  "id": "bad-schedule-time-stalls",
+  "family": "classic",
+  "broken": "v4.32.1",
+  "fixed": "v4.33.0",
+  "bug": "An out-of-range schedule time stalled the cost estimate",
+  "signs": []
+ },
+ {
+  "id": "cost-statistics-undercount",
+  "family": "any",
+  "broken": "v4.34.0",
+  "fixed": "v4.34.1",
+  "bug": "Session Cost missed a new charge that began while Home Assistant was off",
+  "signs": []
+ },
+ {
+  "id": "soc-limit-on-after-disable-all",
+  "family": "classic",
+  "broken": "v4.34.0",
+  "fixed": "v4.34.1",
+  "bug": "The SOC limit stayed on after a quick toggle of Disable all limits",
+  "signs": []
+ },
+ {
+  "id": "stop-on-at-startup-1.33",
+  "family": "legacy",
+  "broken": "v4.34.0",
+  "fixed": "v4.34.1",
+  "bug": "Stop Charging showed on during a charge at startup on 1.33",
+  "signs": []
+ },
+ {
+  "id": "unseen-replug-keeps-soc",
+  "family": "reve",
+  "broken": "v4.34.0",
+  "fixed": "v4.34.1",
+  "bug": "A replug nobody saw kept the previous charge's Initial SOC",
+  "signs": []
+ },
+ {
+  "id": "unseen-replug-keeps-manual-mode",
+  "family": "reve",
+  "broken": "v4.34.0",
+  "fixed": "v4.34.1",
+  "bug": "A replug nobody saw kept Manual Mode on",
+  "signs": []
+ },
+ {
+  "id": "release-restores-one-charge",
+  "family": "reve",
+  "broken": "v4.34.0",
+  "fixed": "v4.34.1",
+  "bug": "Releasing Stop restored a One Charge cancelled in the app",
+  "signs": []
+ },
+ {
+  "id": "limit-reads-zero",
+  "family": "reve",
+  "broken": "v4.34.0",
+  "fixed": "v4.34.1",
+  "bug": "A limit that is off showed 0 after a failed detailed reading",
+  "signs": []
+ },
+ {
+  "id": "last-session-voltage-stale",
+  "family": "reve",
+  "broken": "v4.34.0",
+  "fixed": "v4.34.1",
+  "bug": "Last Session voltages showed an older charge",
+  "signs": []
+ },
+ {
+  "id": "last-session-unknown",
+  "family": "reve",
+  "broken": "v4.34.0",
+  "fixed": "v4.34.1",
+  "bug": "Last Session became unknown when a charge ended behind a silent interface",
+  "signs": []
+ },
+ {
+  "id": "auto-2-unknown",
+  "family": "legacy",
+  "broken": "v4.34.1",
+  "fixed": null,
+  "bug": "Adaptive Charging showed Unknown in Auto 2",
+  "signs": []
+ },
+ {
+  "id": "window-end-ignored",
+  "family": "any",
+  "broken": "v4.34.1",
+  "fixed": null,
+  "bug": "The finish time and cost ignored the end of the schedule",
+  "signs": []
+ },
+ {
+  "id": "stop-forgotten-at-reload",
+  "family": "any",
+  "broken": "v4.34.1",
+  "fixed": null,
+  "bug": "The SOC limit forgot its stop when Home Assistant reloaded seconds later",
+  "signs": []
+ }
+]

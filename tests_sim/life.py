@@ -1,0 +1,768 @@
+"""One life: a list of plain steps, and the rules that must hold at every moment.
+
+A life is JSON, so it can be stored, shortened, run against an old release or
+compared between two versions. A step that makes no sense at its moment (pull a
+plug that is not in) is skipped, so any part of a life is a life again.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+import json
+import random
+from collections import Counter
+from datetime import datetime
+from itertools import pairwise
+from typing import Any
+
+from .chargers import CHARGING, COMPLETE, CONNECTED, ERROR, FAMILIES, STANDBY, Charger
+from .world import CAR_SENSOR, HOST, Clock, World, run_world
+
+# A charger that has been well for this long must be shown exactly as it is.
+SETTLE = 330.0
+# REVE's schedules and tariffs are read every five minutes, not on every poll.
+SLOW_SETTLE = 700.0
+# Home Assistant writes its restore data every 15 minutes; a crash loses the rest.
+SAVED = 960.0
+CHUNK = 20.0
+STATE_NAMES = {
+    STANDBY: ("Standby",), CONNECTED: ("Connected",), CHARGING: ("Charging",),
+    COMPLETE: ("Charge Complete",), ERROR: ("Error",),
+}
+REASONS = {
+    1: "Stopped by User", 2: "Energy Limit Reached", 3: "Time Limit Reached",
+    5: "Waiting for Schedule",
+}
+# Kept by Home Assistant itself, so an unreachable charger does not hide them.
+ALWAYS_SHOWN = (
+    "connection_quality", "last_session", "initial_soc", "target_soc", "battery_capacity",
+    "soc_correction", "follow_ha_time_zone", "limit_soc_enabled", "force_refresh",
+    "last_charging",
+)
+OUTAGE_LOGS = ("Error fetching", "did not answer during setup", "Timeout fetching")
+
+
+def number(text: Any) -> float | None:
+    try:
+        return float(text)
+    except (TypeError, ValueError):
+        return None
+
+
+def near(text: Any, truth: float, tolerance: float) -> bool:
+    value = number(text)
+    return value is not None and abs(value - truth) <= tolerance
+
+
+class Meter:
+    """The long-term statistic the Home Assistant recorder keeps for one entity."""
+
+    def __init__(self, value: float, reset: Any, resets_by_marker: bool) -> None:
+        self.last, self.reset, self.by_marker, self.sum = value, reset, resets_by_marker, 0.0
+
+    def add(self, value: float, reset: Any) -> None:
+        if self.by_marker:
+            new_cycle = reset is not None and reset != self.reset
+        else:
+            new_cycle = value < 0.9 * self.last
+        self.sum += value if new_cycle else value - self.last
+        self.last, self.reset = value, reset
+
+
+class Life:
+    """Runs the steps of one life and collects every broken rule."""
+
+    def __init__(self, world: World, plan: dict[str, Any]) -> None:
+        self.world, self.plan = world, plan
+        self.charger: Charger = world.charger
+        self.clock: Clock = world.clock
+        self.failures: list[dict[str, Any]] = []
+        self.trace: list[list[Any]] = []
+        self.at = -1
+        self.snapshots: list[dict[str, Any]] = []
+        # What the person asked for.
+        self.target, self.limit_on, self.typed_soc = 80.0, False, None
+        self.wanted: dict[str, Any] = {}
+        # What the SOC limit has done during this plug-in.
+        self.stopped_at: float | None = None
+        self.resumed = False
+        self.over = 0
+        self.soc_known = False
+        # When something last kept Home Assistant from seeing the charger.
+        self.trouble = self.clock.monotonic()
+        self.dark_since: float | None = None
+        self.dark_checked = False
+        self.last_store_change = self.clock.monotonic()
+        self.seen_writes = self.seen_changes = 0
+        self.missing: set[str] | None = None
+        # Whether Home Assistant was watching when the last charge ended.
+        self.finish_at, self.finish_seen, self.seen_transitions = 0.0, False, 0
+        self.event_mark: tuple[float, int, int] | None = None
+        self.meters: dict[str, Meter] = {}
+        # Truth for the statistics, and the money spent after the last look at a session.
+        self.meter_start: dict[str, float] | None = None
+        self.seen_cost = self.unseen_cost = 0.0
+
+    # -- notes
+
+    def say(self, *what: Any) -> None:
+        self.trace.append([self.clock.minutes, *what])
+
+    def fail(self, kind: str, *detail: Any) -> None:
+        self.failures.append({
+            "kind": kind, "minute": self.clock.minutes, "step": self.at, "detail": list(detail),
+        })
+        self.say("FAIL", kind, *detail)
+
+    # -- the world as it is
+
+    @property
+    def visible(self) -> bool:
+        charger = self.charger
+        return (
+            self.world.loaded and charger.power and charger.net and charger.damage is None
+            and getattr(charger, "graphql", True) and charger.latency < 2
+            and not charger.zero_meters and not charger.lost_replies
+        )
+
+    def settled(self, seconds: float = SETTLE) -> bool:
+        return self.visible and self.clock.monotonic() - self.trouble >= seconds
+
+    # -- time
+
+    async def run(self, seconds: float) -> None:
+        end = self.clock.monotonic() + seconds
+        while self.clock.monotonic() < end - 1e-6:
+            await self.world.sleep(min(CHUNK, end - self.clock.monotonic()))
+            self.car_moves()
+            self.observe()
+
+    def car_moves(self) -> None:
+        if self.plan["car"] == "live" and self.world.car_reading is not None:
+            self.world.car_reading = round(self.charger.soc, 1)
+        self.world.publish_car()
+
+    def observe(self) -> None:
+        now = self.clock.monotonic()
+        if self.visible:
+            self.dark_from = now
+        else:
+            self.trouble = now
+        self.watch_finish(now)
+        self.watch_writes(by_person=False)
+        self.watch_overcharge()
+        self.watch_statistics()
+        self.watch_darkness(now)
+
+    # -- rules that hold at every moment
+
+    def watch_writes(self, *, by_person: bool) -> None:
+        """Only the SOC limit may act without a person, and only for a reason."""
+        writes = self.charger.writes[self.seen_writes:]
+        self.seen_writes = len(self.charger.writes)
+        if by_person:
+            return
+        for _when, key, value in writes:
+            stop = (key, value) in (("evseEnabled", 1), ("chargingCommand", 2)) or (
+                key == "limitsStatus" and int(value) & 512
+            )
+            if stop:
+                self.watch_limit_stop()
+            else:
+                self.fail("uninvited command", key, value)
+
+    def watch_limit_stop(self) -> None:
+        soc = round(self.charger.soc, 2)
+        self.say("the SOC limit stopped the charge at", soc)
+        if not self.limit_on:
+            self.fail("stopped with the SOC limit off", soc)
+        elif self.soc_known and soc < self.target - 1.2:
+            self.fail("stopped before the target", soc, self.target)
+        elif self.stopped_at is not None and self.resumed and self.target <= self.stopped_at:
+            self.fail("stopped again after a resume", soc, self.target)
+        self.stopped_at, self.resumed = self.target, False
+        self.wanted.pop("stop_charging", None)
+        self.wanted.pop("one_charge", None)
+
+    def watch_finish(self, now: float) -> None:
+        for _when, old, _new in self.charger.transitions[self.seen_transitions:]:
+            if old == CHARGING:
+                self.finish_at, self.finish_seen = now, self.settled(90)
+        self.seen_transitions = len(self.charger.transitions)
+        if not self.visible and now - self.finish_at < 90:
+            self.finish_seen = False
+
+    def watch_overcharge(self) -> None:
+        charger = self.charger
+        late = (
+            self.limit_on and self.soc_known and self.settled(240) and charger.charging
+            and charger.soc > self.target + 2
+            and not (self.resumed or charger.main.get("suspendLimits"))
+        )
+        self.over = self.over + 1 if late else 0
+        if self.over == 12:
+            self.fail("charged past the target", round(charger.soc, 2), self.target)
+
+    def watch_statistics(self) -> None:
+        changes = self.world.changes[self.seen_changes:]
+        self.seen_changes = len(self.world.changes)
+        for _when, entity_id, state in changes:
+            kind = state and state.attributes.get("state_class")
+            value = state and number(state.state)
+            if kind not in ("total", "total_increasing") or value is None:
+                continue
+            name = entity_id.split("_charger_", 1)[1]
+            reset = state.attributes.get("last_reset")
+            if name in self.meters:
+                self.meters[name].add(value, reset)
+            else:
+                self.meters[name] = Meter(value, reset, kind == "total")
+        if self.settled(90):
+            self.watch_swapped_car()
+            if self.charger.plugged:
+                self.seen_cost, self.seen_seconds = self.charger.cost, self.charger.seconds
+
+    def session_ends(self) -> None:
+        seen_cost, self.seen_cost = self.seen_cost, 0.0
+        self.unseen_cost += max(0.0, self.charger.cost - seen_cost)
+        if not self.settled(90) and self.last_seen is None:
+            gap_from = self.trouble if self.visible else self.dark_from
+            self.last_seen = (gap_from, self.seen_seconds, seen_cost)
+
+    def watch_swapped_car(self) -> None:
+        """Accept the one swap Home Assistant cannot notice.
+
+        A car swapped while Home Assistant was blind shows only as a session
+        clock or meter that went back. When both already passed the old values,
+        REVE's clock still tells (it is known to run on through a pause, and is
+        compared after five blind minutes); on Eveus firmware nobody has recorded
+        whether it does, so the integration keeps the old car there.
+        """
+        if self.unseen_start:
+            # Session Cost documents this: a charge that began unseen counts in
+            # full only when the session clock shows it.
+            if self.charger.seconds + 90 >= self.unseen_start["seconds"]:
+                self.unseen_cost += self.unseen_start["cost"]
+            self.unseen_start = None
+        if self.last_seen is None:
+            return
+        (since, seconds, cost), self.last_seen = self.last_seen, None
+        charger = self.charger
+        long_gap = self.clock.monotonic() - since > 600
+        if charger.plugged and charger.seconds + 90 >= seconds and not (
+            charger.family == "reve" and long_gap
+        ):
+            self.soc_known = False
+            self.unseen_cost += cost
+
+    dark_from = seen_seconds = 0.0
+    last_seen: tuple[float, float, float] | None = None
+    unseen_start: dict[str, float] | None = None
+
+    def watch_darkness(self, now: float) -> None:
+        """Old readings must not pose as current ones while the charger is silent."""
+        charger = self.charger
+        dark = self.world.loaded and not (charger.power and charger.net)
+        if not dark:
+            self.dark_since, self.dark_checked = None, False
+            return
+        self.dark_since = self.dark_since or now
+        if now - self.dark_since < 900 or self.dark_checked:
+            return
+        self.dark_checked = True
+        shown = [
+            name for name, state in self.world.entities().items()
+            if state.state != "unavailable" and not name.startswith(ALWAYS_SHOWN)
+        ]
+        if shown:
+            self.fail("shown while the charger is silent", sorted(shown))
+
+    # -- the steps
+
+    async def do_wait(self, seconds: float) -> None:
+        await self.run(seconds)
+
+    async def do_plug(self, soc: float) -> None:
+        if self.charger.plugged:
+            return
+        if not self.settled(90) and self.charger.sessions:
+            self.unseen_start = self.charger.sessions[-1]
+        self.charger.plug(soc)
+        self.new_plug_in()
+        if self.world.car_reading is not None:
+            self.world.car_reading = float(soc)
+        self.soc_known = self.world.car_reading is not None
+        self.world.publish_car()
+        self.say("plug", soc)
+
+    async def do_unplug(self) -> None:
+        if not self.charger.plugged:
+            return
+        self.charger.tick()
+        self.session_ends()
+        self.say("unplug", round(self.charger.energy, 2))
+        self.charger.unplug()
+        self.new_plug_in()
+        self.soc_known = False
+
+    def new_plug_in(self) -> None:
+        self.stopped_at, self.resumed = None, False
+        # What the charger itself forgets with the car.
+        self.wanted.pop("one_charge", None)
+        if self.charger.family == "reve":
+            for name in list(self.wanted):
+                if name.startswith(("limit_", "stop_charging")):
+                    self.wanted.pop(name)
+
+    async def do_car_ready(self, ready: bool) -> None:
+        self.charger.app_command("car_ready", ready)
+
+    async def do_car_sensor(self, works: bool) -> None:
+        """The car's own sensor goes away, as cars that fall asleep do."""
+        if self.plan["car"] == "none":
+            return
+        self.world.car_reading = round(self.charger.soc, 1) if works else None
+        self.world.publish_car()
+
+    async def do_fault(self, code: int) -> None:
+        self.charger.app_command("fault", code)
+
+    async def do_app(self, name: str, value: Any) -> None:
+        """A change made at the charger or in its own app."""
+        if name in ("schedule", "night_rate"):
+            if self.charger.family == "legacy":
+                return
+            value = self.around_now(value)
+            if self.charger.family == "reve":
+                self.slow_until = self.clock.monotonic() + SLOW_SETTLE
+        if name == "stop" and not value:
+            self.resumed = True
+        if name in ("stop", "one"):
+            self.wanted.pop("stop_charging", None)
+            self.wanted.pop("one_charge", None)
+        self.wanted.pop({"current": "charging_current", "schedule": "schedule_1_enabled"}.get(name), None)
+        self.charger.app_command(name, value)
+        self.say("app", name, value)
+
+    def around_now(self, value: list | None) -> tuple | None:
+        """Turn [minutes from now, length, ...] into the charger's clock."""
+        if value is None:
+            return None
+        start = int(self.charger.minute + value[0]) % 1440
+        return (start, (start + value[1]) % 1440, *value[2:])
+
+    async def do_ha(self, name: str, value: Any = None) -> None:
+        """A control used in Home Assistant."""
+        await self.do_together([[name, value]])
+
+    async def do_together(self, commands: list) -> None:
+        """Commands given one right after another, before the first is done."""
+        if not self.world.loaded:
+            return
+        if not self.charger.obeys_stop:
+            stops = ("stop_charging", "one_charge", "limit_soc_enabled")
+            commands = [command for command in commands if command[0] not in stops]
+        self.watch_writes(by_person=False)
+        calls = []
+        for name, value in commands:
+            calls.append(asyncio.ensure_future(self.world.call(name, value)))
+            await asyncio.sleep(0.05)
+        answers = await asyncio.gather(*calls)
+        self.charger.tick()
+        self.watch_writes(by_person=True)
+        for (name, value), refusal in zip(commands, answers, strict=True):
+            self.say("HA", name, value, refusal and refusal[:90])
+            self.asked(name, value, refusal)
+
+    def asked(self, name: str, value: Any, refusal: str | None) -> None:
+        if name == "stop_charging" and not value:
+            # Even a release whose reply was lost may have reached the charger.
+            self.resumed = True
+        if refusal:
+            self.wanted.pop(name, None)
+            return
+        if name == "target_soc":
+            self.target = float(value)
+        elif name == "initial_soc":
+            self.typed_soc, self.soc_known = value, abs(value - self.charger.soc) < 0.5
+        elif name == "limit_soc_enabled":
+            if bool(value) != self.limit_on:
+                self.stopped_at, self.resumed = None, False
+            self.limit_on = bool(value)
+        elif name == "limit_disable_all":
+            if value:
+                self.limit_on = False
+                for other in list(self.wanted):
+                    if other.startswith("limit_"):
+                        self.wanted.pop(other)
+        else:
+            if name == "stop_charging":
+                self.wanted.pop("one_charge", None)
+            self.wanted[name] = value
+            return
+        self.last_store_change = self.clock.monotonic()
+
+    async def do_net(self, works: bool) -> None:
+        self.charger.tick()
+        self.charger.net = works
+        self.note_trouble("net", works)
+
+    async def do_power(self, works: bool) -> None:
+        charger = self.charger
+        if works and not charger.power:
+            charger.power_on()
+            # The charger starts a new session, and with it a new plug-in.
+            self.new_plug_in()
+            if self.plan["car"] != "live":
+                self.soc_known = self.soc_known and self.plan["car"] == "none"
+        elif not works and charger.power:
+            charger.tick()
+            if charger.plugged:
+                self.session_ends()
+            charger.power_off()
+            self.wanted.pop("one_charge", None)
+        self.note_trouble("power", works)
+
+    async def do_graphql(self, works: bool) -> None:
+        if self.charger.family == "reve":
+            self.charger.graphql = works
+            self.note_trouble("graphql", works)
+
+    async def do_damage(self, kind: str | None, share: float = 1.0) -> None:
+        self.charger.damage = (kind, share) if kind else None
+        self.note_trouble("damage", kind)
+
+    async def do_latency(self, seconds: float) -> None:
+        self.charger.latency = seconds
+        self.note_trouble("latency", seconds)
+
+    async def do_lose_replies(self, count: int) -> None:
+        self.charger.lost_replies = count
+        self.note_trouble("lost replies", count)
+
+    async def do_zero_meters(self, count: int) -> None:
+        self.charger.zero_meters = count
+        self.note_trouble("zero meters", count)
+
+    def note_trouble(self, *what: Any) -> None:
+        self.trouble = self.clock.monotonic()
+        self.say(*what)
+
+    async def do_ha_down(self, crash: bool = False) -> None:
+        if self.world.hass is None:
+            return
+        self.observe()
+        if crash and self.clock.monotonic() - self.last_store_change < SAVED:
+            await self.run(SAVED)
+        self.note_trouble("Home Assistant crashes" if crash else "Home Assistant stops")
+        await self.world.stop(crash=crash)
+
+    async def do_ha_up(self) -> None:
+        if self.world.hass is None:
+            self.note_trouble("Home Assistant starts")
+            await self.world.start()
+
+    async def do_reload(self) -> None:
+        if self.world.loaded:
+            self.note_trouble("reload")
+            await self.world.reload()
+
+    # -- the full comparison with the charger
+
+    slow_until = 0.0
+
+    async def do_check(self) -> None:
+        if self.world.loaded and self.charger.zero_meters:
+            await self.run(400)
+        if not self.visible:
+            return
+        await self.run(max(0.0, self.slow_until - self.clock.monotonic()))
+        await self.run(max(0.0, SETTLE - (self.clock.monotonic() - self.trouble)))
+        # The last change needs one idle poll to show, whoever made it.
+        await self.run(130)
+        for _ in range(5):
+            changes = self.charger.transitions
+            if changes and self.clock.monotonic() - changes[-1][0] < 130:
+                await self.run(130)
+        if not self.settled():
+            return
+        entities = self.world.entities()
+        self.check_state(entities)
+        self.check_session(entities)
+        self.check_controls(entities)
+        self.check_battery(entities)
+        self.check_meters(entities)
+        self.check_events()
+        self.check_presence(entities)
+        self.snapshots.append(self.snapshot(entities))
+        await self.check_quiet()
+
+    def show(self, entities: dict, name: str, truth: Any, tolerance: float | None = None) -> None:
+        state = entities.get(name)
+        if state is None:
+            return
+        shown = state.state
+        if tolerance is not None:
+            right = near(shown, truth, tolerance)
+        elif isinstance(truth, bool):
+            right = shown == ("on" if truth else "off")
+        else:
+            right = shown in truth
+        if not right:
+            self.fail(f"wrong {name}", shown, truth)
+
+    def check_state(self, entities: dict) -> None:
+        charger = self.charger
+        names = STATE_NAMES[charger.state]
+        if charger.family == "legacy" and (charger.stop or charger.state == COMPLETE):
+            names = ("Standby", "Connected", "Charge Complete", "Paused")
+        self.show(entities, "state", names)
+        self.show(entities, "session_active", charger.charging)
+        if not (charger.family == "legacy" and charger.stop):
+            self.show(entities, "car_connected", charger.plugged)
+        reason = self.true_reason()
+        if reason:
+            self.show(entities, "not_charging_reason", (reason,))
+
+    def true_reason(self) -> str | None:
+        charger = self.charger
+        if charger.family == "legacy" or charger.fault:
+            return None
+        if charger.charging:
+            return "Charging"
+        if not charger.plugged:
+            return "Cable Not Connected"
+        if charger.stop:
+            return None if charger.full else REASONS[1]
+        if charger.substate == 0:
+            return "Charge Complete" if charger.state == COMPLETE else "Waiting for Car"
+        if charger.full or charger.family == "reve" and charger.limit:
+            return None
+        return "Waiting for Schedule" if charger.substate == 9 else REASONS.get(charger.substate)
+
+    def check_session(self, entities: dict) -> None:
+        charger = self.charger
+        if charger.plugged:
+            self.show(entities, "session_energy", charger.energy, 0.35)
+            self.show(entities, "session_cost", charger.cost, 1.7)
+        elif self.finish_seen and charger.sessions[-1]["energy"] > 0.2:
+            last = charger.sessions[-1]
+            self.show(entities, "last_session_energy", last["energy"], 0.13)
+            self.show(entities, "last_session_cost", last["cost"], 0.7)
+            self.show(entities, "last_session_duration", last["seconds"], 95)
+        records = getattr(charger, "records", None)
+        if records:
+            self.show(entities, "last_session_min_voltage", records[-1]["minVoltageA"], 0.01)
+            self.show(entities, "last_session_max_voltage", records[-1]["maxVoltageA"], 0.01)
+
+    def check_controls(self, entities: dict) -> None:
+        for name, truth in self.charger.controls().items():
+            state = entities.get(name)
+            if state is None or state.state == "unavailable":
+                continue
+            if isinstance(truth, bool):
+                self.show(entities, name, truth)
+            elif not name.startswith("limit_") or truth:
+                self.show(entities, name, truth, 0.06)
+        truths = self.charger.controls()
+        for name, value in self.wanted.items():
+            if name in truths and not self.same(truths[name], value):
+                self.fail("command undone", name, value, truths[name])
+        self.show(entities, "target_soc", self.target, 0.0)
+        self.show(entities, "limit_soc_enabled", self.limit_on)
+
+    @staticmethod
+    def same(truth: Any, value: Any) -> bool:
+        if isinstance(truth, bool):
+            return truth == bool(value)
+        return near(value, truth, 0.06)
+
+    def check_battery(self, entities: dict) -> None:
+        charger = self.charger
+        if not (self.soc_known and charger.charging and charger.energy > 0.2):
+            return
+        self.show(entities, "soc_percent", charger.soc, 1.6)
+        if charger.soc < self.target - 3 and not self.may_be_cut_short():
+            truth = self.forecast()
+            if truth is None:
+                return
+            seconds, cost = truth
+            finish = entities.get("charging_finish_time")
+            if finish is None or finish.state in ("unknown", "unavailable"):
+                self.fail("no finish time", finish and finish.state)
+            else:
+                shown = datetime.fromisoformat(finish.state).timestamp() - self.clock.time()
+                if abs(shown - seconds) > max(900, 0.08 * seconds):
+                    self.fail("wrong charging_finish_time", round(shown), round(seconds))
+            self.show(entities, "cost_to_target_soc", cost, max(3.0, 0.08 * cost))
+
+    def may_be_cut_short(self) -> bool:
+        charger = self.charger
+        controls = charger.controls()
+        return bool(
+            controls.get("limit_energy_enabled") or controls.get("limit_time_enabled") or charger.one
+            or getattr(charger, "manual", False)
+        )
+
+    def forecast(self) -> tuple[float, float] | None:
+        """Let a copy of the charger run on alone until the target."""
+        clock = Clock(self.clock.start)
+        clock.offset = begin = self.clock.offset
+        twin = copy.copy(self.charger)
+        twin.clock, twin.transitions = clock, []
+        cost = twin.cost
+        while twin.soc < self.target:
+            clock.offset += 60
+            twin.tick()
+            if clock.offset - begin > 5 * 86400:
+                return None
+        return clock.offset - begin, twin.cost - cost
+
+    def check_meters(self, entities: dict) -> None:
+        charger = self.charger
+        for index, letter in enumerate("ab"):
+            self.show(entities, f"counter_{letter}_energy", charger.meters[index], 0.35)
+            self.show(entities, f"counter_{letter}_cost", charger.meter_costs[index], 1.7)
+        self.show(entities, "total_energy", charger.total, 0.35)
+        spent = charger.spent
+        now = {name: meter.sum for name, meter in self.meters.items()}
+        if self.meter_start is None:
+            self.meter_start = {"energy": charger.total, "cost": spent, **now}
+            self.unseen_cost = 0.0
+            return
+        start = self.meter_start
+        energy, cost = charger.total - start["energy"], spent - start["cost"]
+        for name in ("total_energy", "counter_a_energy", "counter_b_energy"):
+            if name in start and name in now:
+                self.statistic(name, now[name] - start[name], energy, 0.7, 0.0)
+        for name in ("counter_a_cost", "counter_b_cost"):
+            if name in start and name in now:
+                self.statistic(name, now[name] - start[name], cost, 3.5, 0.0)
+        if "session_cost" in start:
+            self.statistic(
+                "session_cost", now["session_cost"] - start["session_cost"], cost, 3.5,
+                self.unseen_cost,
+            )
+
+    def statistic(self, name: str, shown: float, truth: float, tolerance: float, slack: float) -> None:
+        tolerance += 0.02 * abs(truth)
+        if not truth - tolerance - slack <= shown <= truth + tolerance:
+            self.fail(f"wrong statistics of {name}", round(shown, 2), round(truth, 2))
+            self.meter_start = None
+
+    def check_events(self) -> None:
+        """Between two undisturbed checks every change of state is announced once."""
+        now = self.clock.monotonic()
+        mark = (now, len(self.charger.transitions), len(self.world.events))
+        before, self.event_mark = self.event_mark, mark
+        if before is None or self.trouble > before[0] or self.charger.family == "legacy":
+            return
+        changes = self.charger.transitions[before[1]:mark[1]]
+        moments = [when for when, _old, _new in changes] + [now]
+        too_quick = any(later - earlier < 90 for earlier, later in pairwise(moments))
+        if too_quick or any(ERROR in change[1:] for change in changes):
+            return
+        expected = {
+            "car_connected": sum(old == STANDBY for _when, old, _new in changes),
+            "car_disconnected": sum(new == STANDBY for _when, _old, new in changes),
+            "charging_started": sum(new == CHARGING for _when, _old, new in changes),
+            "charging_finished": sum(old == CHARGING for _when, old, _new in changes),
+        }
+        heard = Counter(name for _when, name, _data in self.world.events[before[2]:])
+        for name, count in expected.items():
+            if heard[name] != count:
+                self.fail(f"event {name}", heard[name], count)
+
+    def check_presence(self, entities: dict) -> None:
+        gone = {name for name, state in entities.items() if state.state == "unavailable"}
+        if self.missing is None:
+            self.missing = gone
+        new = {
+            name for name in gone - self.missing
+            if not name.startswith(("limit_", "charging_finish_time", "session_m", "one_charge"))
+        }
+        if new:
+            self.fail("unavailable", sorted(new))
+
+    async def check_quiet(self) -> None:
+        """A charger that does nothing writes next to nothing to the recorder."""
+        if self.charger.charging:
+            return
+        before = len(self.world.changes)
+        transitions = len(self.charger.transitions)
+        await self.run(600)
+        if self.charger.charging or len(self.charger.transitions) != transitions:
+            return
+        names = Counter(entity_id for _when, entity_id, _state in self.world.changes[before:])
+        if sum(names.values()) > 14:
+            self.fail("too many recorder writes", names.most_common(4))
+        polls = [when for when, _path in self.charger.requests if when > self.clock.monotonic() - 600]
+        if len(polls) > 90:
+            self.fail("too many requests", len(polls))
+
+    def snapshot(self, entities: dict) -> dict[str, Any]:
+        return {
+            "minute": self.clock.minutes,
+            "states": {name: state.state for name, state in sorted(entities.items())},
+        }
+
+    def check_log(self) -> None:
+        for level, text in self.world.log.rows:
+            if not any(known in text for known in OUTAGE_LOGS) and (level == "ERROR" or "Error" in text):
+                self.fail("logged", text[:300])
+
+    # -- all of it
+
+    async def live(self) -> None:
+        await self.world.start()
+        await self.run(120)
+        for self.at, (name, *args) in enumerate(self.plan["steps"]):
+            await getattr(self, f"do_{name}")(*args)
+            self.charger.tick()
+        self.check_log()
+
+
+def world_options(plan: dict[str, Any]) -> dict[str, Any]:
+    data = {
+        "host": HOST, "username": "user", "password": "pass", "scheme": "http", "phases": 1,
+        "model": "16A", "soc_mode": "advanced", "initial_soc": 40.0, "target_soc": 80.0,
+        "battery_capacity": 50.0, "soc_correction": 0.0,
+    }
+    if plan["family"] == "reve":
+        data["firmware_family"] = "reve"
+    if plan["car"] != "none":
+        data["external_soc_entity"] = CAR_SENSOR
+    return {"data": data, "car": plan["car"] != "none"}
+
+
+def run_life(plan: dict[str, Any]) -> dict[str, Any]:
+    """Live one plan through. The result is plain JSON."""
+    random.seed(0)
+    lives: list[Life] = []
+    options = {"version": plan["version"]} if plan.get("version") else {}
+
+    async def scenario(world: World) -> None:
+        world.car_reading = 40.0 if plan["car"] != "none" else None
+        life = Life(world, plan)
+        lives.append(life)
+        await life.live()
+
+    error = None
+    try:
+        run_world(
+            scenario, lambda clock: FAMILIES[plan["family"]](clock, **options), **world_options(plan)
+        )
+    except Exception as err:  # noqa: BLE001 - a crash of the integration is a finding
+        error = repr(err)
+    life = lives[0]
+    if error:
+        life.fail("crashed", error[:400])
+    result = {
+        "failures": life.failures,
+        "trace": life.trace,
+        "snapshots": life.snapshots,
+        "commands": [[key, value] for _when, key, value in life.charger.writes],
+        "events": [[name, data.get("reason")] for _when, name, data in life.world.events],
+    }
+    return json.loads(json.dumps(result, default=str))
