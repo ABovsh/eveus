@@ -20,6 +20,8 @@ from .utils import (
     calculate_remaining_time,
     calculate_soc_kwh,
     calculate_soc_percent,
+    in_window,
+    minutes_to_draw_in_schedules,
     price_energy_in_schedules,
     price_energy_over_tariffs,
 )
@@ -57,6 +59,12 @@ _SUB_MINUTE_SECONDS = 30
 # swing it absorbs -- one that merely equals it opens on the extremes -- and the
 # swing scales with the estimate, so the band does too.
 _ESTIMATE_NOISE_FRACTION = 0.03
+
+# A poll just after a schedule window closed can still show the charge.
+_WINDOW_CLOSE_LAG_MINUTES = 2
+# From this share of the allowed current on, the draw follows the setting;
+# below it the car itself takes less.
+_CURRENT_FOLLOWS_SETTING = 0.85
 
 
 # =============================================================================
@@ -318,6 +326,107 @@ class BaseEVHelperSensor(EveusSensorBase):
         anchors[_ESTIMATE_ANCHOR_KEY] = held
         return held
 
+    def _obeys_schedules(self) -> bool:
+        """Whether the charger's schedules decide when this charge may run, and
+        the window model can place it: not in One Charge or REVE manual mode,
+        with the schedules suspended, or with a REVE schedule beyond the model."""
+        snap = self._updater.snapshot
+        if snap.get("oneCharge") == 1 or getattr(self._updater, "reve_manual_mode", None):
+            return False
+        if snap.legacy_firmware and snap.get("suspendSchedules") == 1:
+            return False
+        return not self._unmodelled_reve_schedule()
+
+    def _unmodelled_reve_schedule(self) -> bool:
+        """Whether REVE has an enabled schedule the window model cannot place:
+        one that runs on some days only (the charge may wait days for it), or
+        any beyond the two this sensor reads, which the charger obeys too."""
+        schedules = getattr(self._updater, "reve_schedules", None)
+        if not callable(schedules):
+            return False
+        return any(
+            item["enabled"] and (index >= 2 or len(item["weekdays"]) < 7)
+            for index, item in enumerate(schedules() or ())
+        )
+
+    def _enabled_schedules(self) -> list[tuple[int, int, float]] | None:
+        """(start, stop, allowed A) of each schedule that is on; ``None`` when
+        one of them, or the charging current, cannot be read."""
+        snap = self._updater.snapshot
+        current = snap.get("currentSet")
+        if not current:
+            return None
+        schedules = []
+        for n in (1, 2):
+            if snap.get(f"sh{n}Enabled") != 1:
+                continue
+            start, stop = snap.get(f"sh{n}Start"), snap.get(f"sh{n}Stop")
+            if start is None or stop is None:
+                return None
+            cap = snap.get(f"sh{n}CurrentValue")
+            capped = snap.get(f"sh{n}CurrentEnable") == 1 and cap
+            schedules.append((start, stop, min(current, cap) if capped else current))
+        return schedules
+
+    def _schedules_holding_the_charge(
+        self, power: float
+    ) -> tuple[float, tuple[tuple[int, int, float], ...]] | None:
+        """The charger's minute of day and (start, stop, W) of its schedules, for
+        a charge that runs inside one of them and stops when it closes; ``None``
+        for a charge that runs on without a break."""
+        snap = self._updater.snapshot
+        clock = snap.charger_wall_clock_s
+        if snap.session_active is not True or clock is None or not self._obeys_schedules():
+            return None
+        schedules = self._enabled_schedules()
+        minute = (clock % 86400) / 60
+        amps_now = next(
+            (
+                amps
+                for at in (minute, (minute - _WINDOW_CLOSE_LAG_MINUTES) % 1440)
+                for start, stop, amps in schedules or ()
+                if in_window(at, start, stop)
+            ),
+            None,
+        )
+        if amps_now is None:
+            return None
+        drawn = snap.cur_meas[0]
+
+        def power_in(amps: float) -> float:
+            """The present power, moved to the current another window allows."""
+            if not drawn or amps == amps_now:
+                return power
+            if drawn < _CURRENT_FOLLOWS_SETTING * amps_now:
+                amps = min(amps, drawn)
+            return power * amps / drawn
+
+        return minute, tuple((start, stop, power_in(amps)) for start, stop, amps in schedules)
+
+    def _seconds_to_target(self, inputs: tuple, now: datetime) -> float | None:
+        """Seconds until the target: of charging, plus the time a schedule that
+        closes earlier keeps the charger waiting for its next window."""
+        seconds = calculate_remaining_seconds(*inputs)
+        held_by = self._schedules_holding_the_charge(inputs[2]) if seconds else None
+        if held_by is None:
+            return seconds
+        energy = seconds * inputs[2] / 3_600_000
+
+        def until(share: float) -> float | None:
+            minutes = minutes_to_draw_in_schedules(energy * share, *held_by)
+            return None if minutes is None else minutes * 60
+
+        placed, latest = until(1), until(1 + _ESTIMATE_NOISE_FRACTION)
+        if placed is None or latest is None:
+            return seconds
+        held = self._anchors().get(_ESTIMATE_ANCHOR_KEY)
+        earliest = until(1 - _ESTIMATE_NOISE_FRACTION)
+        # On the edge of a window the same noise moves the finish by the whole
+        # break: keep the held instant while the noise alone could explain it.
+        if held is not None and earliest is not None and earliest <= held - now.timestamp() <= latest:
+            return held - now.timestamp()
+        return placed
+
     def _forget_estimate(self) -> None:
         """Drop the held finish instant.
 
@@ -488,8 +597,8 @@ class TimeToTargetSocSensor(BaseEVHelperSensor):
                 self._forget_estimate()
                 self._cached_value = None
                 return None
-            seconds = calculate_remaining_seconds(*inputs)
             now = dt_util.utcnow()
+            seconds = self._seconds_to_target(inputs, now)
             held = self._damped_finish_timestamp(seconds, now)
             if held is None or seconds <= _SUB_MINUTE_SECONDS:
                 # Two cases, one answer: let `calculate_remaining_time` derive
@@ -595,9 +704,9 @@ class CostToTargetSocSensor(EnergyToTargetSocSensor):
     While charging, the remaining grid energy is spread over time at the
     current power and each part priced at the tariff whose window it falls in
     (charger clock, `tarif{A,B}{Enable,Start,Stop,Value}`), so a charge that
-    runs into or out of a night rate is priced as it will be billed. Before
-    the charge, with a schedule on, the energy is placed in the schedule
-    windows the same way, since the charger draws only there. Otherwise, or
+    runs into or out of a night rate is priced as it will be billed. With a
+    schedule on, before the charge and during one it holds, the energy is
+    placed in the schedule windows, since the charger draws only there. Otherwise, or
     when the window model cannot be trusted, everything is priced at the
     active tariff (`activeTarif`).
     """
@@ -674,20 +783,15 @@ class CostToTargetSocSensor(EnergyToTargetSocSensor):
         if not power or tariffs is None:
             return None
         clock, active, rates, windows = tariffs
+        held_by = self._schedules_holding_the_charge(power)
+        if held_by is not None:
+            cost = price_energy_in_schedules(
+                remaining, held_by[0], active, rates, windows, held_by[1]
+            )
+            if cost is not None:
+                return cost
         return price_energy_over_tariffs(
             remaining, power, (clock % 86400) / 60, active, rates, windows
-        )
-
-    def _unmodelled_reve_schedule(self) -> bool:
-        """Whether REVE has an enabled schedule the window model cannot place:
-        one that runs on some days only (the charge may wait days for it), or
-        any beyond the two this sensor reads, which the charger obeys too."""
-        schedules = getattr(self._updater, "reve_schedules", None)
-        if not callable(schedules):
-            return False
-        return any(
-            item["enabled"] and (index >= 2 or len(item["weekdays"]) < 7)
-            for index, item in enumerate(schedules() or ())
         )
 
     def _scheduled_cost(self, remaining: float) -> Optional[float]:
@@ -698,37 +802,22 @@ class CostToTargetSocSensor(EnergyToTargetSocSensor):
         or Stop holds the charger.
         """
         snap = self._updater.snapshot
-        if snap.session_active is not False or snap.get("oneCharge") == 1:
-            return None
-        if snap.legacy_firmware and snap.get("suspendSchedules") == 1:
-            return None
-        if snap.get("evseEnabled") == 1 or getattr(self._updater, "reve_manual_mode", None):
-            return None
-        if self._unmodelled_reve_schedule():
+        if snap.session_active is not False or snap.get("evseEnabled") == 1:
             return None
         tariffs = self._tariffs()
-        current = snap.get("currentSet")
-        if tariffs is None or not current:
+        if tariffs is None or not self._obeys_schedules():
+            return None
+        allowed = self._enabled_schedules()
+        if allowed is None:
             return None
         clock, active, rates, windows = tariffs
         volts = snap.get("voltMeas1") or 230
-        schedules = []
-        for n in (1, 2):
-            if snap.get(f"sh{n}Enabled") != 1:
-                continue
-            start, stop = snap.get(f"sh{n}Start"), snap.get(f"sh{n}Stop")
-            if start is None or stop is None:
-                return None
-            amps = current
-            cap = snap.get(f"sh{n}CurrentValue")
-            if snap.get(f"sh{n}CurrentEnable") == 1 and cap:
-                amps = min(amps, cap)
-            schedules.append((start, stop, amps * volts * self._phases))
+        schedules = tuple((start, stop, amps * volts * self._phases) for start, stop, amps in allowed)
         # A quarter-hour grid: inside a window the estimate shifts as the
         # window runs out, and a poll-by-poll drift would only be recorder rows.
         minute = (clock % 86400) // 900 * 15
         return price_energy_in_schedules(
-            remaining, minute, active, rates, windows, tuple(schedules)
+            remaining, minute, active, rates, windows, schedules
         )
 
 
@@ -783,14 +872,15 @@ class ChargingFinishTimeSensor(BaseEVHelperSensor):
             if inputs is None:
                 self._forget_estimate()
                 return None
-            seconds = calculate_remaining_seconds(*inputs)
+            now = dt_util.utcnow()
+            seconds = self._seconds_to_target(inputs, now)
             # The anchor IS this sensor's value — Time to Target is the same
             # instant expressed as what is left of it. Damping an estimate
             # re-derived from a fluctuating power reading is what stops a stamp
             # sitting on a grid edge alternating between the two adjacent
             # buckets on every poll, which both flooded the recorder and
             # re-fired any automation waiting on this timestamp.
-            held = self._damped_finish_timestamp(seconds, dt_util.utcnow())
+            held = self._damped_finish_timestamp(seconds, now)
             if held is None:
                 # None = not charging / invalid; 0 = target reached
                 return None

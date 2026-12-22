@@ -268,7 +268,9 @@ with charging power. **Energy to Target SOC** includes charging losses, and
 **Cost to Target SOC** follows the charger's tariff windows. Before the
 charge starts, with a schedule on, it prices the energy in the schedule windows,
 where the charger will draw it: at 19:00 a charge that Schedule 1 runs from
-23:00 is priced at the night rate.
+23:00 is priced at the night rate. During a charge inside a schedule, all three
+count only the schedule windows: if the window closes before the target, the
+finish time falls in the next one.
 
 With a car plugged in, **SOC Percent**, **SOC Energy** and the estimates need
 the charger's session energy. If the charger does not report it, for example on
@@ -644,7 +646,7 @@ The **Manual Mode** sensor shows the mode the charger reports, and the card show
 - Changing a schedule's weekdays requires Home Assistant control permission for its enable switch. The card lists the schedules and tariffs only to users who may read both schedule switches.
 - REVE takes only the whole list of schedules and has no conditional write. A schedule, Stop or One Charge change made in the charger's app in the same second as one from Home Assistant can be lost; check the app after changing both at once.
 - **Primary Rate Cost** is REVE's base price; **Rate 2** and **Rate 3** are its first two rates. **Active Rate Cost** is the price in effect now, as the charger reports it. Its `rate_name` attribute is the rate's name in the app. The third and fourth rates have no entities of their own, but **Active Rate Cost** shows their price while they are in effect.
-- **Cost to Target SOC** follows the hours of the first two rates and of the schedules, not their days of the week. Before the charge starts, if a schedule runs on some days only, or a third or later schedule is enabled, it uses the price in effect now.
+- **Cost to Target SOC** follows the hours of the first two rates and of the schedules, not their days of the week. If a schedule runs on some days only, or a third or later schedule is enabled, it uses the price in effect now before the charge starts, and during a charge it, **Time to Target SOC** and **Charging Finish Time** assume the charge runs on without a break.
 - **REVE API** (diagnostic) shows whether REVE's interface answers; it turns off after two failed reads in a row, or after the first one if it has not answered since Home Assistant started. The interface sometimes stops answering for a few minutes. Meanwhile readings come from the older `/main` page, schedules and tariffs keep their last values, and changing a setting fails with "REVE interface is not answering".
 - **REVE Cloud** (diagnostic, disabled by default) shows whether the charger is connected to its cloud server. Its history helps diagnose connection problems. It is unavailable while readings come from `/main`.
 - During such an outage the session readings are the last ones read, for up to five minutes, and then left out; after an unplug and replug they are left out at once. Readings held this way never fill **Initial SOC** from the car or trigger the SOC limit.
