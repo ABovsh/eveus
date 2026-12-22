@@ -3906,3 +3906,9 @@ test('current slider: no knob, only a line in the fill',()=>{
   const radius=(part)=>css.match(new RegExp(`\\.rw::${part}\\{[^}]*border-radius:([^;}]+)`))[1];
   assert.equal(radius('after'),'11px','both ends of the fill are rounded alike');assert.equal(radius('before'),radius('after'));
 });
+test('battery tiles: the hold dot stays in the tile padding, clear of a full-width caption',()=>{
+  const css=source.match(/const SURFACE_STYLE = `([^`]*)`/)[1];
+  const pad=Number(css.match(/\.panel\.soc \.soc-tile\{[^}]*padding:0 (\d+)px/)[1]);
+  const right=Number(css.match(/& \.soc-tile\[data-hold\]::before\{right:(\d+)px\}/)?.[1] ?? 5), dot=4;
+  assert.ok(pad-right-dot>=2,`${pad-right-dot} px between the caption and the dot`);
+});

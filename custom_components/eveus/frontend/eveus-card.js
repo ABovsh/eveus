@@ -3095,6 +3095,7 @@ const SURFACE_STYLE = `
 & .panel.soc .tiles.two{gap:0}
 &[data-state] .panel.soc .soc-tile{border-color:transparent;background:transparent;box-shadow:none;padding:0 8px}
 &[data-state] .panel.soc .soc-tile+.soc-tile{border-radius:0;border-left:1px solid var(--hair)}
+& .soc-tile[data-hold]::before{right:2px}
 & .soc-tile .tile-big{line-height:1.1;letter-spacing:-.02em}
 & .soc-bar{height:15px;margin:0 7px;border-radius:5px;background:var(--raised)}
 & .soc-base{border-radius:5px 0 0 5px;background:color-mix(in srgb,var(--h) 48%,transparent)}
