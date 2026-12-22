@@ -665,21 +665,21 @@ def minutes_to_draw_in_schedules(
     day_energy = sum(
         (stop - start) % _MINUTES_PER_DAY * power for start, stop, power in schedules
     ) / 60000
-    days = int(energy_kwh // day_energy)
-    left = energy_kwh - days * day_energy
+    days, left = divmod(energy_kwh, day_energy)
     if days and left <= 0:
         # Whole days exactly: the last of them ends inside its own window.
         days, left = days - 1, day_energy
-    # From yesterday's, for a window that crossed midnight and is still open.
+    # From yesterday's, for a window that crossed midnight and is still open, to
+    # tomorrow's: from any minute they hold a whole day's energy.
     spans = sorted(
         (day * _MINUTES_PER_DAY + start, (stop - start) % _MINUTES_PER_DAY, power)
-        for day in (-1, 0, 1, 2)
+        for day in (-1, 0, 1)
         for start, stop, power in schedules
     )
     for opens, length, power in spans:
         begin = max(opens, minute_of_day)
         drawn = max(0.0, opens + length - begin) * power / 60000
-        if 0 < drawn and left <= drawn:
+        if left <= drawn:
             return days * _MINUTES_PER_DAY + begin - minute_of_day + left * 60000 / power
         left -= drawn
     return None
@@ -749,8 +749,7 @@ def price_energy_in_schedules(
         drawn = minutes * power / 60000
         day_energy += drawn
         day_cost += drawn * rate
-    days = int(energy_kwh // day_energy)
-    left = energy_kwh - days * day_energy
+    days, left = divmod(energy_kwh, day_energy)
     cost = days * day_cost
     for minutes, power, rate in segments(minute_of_day, minute_of_day + 2 * _MINUTES_PER_DAY):
         if left <= 0:

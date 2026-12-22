@@ -60,6 +60,7 @@ _SUB_MINUTE_SECONDS = 30
 # swing scales with the estimate, so the band does too.
 _ESTIMATE_NOISE_FRACTION = 0.03
 
+_WATT_SECONDS_PER_KWH = 3_600_000
 # A poll just after a schedule window closed can still show the charge.
 _WINDOW_CLOSE_LAG_MINUTES = 2
 # From this share of the allowed current on, the draw follows the setting;
@@ -407,25 +408,24 @@ class BaseEVHelperSensor(EveusSensorBase):
         """Seconds until the target: of charging, plus the time a schedule that
         closes earlier keeps the charger waiting for its next window."""
         seconds = calculate_remaining_seconds(*inputs)
-        held_by = self._schedules_holding_the_charge(inputs[2]) if seconds else None
-        if held_by is None:
+        held_by = self._schedules_holding_the_charge(inputs[2])
+        if not seconds or held_by is None:
             return seconds
-        energy = seconds * inputs[2] / 3_600_000
-
-        def until(share: float) -> float | None:
-            minutes = minutes_to_draw_in_schedules(energy * share, *held_by)
-            return None if minutes is None else minutes * 60
-
-        placed, latest = until(1), until(1 + _ESTIMATE_NOISE_FRACTION)
-        if placed is None or latest is None:
+        energy = seconds * inputs[2] / _WATT_SECONDS_PER_KWH
+        earliest, placed, latest = (
+            minutes_to_draw_in_schedules(energy * share, *held_by)
+            for share in (1 - _ESTIMATE_NOISE_FRACTION, 1, 1 + _ESTIMATE_NOISE_FRACTION)
+        )
+        if placed is None:  # the schedules cannot be modelled, whatever the energy
             return seconds
         held = self._anchors().get(_ESTIMATE_ANCHOR_KEY)
-        earliest = until(1 - _ESTIMATE_NOISE_FRACTION)
-        # On the edge of a window the same noise moves the finish by the whole
-        # break: keep the held instant while the noise alone could explain it.
-        if held is not None and earliest is not None and earliest <= held - now.timestamp() <= latest:
-            return held - now.timestamp()
-        return placed
+        if held is not None:
+            left = held - now.timestamp()
+            # On the edge of a window the same noise moves the finish by the
+            # whole break: keep the held instant while noise could explain it.
+            if earliest * 60 <= left <= latest * 60:  # pragma: no mutate - an exact edge is a float coincidence
+                return left
+        return placed * 60
 
     def _forget_estimate(self) -> None:
         """Drop the held finish instant.

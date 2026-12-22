@@ -145,8 +145,8 @@ def test_power_noise_at_the_window_edge_does_not_flip_the_finish(monkeypatch) ->
 
 @pytest.mark.parametrize(
     ("window", "minute", "opens_in"),
-    [((480, 600), 601, 1319), ((1380, 0), 1, 1379)],
-    ids=["by_day", "closed_at_midnight"],
+    [((480, 600), 601, 1319), ((1380, 0), 1, 1379), ((600, 1439), 0, 600)],
+    ids=["by_day", "closed_at_midnight", "closed_before_midnight"],
 )
 def test_a_poll_just_after_the_close_counts_the_rest_from_the_next_window(monkeypatch, window, minute, opens_in) -> None:
     sensors = _sensors(monkeypatch, minute=minute, sh1Start=window[0], sh1Stop=window[1], sessionEnergy=45)
@@ -169,6 +169,18 @@ def test_a_finish_outside_the_noise_band_is_not_held(monkeypatch, before, after)
     for power, finish in (before, after):
         updater.data = {**updater.data, "powerMeas": power}
         assert _values(sensors)[0] == pytest.approx(finish, abs=0.1)
+
+
+def test_the_window_is_the_one_open_on_the_charger_clock(monkeypatch) -> None:
+    # 23:02: the window opened two minutes ago. 35.8 kWh tonight, 12.2 the next night.
+    assert _values(_sensors(monkeypatch, minute=1382))[0] == pytest.approx(26.0, abs=0.1)
+
+
+@pytest.mark.parametrize(("drawn", "ahead"), [(13.6, 6000 * 14 / 13.6), (13.5, 6000)], ids=["setting", "car"])
+def test_the_draw_follows_the_setting_from_85_percent_of_it(monkeypatch, drawn, ahead) -> None:
+    sensors = _sensors(monkeypatch, sh2Enabled=1, sh2CurrentEnable=1, sh2CurrentValue=14, curMeas1=drawn)
+    _minute, schedules = sensors[0]._schedules_holding_the_charge(6000)
+    assert schedules == ((1380, 300, 6000), (540, 1080, pytest.approx(ahead)))
 
 
 def test_the_wait_is_counted_from_the_charger_clock_to_the_minute(monkeypatch) -> None:
