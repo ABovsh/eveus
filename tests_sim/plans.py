@@ -126,7 +126,10 @@ class Author:
         window = rng.choice([None, [-30, 120], [-300, 420], [60, 480], [300, 600]])
         self.add("app", "schedule", window)
         if rng.random() < 0.5:
-            self.add("app", "night_rate", rng.choice([None, [-60, 480, 2.16], [120, 480, 2.16]]))
+            rate = rng.choice([None, [-60, 480, 2.16], [120, 480, 2.16]])
+            if rate and self.family == "reve":
+                rate.append(rng.choice([0, 2]))
+            self.add("app", "night_rate", rate)
         self.wait(100, 900)
 
     def fault(self) -> None:

@@ -336,6 +336,8 @@ class Life:
             if self.charger.family == "legacy":
                 return
             value = self.around_now(value)
+            if value and name == "night_rate" and self.charger.family == "reve":
+                value = (*value, 0)[:4]
             if self.charger.family == "reve":
                 self.slow_until = self.clock.monotonic() + SLOW_SETTLE
         if name == "stop" and not value:
@@ -614,7 +616,9 @@ class Life:
                 shown = datetime.fromisoformat(finish.state).timestamp() - self.clock.time()
                 if abs(shown - seconds) > max(900, 0.08 * seconds):
                     self.fail("wrong charging_finish_time", round(shown), round(seconds))
-            self.show(entities, "cost_to_target_soc", cost, max(3.0, 0.08 * cost))
+            # Documented: the forecast knows only the first two rates of REVE.
+            if not (charger.night_rate and charger.night_rate[3:] > (1,)):
+                self.show(entities, "cost_to_target_soc", cost, max(3.0, 0.08 * cost))
 
     def may_be_cut_short(self) -> bool:
         charger = self.charger

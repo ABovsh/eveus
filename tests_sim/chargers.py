@@ -100,7 +100,8 @@ class Charger:
         self.volts = 230.0
         # The first slot opens and closes charging, the second sets a tariff.
         self.schedule: tuple[int, int] | None = None
-        self.night_rate: tuple[int, int, float] | None = None
+        # Start, stop, price and, on REVE, which of its four rows holds it.
+        self.night_rate: tuple | None = None
         self.adaptive = 0
         self.energy = self.cost = self.seconds = 0.0
         self.spent = 0.0
@@ -402,7 +403,7 @@ class Classic(Charger):
         else:
             flags["sh1Enabled"] = 0
         if self.night_rate:
-            start, stop, price = self.night_rate
+            start, stop, price = self.night_rate[:3]
             flags.update(
                 tarifAEnable=1, tarifAStart=start, tarifAStop=stop, tarifAValue=round(price * 100),
                 activeTarif=int(in_window(self.minute, start, stop)),
@@ -690,9 +691,8 @@ class Reve(Charger):
     def _rates(self) -> dict[str, Any]:
         rates = copy.deepcopy(self.station["ratesV2"])
         if self.night_rate:
-            # The app can fill any of its four tariff rows.
-            start, stop, price = self.night_rate
-            rates["rates"][2].update(enabled=True, start=start, end=stop, value=price)
+            start, stop, price, row = self.night_rate
+            rates["rates"][row].update(enabled=True, start=start, end=stop, value=price)
         return rates
 
     def station_reply(self) -> dict[str, Any]:
