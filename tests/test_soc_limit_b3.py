@@ -292,6 +292,7 @@ def test_f034_an_accepted_disable_limits_write_holds_back_a_queued_stop():
     ctrl.note_limits_suspended(True)  # accepted, the next poll has not shown it
     assert ctrl._stop_still_due(generation) is False
     updater.polls_started = 8
+    updater.data["suspendLimits"] = 1
     ctrl.process()  # the poll that shows it ends the interim hold
     assert ctrl._suspend_write_accepted is False
 
@@ -310,6 +311,7 @@ def test_review_b6_a_poll_already_running_at_the_write_keeps_the_hold():
     assert ctrl._suspend_write_accepted is True
     assert ctrl._stop_still_due(generation) is False
     updater.polls_started = 8
+    updater.data["suspendLimits"] = 1
     ctrl.process()
     assert ctrl._suspend_write_accepted is False
 

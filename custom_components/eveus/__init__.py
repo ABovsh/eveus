@@ -21,6 +21,7 @@ from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     EVENT_HOMEASSISTANT_STARTED,
+    EVENT_HOMEASSISTANT_STOP,
     Platform,
     CONF_HOST,
     CONF_USERNAME,
@@ -872,6 +873,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: EveusConfigEntry) -> boo
         # The lifetime meters' last readings first: the poll that lands after a
         # restart may be the charger's zero boot reading.
         await updater.async_load_meter_baseline()
+        entry.async_on_unload(
+            hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, updater.async_save_meters_at_stop)
+        )
         # REVE limit values set while their limit was off: nowhere on the charger.
         await updater.async_load_reve_limits()
         try:

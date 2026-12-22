@@ -23,9 +23,10 @@ from homeassistant.const import (
     CONF_PASSWORD,
     CONF_USERNAME,
     EVENT_HOMEASSISTANT_FINAL_WRITE,
+    EVENT_HOMEASSISTANT_STOP,
     STATE_UNAVAILABLE,
 )
-from homeassistant.core import HomeAssistant, State, callback
+from homeassistant.core import CoreState, HomeAssistant, State, callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import (
@@ -604,6 +605,55 @@ async def test_unloading_saves_the_accepted_meters_for_the_next_start(
     await hass.async_block_till_done()
 
     assert hass_storage[f"eveus_meters_{entry.entry_id}"]["data"]["totalEnergy"] == pytest.approx(5108.4)
+
+
+@pytest.mark.parametrize("reload_first", [False, True])
+async def test_stopping_home_assistant_saves_the_accepted_meters(
+    hass, hass_storage, aioclient_mock, reload_first
+):
+    """Home Assistant stops without unloading its entries, so the readings of
+    the last quarter hour were lost, and the next start held the charger's
+    zero boot reading against an older one."""
+    entry = _entry(hass, HOST_A)
+    _mock_charger(aioclient_mock, HOST_A, json={**REAL_MAIN, "totalEnergy": 5107.83})
+    await _setup(hass, entry)
+    aioclient_mock.clear_requests()
+    _mock_charger(aioclient_mock, HOST_A, json={**REAL_MAIN, "totalEnergy": 5108.4})
+    if reload_first:
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+    else:
+        await entry.runtime_data.updater.async_refresh()
+
+    hass.set_state(CoreState.stopping)
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done()
+    hass.set_state(CoreState.final_write)
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_FINAL_WRITE)
+    await hass.async_block_till_done()
+
+    assert hass_storage[f"eveus_meters_{entry.entry_id}"]["data"]["totalEnergy"] == pytest.approx(5108.4)
+
+
+async def test_a_stored_cost_older_than_the_last_state_keeps_the_statistics_window(
+    hass, hass_storage, aioclient_mock
+):
+    """After a crash the stored reading can be behind the restored cost, and
+    the charger may still be booting: no reset happened."""
+    window = "2026-09-01T00:00:00+00:00"
+    entity_id = "sensor.eveus_ev_charger_counter_a_cost"
+    entry = _entry(hass, HOST_A)
+    hass_storage[f"eveus_meters_{entry.entry_id}"] = {"version": 1, "data": {"IEM1_money": 406.9}}
+    mock_restore_cache(hass, [State(entity_id, "411.05", {"last_reset": window})])
+    _mock_charger(aioclient_mock, HOST_A, json={**REAL_MAIN, "IEM1_money": 0})
+    await _setup(hass, entry)
+    assert hass.states.get(entity_id).attributes["last_reset"] == window
+
+    aioclient_mock.clear_requests()
+    _mock_charger(aioclient_mock, HOST_A, json={**REAL_MAIN, "IEM1_money": 411.1})
+    await entry.runtime_data.updater.async_refresh()
+    await hass.async_block_till_done()
+    assert hass.states.get(entity_id).attributes["last_reset"] == window
 
 
 async def test_last_session_duration_shown_in_hours_survives_a_restart(

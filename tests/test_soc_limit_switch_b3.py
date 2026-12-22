@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from conftest import EveusTestUpdater, SnapshotBackedMock, disable_state_writes
-from custom_components.eveus import switch as switch_module
+from custom_components.eveus import soc_limit, switch as switch_module
 from custom_components.eveus.common_base import BaseEveusEntity
 from custom_components.eveus.soc_limit import SocLimitController
 from custom_components.eveus.switch import BaseSwitchEntity, EveusSocLimitSwitch, SWITCH_DESCRIPTIONS
@@ -165,3 +165,60 @@ def test_prewrite_sample_cannot_undo_an_explicit_soc_reenable(master_and_soc):
     local._handle_coordinator_update()
     assert local.is_on and controller.enabled
     local.async_write_ha_state.assert_not_called()
+
+
+def test_a_late_reading_after_turning_the_limits_back_on_keeps_the_soc_limit(master_and_soc, monkeypatch):
+    """The charger can answer with the flag from before an accepted write for
+    a moment. Read as "Disable limits" just switched on, it turned off the SOC
+    limit the user had enabled again, and the charge ran past the target."""
+    clock = [1000.0]
+    monkeypatch.setattr(soc_limit.time, "monotonic", lambda: clock[0])
+    updater, controller, master, local = master_and_soc
+
+    def poll(suspended: int, after: float) -> None:
+        clock[0] += after
+        updater.polls_started += 1
+        updater.data["suspendLimits"] = suspended
+        local._handle_coordinator_update()
+        controller.process()
+
+    asyncio.run(master.async_turn_on())
+    poll(1, 30)
+    asyncio.run(master.async_turn_off())
+    asyncio.run(local.async_turn_on())
+    poll(1, 1)
+    assert local.is_on and controller.enabled
+    poll(0, 3)
+    assert local.is_on and controller.enabled
+    poll(1, 60)  # switched on in the charger's app
+    assert not local.is_on and not controller.enabled
+
+
+def test_a_contrary_reading_that_stays_is_believed(master_and_soc, monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(soc_limit.time, "monotonic", lambda: clock[0])
+    updater, controller, master, local = master_and_soc
+    asyncio.run(master.async_turn_off())
+    updater.polls_started += 1
+    updater.data["suspendLimits"] = 1
+    clock[0] += soc_limit.MASTER_SETTLE_SECONDS - 0.1
+    local._handle_coordinator_update()
+    assert local.is_on
+    clock[0] += 0.1
+    local._handle_coordinator_update()
+    assert not local.is_on and not controller.enabled
+
+
+def test_a_late_reading_after_disabling_the_limits_does_not_let_a_stop_through(master_and_soc, monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(soc_limit.time, "monotonic", lambda: clock[0])
+    updater, controller, master, local = master_and_soc
+    asyncio.run(master.async_turn_on())
+    asyncio.run(local.async_turn_on())
+    updater.commands.clear()
+    updater.polls_started += 1
+    clock[0] += 1
+    updater.data.update(suspendLimits=0, sessionEnergy=35)
+    local._handle_coordinator_update()
+    controller.process()
+    assert updater.commands == []

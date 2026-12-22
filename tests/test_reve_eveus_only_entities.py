@@ -24,7 +24,7 @@ from custom_components.eveus.const import CONF_FIRMWARE_FAMILY, MODEL_16A, CONF_
 from custom_components.eveus.number import async_setup_entry as setup_numbers
 from custom_components.eveus.reve import FAMILY_CLASSIC, FAMILY_REVE
 from custom_components.eveus.switch import async_setup_entry as setup_switches
-from test_setup_entry import _ConfigEntries, _data, _Entry, _Updater
+from test_setup_entry import _BUS, _ConfigEntries, _data, _Entry, _Updater
 from test_setup_entry import _patch_issue_registry  # noqa: F401 - autouse fixture
 
 _EVEUS_ONLY = {
@@ -67,7 +67,7 @@ class _Reloads(_ConfigEntries):
 
 
 def _setup(monkeypatch: pytest.MonkeyPatch, updater_cls: type, **data: object):
-    hass = SimpleNamespace(config_entries=_Reloads())
+    hass = SimpleNamespace(config_entries=_Reloads(), bus=_BUS)
     entry = _Entry(_data(**data))
     monkeypatch.setattr(eveus, "EveusUpdater", updater_cls)
     assert asyncio.run(eveus.async_setup_entry(hass, entry)) is True

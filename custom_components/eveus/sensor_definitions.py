@@ -460,6 +460,8 @@ class MonetaryCostSensor(OptimizedEveusSensor):
         super().__init__(updater, spec, device_number)
         self._prev_cost_value: Optional[float] = None  # pragma: no mutate - unreachable: first _update_native_value always short-circuits on `_attr_last_reset is None` before reading this default
         self._attr_last_reset = None
+        # The cost shown from the updater's stored meters, until another is.
+        self._stored_cost: Optional[float] = None
 
     def _update_native_value(self) -> bool:
         """Refresh value and advance last_reset when the meter resets."""
@@ -467,7 +469,14 @@ class MonetaryCostSensor(OptimizedEveusSensor):
         value = self._attr_native_value
         # Offline/None: leave the accumulation window untouched so an outage is
         # never mistaken for a meter reset.
-        if value is not None:
+        # A stored meter shown while the charger boots can be older than the cost
+        # published before the restart: that is no reset either, also when the
+        # minute limit or a flushed tail shows it again after the first reading.
+        stored = getattr(self._updater, "stored_meters", ())
+        if any(key in stored for key in self._firmware_source_keys):
+            self._stored_cost = value
+        if value is not None and (self._attr_last_reset is None or value != self._stored_cost):
+            self._stored_cost = None
             if self._spec.key == "session_cost" and not self._publication_override:
                 # The setup read goes straight here, before the first listener
                 # update. Compare it with the saved clock before publishing it.

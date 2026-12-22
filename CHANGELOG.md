@@ -4,7 +4,7 @@
 
 ### 🔧 Changed
 
-- **Card: a new look for every card.** A large status line, larger battery figures over a bar marked every 10%, a thick current slider and one-line sections joined into a list, in the dark and light themes. Sections, their order and all controls are the same, and saved cards need no changes.
+- **Card: a new look for every card.** The status line, battery figures and current slider are larger, and the sections form one list, in both themes. The controls are the same, and saved cards need no changes.
 - **Card: the current slider is always labelled “Current”.** It no longer changes to “Set to” while the charger is online.
 
 ### 🐛 Fixed
@@ -12,6 +12,8 @@
 - **Eveus 1.x and 2.x: Adaptive Charging showed Unknown in Auto 2.** Adaptive Mode already named the mode; the sensor now does too.
 - **During a scheduled charge, the finish time and cost ignored the end of the schedule.** Whatever does not fit before it closes is now counted in the next window.
 - **The SOC limit forgot its stop if Home Assistant reloaded in the next few seconds.** The “SOC limit reached” event still comes, and a charge you resume is not stopped again.
+- **Counter A and B Cost could be added to the long-term statistics again.** It took a Home Assistant restart during a charge while the charger was starting too. Such a restart no longer looks like a counter reset.
+- **The SOC limit could turn itself off if you turned it on right after turning off “Limit: disable all”.** A late reading from the charger no longer switches it off.
 - **Card, REVE: schedule times could stay at a small size.** Beside tariff rows, one fit in a narrow or unfinished layout kept them small until the section was redrawn.
 
 ## 4.34.1 - 2026-12-17

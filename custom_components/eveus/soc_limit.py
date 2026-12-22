@@ -45,6 +45,10 @@ _SESSION_RESET_EPS_KWH = 0.5
 _CLOCK_CHECK_GAP_S = 300.0
 _CLOCK_SLACK_S = 120.0
 _CLOCK_SLACK_RATIO = 0.05
+# After an accepted "Disable limits" write the charger can answer with the old
+# flag for a moment, as it does with other settings. As long as the switch
+# itself waits out such a reading (``_reconcile_with_device``).
+MASTER_SETTLE_SECONDS: Final = 16.0
 
 
 def session_clock_fell_behind(
@@ -169,6 +173,8 @@ class SocLimitController:
         self._suspend_write_accepted = False
         # The poll count when it was accepted: only a later poll read it.
         self._suspend_write_poll: int | None = None
+        self._suspend_write_value = False  # pragma: no mutate - read only behind the poll count, which is set with it
+        self._suspend_write_time = 0.0  # pragma: no mutate - as above
         self._master_write_listener: Callable[[bool], None] | None = None
 
     async def async_load(self) -> None:
@@ -216,15 +222,21 @@ class SocLimitController:
         """Remember a "Disable limits" write the charger has just accepted."""
         self._suspend_write_accepted = suspended
         self._suspend_write_poll = self._updater.polls_started
+        self._suspend_write_value = suspended
+        self._suspend_write_time = time.monotonic()
         if self._master_write_listener is not None:
             self._master_write_listener(suspended)
 
     @property
     def master_sample_is_stale(self) -> bool:
-        """Whether the poll could have read the master before the last write."""
+        """Whether the poll shows the master as it was before the last write."""
+        if self._suspend_write_poll is None:
+            return False
+        if self._updater.polls_started <= self._suspend_write_poll:
+            return True
         return (
-            self._suspend_write_poll is not None
-            and self._updater.polls_started <= self._suspend_write_poll
+            self._updater.snapshot.get_int("suspendLimits") == int(not self._suspend_write_value)
+            and time.monotonic() - self._suspend_write_time < MASTER_SETTLE_SECONDS
         )
 
     def listen_for_master_write(self, listener: Callable[[bool], None]) -> Callable[[], None]:
@@ -309,7 +321,7 @@ class SocLimitController:
         had_latch = not keep_confirmed and self._confirmed_target is not None
         if not keep_confirmed:
             self._confirmed_target = None
-        self._clear_pending(persist=False)
+        self._drop_pending()
         if persist and (had_latch or self._saved_pending is not None):
             self._persist()
         self._stop_attempted = False
@@ -318,12 +330,16 @@ class SocLimitController:
             self._stop_task.cancel()
         self._stop_task = None
 
-    def _clear_pending(self, *, persist: bool = True) -> None:
+    def _drop_pending(self) -> None:
         self._pending = None
         if self._confirmed_target is None:
             self._pending_energy = None
             self._remember_session_time(None)
-        if persist and self._saved_pending is not None:
+
+    def _clear_pending(self) -> None:
+        """Drop the unconfirmed Stop, on disk too when it was saved."""
+        self._drop_pending()
+        if self._saved_pending is not None:
             self._persist()
 
     def _save_pending(self) -> None:

@@ -13,7 +13,7 @@ from typing import Any, Final
 
 import aiohttp
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.dispatcher import async_dispatcher_send
@@ -678,6 +678,11 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         self._meter_guard.seed(saved)
         self._meter_saved = self._meter_guard.baseline()
 
+    @property
+    def stored_meters(self) -> frozenset[str]:
+        """The meters shown from storage: the charger's own reading is not in."""
+        return self._meter_guard.stored
+
     async def async_load_reve_limits(self) -> None:
         """Take the REVE limit values kept by a previous run, before the first
         poll: a value set while its limit was off lives nowhere on the charger,
@@ -806,6 +811,10 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
             return
         self._meter_saved, self._meter_saved_at = baseline, now
         store.async_delay_save(lambda: baseline, 1)
+
+    async def async_save_meters_at_stop(self, _event: Event) -> None:
+        """Write the accepted readings: Home Assistant stops without unloading."""
+        await self._flush_meter_baseline()
 
     async def _flush_meter_baseline(self) -> None:
         """Write the accepted readings now, as the entry unloads.

@@ -127,6 +127,9 @@ class _Updater(OutageClock):
         self.baseline_loaded_before_first_refresh = not self.refreshed
         self.baseline_loaded = True
 
+    async def async_save_meters_at_stop(self, _event: object) -> None:
+        return None
+
     async def async_load_reve_limits(self) -> None:
         self.limits_loaded_before_first_refresh = not self.refreshed
 
@@ -165,12 +168,15 @@ class _SafetyManager:
         self.process_calls += 1
 
 
+_BUS = SimpleNamespace(async_listen_once=lambda _event, _listener: lambda: None)
+
+
 def _hass() -> SimpleNamespace:
-    return SimpleNamespace(config_entries=_ConfigEntries())
+    return SimpleNamespace(config_entries=_ConfigEntries(), bus=_BUS)
 
 
 def _hass_with_config_entries(config_entries: object) -> SimpleNamespace:
-    return SimpleNamespace(config_entries=config_entries)
+    return SimpleNamespace(config_entries=config_entries, bus=_BUS)
 
 
 def _data(**overrides: object) -> dict[str, object]:
