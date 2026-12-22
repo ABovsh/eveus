@@ -17,8 +17,8 @@ of this together with energy, charging cost and safety readings: voltage,
 temperature, grounding and leakage current.
 
 <p align="center">
-  <img alt="Eveus card — Advanced mode" src="docs/images/card-advanced-en-modern.jpg" width="49%">
-  <img alt="Eveus card editor — sections to tick and reorder" src="docs/images/card-editor-en-modern.jpg" width="49%">
+  <img alt="Eveus card — Advanced mode" src="docs/images/card-advanced-en-4.35.0.jpg" width="49%">
+  <img alt="Eveus card editor — sections to tick and reorder" src="docs/images/card-editor-en-4.35.0.jpg" width="49%">
 </p>
 
 **Contents:** [Install](#installation) · [Setup](#setup) · [First charge](#first-charge) ·
