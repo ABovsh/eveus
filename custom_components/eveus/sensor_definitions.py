@@ -461,7 +461,7 @@ class MonetaryCostSensor(OptimizedEveusSensor):
         self._prev_cost_value: Optional[float] = None  # pragma: no mutate - unreachable: first _update_native_value always short-circuits on `_attr_last_reset is None` before reading this default
         self._attr_last_reset = None
         # The cost shown from the updater's stored meters, until another is.
-        self._stored_cost: Optional[float] = None
+        self._stored_cost: Optional[float] = None  # pragma: no mutate - only compared with a cost, which no non-number equals
 
     def _update_native_value(self) -> bool:
         """Refresh value and advance last_reset when the meter resets."""
@@ -476,7 +476,7 @@ class MonetaryCostSensor(OptimizedEveusSensor):
         if any(key in stored for key in self._firmware_source_keys):
             self._stored_cost = value
         if value is not None and (self._attr_last_reset is None or value != self._stored_cost):
-            self._stored_cost = None
+            self._stored_cost = None  # pragma: no mutate - as in __init__
             if self._spec.key == "session_cost" and not self._publication_override:
                 # The setup read goes straight here, before the first listener
                 # update. Compare it with the saved clock before publishing it.

@@ -190,6 +190,26 @@ def _data(**overrides: object) -> dict[str, object]:
     return data
 
 
+def test_the_meters_are_saved_when_home_assistant_stops(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Home Assistant stops without unloading its entries; an unloaded entry
+    must not write its older readings over the next one's."""
+    hass, entry = _hass(), _Entry(_data())
+    listening: dict[str, object] = {}
+    stop_listening = object()
+
+    def listen_once(event: str, listener: object) -> object:
+        listening[event] = listener
+        return stop_listening
+
+    hass.bus = SimpleNamespace(async_listen_once=listen_once)
+    monkeypatch.setattr(eveus, "EveusUpdater", _Updater)
+    assert asyncio.run(eveus.async_setup_entry(hass, entry)) is True
+    assert listening == {
+        "homeassistant_stop": entry.runtime_data.updater.async_save_meters_at_stop
+    }
+    assert stop_listening in entry.unloads
+
+
 def test_platforms_list_is_exact() -> None:
     assert eveus.PLATFORMS == [
         eveus.Platform.SENSOR,
