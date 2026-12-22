@@ -792,3 +792,43 @@ def test_unloading_waits_for_the_stop_it_is_saving(monkeypatch):
         return list(done)
 
     assert [record["pending"] for record in asyncio.run(scenario())] == [[80, 80]]
+
+
+def test_a_repeated_stop_the_charger_refuses_forgets_the_saved_one():
+    updater = _with_entry(_updater(state=4, session_energy=30.0, ev=0))
+    ctrl, _, _ = _stop_accepted(updater)
+    assert _latch_file()["pending"] == [80, 80]
+    updater.send_command.return_value = False
+    updater.command_reply_lost = False
+    ctrl.process()
+    assert _latch_file() == {}
+
+
+@pytest.mark.parametrize("rearmed", [False, True], ids=["first", "after_off_and_on"])
+def test_unloading_before_the_stop_is_sent_saves_nothing(rearmed):
+    # Still waiting behind another command: kept, it would claim someone else's Stop.
+    updater = _with_entry(_updater(state=4, session_energy=30.0, ev=0))
+    held = []
+
+    async def unloaded_in_the_queue(_cmd, _value, *, preflight):
+        held.append(ctrl._pending)
+        await ctrl.async_shutdown()
+        return preflight()
+
+    updater.send_command.side_effect = unloaded_in_the_queue
+    updater.command_reply_lost = False
+    ctrl, _, _ = _make(_calc(target=80, initial=20, cap=50, corr=0), updater)
+    asyncio.run(ctrl.async_load())
+    ctrl.set_enabled(True)
+    if rearmed:
+        ctrl.set_enabled(False)
+        ctrl.set_enabled(True)
+    ctrl.restore_latch()
+    ctrl.process()
+    assert held == [(80, 80)]
+    assert _SharedStore.files.get(soc_limit.soc_limit_store_key("e1"), {}) == {}
+
+
+@pytest.mark.parametrize("target", [1, 100])
+def test_an_unconfirmed_stop_at_the_ends_of_the_target_range_is_kept(target):
+    assert soc_limit._stored_pending([80, target]) == (80, target)

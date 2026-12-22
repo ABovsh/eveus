@@ -38,6 +38,11 @@ NIGHT = (1380, 300)  # 23:00-05:00
         (300, 60, ((*NIGHT, KW), (300, 420, KW)), 300),                # one window runs into the other
         (300, 60, ((*NIGHT, KW), (540, 1080, KW / 2)), 480 + 120),     # by day at half the power
         (10, 1200, ((*NIGHT, KW),), 180 + 10),                         # outside: waits for 23:00
+        (360, 1380, ((*NIGHT, KW),), 360),                             # exactly one night ends inside it
+        (360.5, 1380, ((*NIGHT, KW),), 1440 + 0.5),                    # half a kWh more waits a day
+        (10, 700, ((480, 600, KW),), 1220 + 10),                       # by day, over until tomorrow
+        (0.3, 299, ((*NIGHT, KW),), 0.3),                              # under one kWh left in the window
+        (10, 1390, ((1380, 0, KW),), 10),                              # a window that closes at midnight
     ],
 )
 def test_the_energy_is_drawn_only_inside_the_windows(energy, minute, schedules, minutes) -> None:
@@ -46,7 +51,7 @@ def test_the_energy_is_drawn_only_inside_the_windows(energy, minute, schedules, 
 
 @pytest.mark.parametrize(
     "schedules",
-    [(), ((600, 600, KW),), ((*NIGHT, 0),), ((0, 120, KW), (60, 180, KW)), ((0, 1500, KW),), ((-5, 60, KW),)],
+    [(), ((600, 600, KW),), ((*NIGHT, 0),), ((0, 120, KW), (60, 180, KW)), ((0, 1500, KW),), ((-5, 60, KW),), ((1440, 60, KW),)],
 )
 def test_untrusted_schedules_give_no_answer(schedules) -> None:
     assert minutes_to_draw_in_schedules(10, 30, schedules) is None
@@ -136,3 +141,37 @@ def test_power_noise_at_the_window_edge_does_not_flip_the_finish(monkeypatch) ->
         updater.data = {**updater.data, "powerMeas": power}
         seen.add(_values(sensors)[:2])
     assert len(seen) == 1
+
+
+@pytest.mark.parametrize(
+    ("window", "minute", "opens_in"),
+    [((480, 600), 601, 1319), ((1380, 0), 1, 1379)],
+    ids=["by_day", "closed_at_midnight"],
+)
+def test_a_poll_just_after_the_close_counts_the_rest_from_the_next_window(monkeypatch, window, minute, opens_in) -> None:
+    sensors = _sensors(monkeypatch, minute=minute, sh1Start=window[0], sh1Stop=window[1], sessionEnergy=45)
+    assert _values(sensors)[0] == pytest.approx(opens_in / 60 + 0.5, abs=0.1)  # 3 kWh at 6 kW
+
+
+def test_the_same_current_ahead_keeps_the_measured_power(monkeypatch) -> None:
+    # 15 A of 16 is the setting itself: nothing to scale. 24 kWh tonight, 24 from 09:00.
+    sensors = _sensors(monkeypatch, sh2Enabled=1, curMeas1=14)
+    assert _values(sensors)[0] == pytest.approx(12.0, abs=0.05)
+
+
+@pytest.mark.parametrize(
+    ("before", "after"), [((6000, 23.0), (5000, 24.0)), ((5000, 24.0), (6000, 23.0))], ids=["later", "sooner"]
+)
+def test_a_finish_outside_the_noise_band_is_not_held(monkeypatch, before, after) -> None:
+    # 30 kWh: what does not fit by 05:00 goes to the next night.
+    sensors = _sensors(monkeypatch, sessionEnergy=18)
+    updater = sensors[0]._updater
+    for power, finish in (before, after):
+        updater.data = {**updater.data, "powerMeas": power}
+        assert _values(sensors)[0] == pytest.approx(finish, abs=0.1)
+
+
+def test_the_wait_is_counted_from_the_charger_clock_to_the_minute(monkeypatch) -> None:
+    # 04:10 on the charger, 5 kWh by 05:00 and 1 kWh from 23:00.
+    sensors = _sensors(monkeypatch, minute=250, sessionEnergy=42)
+    assert (sensors[0]._get_sensor_value() - _NOW) / timedelta(minutes=1) == pytest.approx(1130 + 10, abs=1)
