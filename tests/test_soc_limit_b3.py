@@ -122,10 +122,12 @@ def test_f018_a_new_session_while_home_assistant_was_down_stops_again():
     updater.data = {**updater.data, "evseEnabled": 0, "sessionEnergy": 29.0, "sessionTime": 30}
     new, scheduled, _ = _reloaded(updater)
     new.process()  # the counters went down against the stored ones: a new session
-    assert new._confirmed_target is None and scheduled == []
+    assert new._confirmed_target is None
+    assert scheduled == []
     updater.data = {**updater.data, "sessionEnergy": 30.0}
     new.process()  # the target again
-    assert len(scheduled) == 1 and updater.send_command.await_count == 2
+    assert len(scheduled) == 1
+    assert updater.send_command.await_count == 2
 
 
 @pytest.mark.parametrize(
@@ -664,7 +666,8 @@ def _stop_accepted(updater):
     ctrl.set_enabled(True)
     ctrl.restore_latch()
     ctrl.process()
-    assert ctrl._pending is not None and events == []
+    assert ctrl._pending is not None
+    assert events == []
     return ctrl, scheduled, events
 
 
@@ -683,8 +686,10 @@ def test_a_reload_before_the_stop_is_confirmed_still_reports_it_and_respects_a_r
     assert [event[1]["target_soc"] for event in events] == [80]
     updater.data = {**updater.data, "state": 4, "evseEnabled": 0, "sessionEnergy": 31.0}
     new.process()
-    assert scheduled == [] and updater.send_command.await_count == 1
-    assert "pending" not in _latch_file() and _latch_file()["target"] == 80
+    assert scheduled == []
+    assert updater.send_command.await_count == 1
+    assert "pending" not in _latch_file()
+    assert _latch_file()["target"] == 80
 
 
 def test_a_restart_before_the_stop_is_confirmed_remembers_it_without_a_shutdown():
@@ -704,7 +709,8 @@ def test_a_replug_during_the_reload_drops_the_unconfirmed_stop():
     updater.data = {**updater.data, "sessionEnergy": 0.1}
     new, scheduled, events = _reloaded(updater)
     new.process()
-    assert events == [] and scheduled == []
+    assert events == []
+    assert scheduled == []
     assert _latch_file() == {}
 
 
@@ -728,7 +734,8 @@ def test_a_stop_repeated_on_every_poll_is_saved_once(monkeypatch):
     ctrl, _, events = _stop_accepted(updater)
     for _ in range(5):  # the charger accepts and keeps charging
         ctrl.process()
-    assert updater.send_command.await_count == 6 and events == []
+    assert updater.send_command.await_count == 6
+    assert events == []
     assert len(saves) == 1
 
 
@@ -738,7 +745,8 @@ def test_a_damaged_unconfirmed_stop_is_dropped(pending):
     _SharedStore.files[soc_limit.soc_limit_store_key("e1")] = {"target": None, "pending": pending}
     new, _, events = _reloaded(updater)
     new.process()
-    assert events == [] and _latch_file() == {}
+    assert events == []
+    assert _latch_file() == {}
 
 
 def test_a_reload_while_the_stop_is_on_the_wire_remembers_it():
