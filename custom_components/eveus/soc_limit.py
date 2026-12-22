@@ -79,6 +79,16 @@ def stored_nonnegative_number(value: Any) -> float | None:
     return number if math.isfinite(number) and number >= 0 else None
 
 
+def _stored_pending(value: Any) -> tuple[int, float] | None:
+    """A stored ``(soc, target)`` of an unconfirmed Stop, else None."""
+    if not isinstance(value, list) or len(value) != 2:
+        return None
+    soc, target = (stored_nonnegative_number(item) for item in value)
+    if soc is None or target is None or not 0 < target <= 100:
+        return None
+    return round(soc), target
+
+
 def _limits_suspended(snapshot: EveusSnapshot, *, no_master: bool = False) -> bool | None:
     """Tri-state read of the charger's master "Disable limits" switch.
 
@@ -146,7 +156,10 @@ class SocLimitController:
         self._generation = 0
         self._stop_task: asyncio.Task | None = None
         # The latch is kept on disk so a restart, or a reload when options are
-        # saved, does not stop again a charge the user deliberately resumed.
+        # saved, does not stop again a charge the user deliberately resumed. A
+        # Stop no poll has confirmed yet is kept too: a reload in those seconds
+        # would lose its event and stop the resumed charge once more.
+        self._saved_pending: tuple[int, float] | None = None
         self._store: Store | None = None
         self._stored: dict | None = None
         self._clock_gap_listener: Callable[[], None] | None = None
@@ -184,10 +197,15 @@ class SocLimitController:
         if not data:
             return
         target = stored_nonnegative_number(data.get("target"))
-        if not self._enabled or target is None or not 0 < target <= 100:
+        if target is not None and not 0 < target <= 100:
+            target = None
+        pending = _stored_pending(data.get("pending"))
+        if not self._enabled or (target is None and pending is None):
             self._persist()  # nothing valid to keep: drop the stored latch
             return
         self._confirmed_target = target
+        self._pending = self._saved_pending = pending
+        self._stop_attempted = pending is not None
         self._pending_energy = stored_nonnegative_number(data.get("energy"))
         self._pending_session_time = stored_nonnegative_number(data.get("session_time"))
         self._session_time_at = stored_nonnegative_number(data.get("session_time_at"))
@@ -231,24 +249,24 @@ class SocLimitController:
     def _persist(self) -> None:
         """Write (or drop) the latch; one write per change, never per poll."""
         store = self._store
+        self._saved_pending = self._pending
         if store is None:
             return
-        if self._confirmed_target is None:
+        if self._confirmed_target is None and self._pending is None:
             # An empty record, not a file removal: saves go through the
             # store's write lock in order, a removal could overtake a save
             # still on its way to the disk and leave a stale latch behind.
             self._hass.async_create_task(store.async_save({}))
             return
-        self._hass.async_create_task(
-            store.async_save(
-                {
-                    "target": self._confirmed_target,
-                    "energy": self._pending_energy,
-                    "session_time": self._pending_session_time,
-                    "session_time_at": self._session_time_at,
-                }
-            )
-        )
+        record: dict[str, Any] = {
+            "target": self._confirmed_target,
+            "energy": self._pending_energy,
+            "session_time": self._pending_session_time,
+            "session_time_at": self._session_time_at,
+        }
+        if self._pending is not None:
+            record["pending"] = list(self._pending)
+        self._hass.async_create_task(store.async_save(record))
 
     def set_enabled(self, enabled: bool) -> None:
         """Enable/disable enforcement; re-arm only on an actual change.
@@ -276,6 +294,8 @@ class SocLimitController:
         self._suspend_write_accepted = False
         self._suspend_write_poll = None
         task = self._stop_task
+        if self._stop_attempted:
+            self._save_pending()  # sent, and its reply may still be on the way
         # Unloading must not forget the latch: the next setup restores it.
         self._rearm(persist=False)  # bumps the generation and cancels the in-flight task
         if task is not None:
@@ -283,23 +303,30 @@ class SocLimitController:
 
     def _rearm(self, *, keep_confirmed: bool = False, persist: bool = True) -> None:
         """Invalidate any in-flight Stop and optionally keep the confirmed target."""
+        had_latch = not keep_confirmed and self._confirmed_target is not None
         if not keep_confirmed:
-            had_latch = self._confirmed_target is not None
             self._confirmed_target = None
-            if had_latch and persist:
-                self._persist()
-        self._clear_pending()
+        self._clear_pending(persist=False)
+        if persist and (had_latch or self._saved_pending is not None):
+            self._persist()
         self._stop_attempted = False
         self._generation += 1
         if self._stop_task is not None and not self._stop_task.done():
             self._stop_task.cancel()
         self._stop_task = None
 
-    def _clear_pending(self) -> None:
+    def _clear_pending(self, *, persist: bool = True) -> None:
         self._pending = None
         if self._confirmed_target is None:
             self._pending_energy = None
             self._remember_session_time(None)
+        if persist and self._saved_pending is not None:
+            self._persist()
+
+    def _save_pending(self) -> None:
+        """Keep an unconfirmed Stop across a reload; a repeated one is not saved again."""
+        if self._pending is not None and self._pending != self._saved_pending:
+            self._persist()
 
     @property
     def enabled(self) -> bool:
@@ -640,6 +667,7 @@ class SocLimitController:
                 # showing evseEnabled == 1 confirms it as ours, and re-send
                 # while the charger is still charging.
                 self._stop_attempted = True
+                self._save_pending()
                 _LOGGER.debug("SOC-limit Stop unanswered; awaiting the next poll")
                 return
             # Vetoed before the wire or rejected: withdraw the provisional token
@@ -650,4 +678,5 @@ class SocLimitController:
             _LOGGER.debug("SOC-limit Stop not accepted; will retry")
             return
         self._stop_attempted = True
+        self._save_pending()
         _LOGGER.debug("SOC-limit Stop sent (%s%% >= %s%%); awaiting confirm", soc, target)

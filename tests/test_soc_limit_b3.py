@@ -122,8 +122,10 @@ def test_f018_a_new_session_while_home_assistant_was_down_stops_again():
     updater.data = {**updater.data, "evseEnabled": 0, "sessionEnergy": 29.0, "sessionTime": 30}
     new, scheduled, _ = _reloaded(updater)
     new.process()  # the counters went down against the stored ones: a new session
-    assert new._confirmed_target is None
-    assert len(scheduled) == 1
+    assert new._confirmed_target is None and scheduled == []
+    updater.data = {**updater.data, "sessionEnergy": 30.0}
+    new.process()  # the target again
+    assert len(scheduled) == 1 and updater.send_command.await_count == 2
 
 
 @pytest.mark.parametrize(
@@ -653,3 +655,107 @@ def test_reve_soc_stop_across_a_session_boundary(_wall, monkeypatch, boundary):
         poll(850, 0.7)
 
     assert updater.commands == [("evseEnabled", 1)] * (1 if boundary == "continuing" else 2)
+
+
+def _stop_accepted(updater):
+    """SOC limit whose Stop the charger accepted; no poll has shown it yet."""
+    ctrl, scheduled, events = _make(_calc(target=80, initial=20, cap=50, corr=0), updater)
+    asyncio.run(ctrl.async_load())
+    ctrl.set_enabled(True)
+    ctrl.restore_latch()
+    ctrl.process()
+    assert ctrl._pending is not None and events == []
+    return ctrl, scheduled, events
+
+
+def _latch_file():
+    return _SharedStore.files[soc_limit.soc_limit_store_key("e1")]
+
+
+def test_a_reload_before_the_stop_is_confirmed_still_reports_it_and_respects_a_resume():
+    updater = _with_entry(_updater(state=4, session_energy=30.0, ev=0))
+    ctrl, _, _ = _stop_accepted(updater)
+    asyncio.run(ctrl.async_shutdown())
+    _confirm(updater)  # the charger obeyed while the entry reloaded
+    new, scheduled, events = _reloaded(updater)
+    new.process()
+    new.process()
+    assert [event[1]["target_soc"] for event in events] == [80]
+    updater.data = {**updater.data, "state": 4, "evseEnabled": 0, "sessionEnergy": 31.0}
+    new.process()
+    assert scheduled == [] and updater.send_command.await_count == 1
+    assert "pending" not in _latch_file() and _latch_file()["target"] == 80
+
+
+def test_a_restart_before_the_stop_is_confirmed_remembers_it_without_a_shutdown():
+    updater = _with_entry(_updater(state=4, session_energy=30.0, ev=0))
+    _stop_accepted(updater)  # the process dies here
+    _confirm(updater)
+    new, _, events = _reloaded(updater)
+    new.process()
+    assert len(events) == 1
+
+
+def test_a_replug_during_the_reload_drops_the_unconfirmed_stop():
+    updater = _with_entry(_updater(state=4, session_energy=30.0, ev=0))
+    ctrl, _, _ = _stop_accepted(updater)
+    asyncio.run(ctrl.async_shutdown())
+    _confirm(updater)
+    updater.data = {**updater.data, "sessionEnergy": 0.1}
+    new, scheduled, events = _reloaded(updater)
+    new.process()
+    assert events == [] and scheduled == []
+    assert _latch_file() == {}
+
+
+def test_turning_the_limit_off_forgets_an_unconfirmed_stop():
+    updater = _with_entry(_updater(state=4, session_energy=30.0, ev=0))
+    ctrl, _, _ = _stop_accepted(updater)
+    ctrl.set_enabled(False)
+    assert _latch_file() == {}
+
+
+def test_a_stop_repeated_on_every_poll_is_saved_once(monkeypatch):
+    saves = []
+    save = _SharedStore.async_save
+
+    async def async_save(self, data):
+        saves.append(dict(data))
+        await save(self, data)
+
+    monkeypatch.setattr(_SharedStore, "async_save", async_save)
+    updater = _with_entry(_updater(state=4, session_energy=30.0, ev=0))
+    ctrl, _, events = _stop_accepted(updater)
+    for _ in range(5):  # the charger accepts and keeps charging
+        ctrl.process()
+    assert updater.send_command.await_count == 6 and events == []
+    assert len(saves) == 1
+
+
+@pytest.mark.parametrize("pending", [None, [], [80], ["80", 80], [80, 0], [80, 101], [True, 80], {"a": 1}, [80, 80, 80]])
+def test_a_damaged_unconfirmed_stop_is_dropped(pending):
+    updater = _with_entry(_updater(state=3, session_energy=30.0, ev=1))
+    _SharedStore.files[soc_limit.soc_limit_store_key("e1")] = {"target": None, "pending": pending}
+    new, _, events = _reloaded(updater)
+    new.process()
+    assert events == [] and _latch_file() == {}
+
+
+def test_a_reload_while_the_stop_is_on_the_wire_remembers_it():
+    updater = _with_entry(_updater(state=4, session_energy=30.0, ev=0))
+
+    async def reload_mid_flight(_cmd, _value, *, preflight):
+        assert preflight()
+        await ctrl.async_shutdown()
+        return True
+
+    updater.send_command.side_effect = reload_mid_flight
+    ctrl, _, _ = _make(_calc(target=80, initial=20, cap=50, corr=0), updater)
+    asyncio.run(ctrl.async_load())
+    ctrl.set_enabled(True)
+    ctrl.restore_latch()
+    ctrl.process()
+    _confirm(updater)
+    new, _, events = _reloaded(updater)
+    new.process()
+    assert len(events) == 1

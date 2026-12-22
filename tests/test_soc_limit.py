@@ -54,6 +54,12 @@ def _make(calc, updater):
     def _spawn(coro):
         # Run the controller's _stop() coroutine to completion so its
         # send_command + conditional event firing are observable.
+        if getattr(coro, "__name__", "") == "async_save":
+            # A latch save, also made from inside a running _stop(); the fake
+            # stores never wait, so one step completes it.
+            with pytest.raises(StopIteration):
+                coro.send(None)
+            return
         scheduled.append(coro)
         asyncio.run(coro)
 

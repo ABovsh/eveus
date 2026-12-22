@@ -10,6 +10,7 @@
 ### 🐛 Fixed
 
 - **Eveus 1.x and 2.x: Adaptive Charging showed Unknown in Auto 2.** Adaptive Mode already named the mode; the sensor now does too.
+- **The SOC limit forgot its stop if Home Assistant reloaded in the next few seconds.** The “SOC limit reached” event still comes, and a charge you resume is not stopped again.
 - **Card, REVE: schedule times could stay at a small size.** Beside tariff rows, one fit in a narrow or unfinished layout kept them small until the section was redrawn.
 
 ## 4.34.1 - 2026-12-17
