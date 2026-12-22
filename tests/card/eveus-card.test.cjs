@@ -2820,6 +2820,22 @@ test('a status row without a note keeps one line',()=>{
   assert.ok(!classes.has('status-wrap'));
 });
 
+// "Заряджання завершено вчора 17:17" ran 16 px past a 360 px card and lost its minutes.
+test('without a note, a time that does not fit beside the state moves under it',()=>{
+  const x=setupStatus({sections:['status']});
+  const classes=new Set(), measured=[], width={text:329,box:313};
+  const main={get scrollWidth(){measured.push(classes.has('status-wrap'));return width.text;},get clientWidth(){return width.box;}};
+  const row={classList:{add:(c)=>classes.add(c),remove:(c)=>classes.delete(c)},querySelector:(q)=>q==='.status-main'?main:null};
+  x.card.shadowRoot={innerHTML:'',querySelectorAll:()=>[],querySelector:(q)=>q==='.sl.status'?row:null};
+  x.card._fitLimitValues();
+  assert.ok(classes.has('status-wrap'));
+  width.box=343;
+  x.card._fitLimitValues();
+  assert.ok(!classes.has('status-wrap'),'a wider card brings it back');
+  assert.ok(measured.length&&measured.every((wrapped)=>!wrapped),'measured on one line');
+  assert.match(source,/\.status-wrap \.status-main:not\(:has\(\.status-note\)\)>\.status-since\{grid-column:2/);
+});
+
 test('two-line status: the note spans the row under the state, without the divider; narrow cards no longer squeeze it beside',()=>{
   assert.match(source,/\.sl\.status\.status-wrap \.status-main\{[^}]*flex-wrap:wrap/);
   assert.match(source,/\.sl\.status\.status-wrap \.status-note\{flex-basis:100%;white-space:normal/);

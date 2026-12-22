@@ -2553,13 +2553,14 @@ class EveusCard extends HTMLElement {
     const windows = [...this.shadowRoot.querySelectorAll('.sched-window')];
     const min = Math.min(...windows.map((el) => (el.dataset.fit && parseFloat(el.style.fontSize)) || Infinity));
     if (Number.isFinite(min)) for (const el of windows) el.style.fontSize = `${min}px`;
-    // A status note cut short beside the state takes its own line, as a fault's does;
-    // measured on one line each time, so a wider card brings it back.
+    // A status note cut short beside the state takes its own line, as a fault's does, and so
+    // does the time when there is no note; measured on one line each time, so a wider card
+    // brings it back.
     const status = this.shadowRoot.querySelector('.sl.status');
     if (status) {
       status.classList.remove('status-wrap');
-      const note = status.querySelector('.status-note');
-      if (note && overflows(note)) status.classList.add('status-wrap');
+      const last = status.querySelector('.status-note') ?? status.querySelector('.status-main');
+      if (last && overflows(last)) status.classList.add('status-wrap');
     }
   }
 }
@@ -3083,6 +3084,10 @@ const SURFACE_STYLE = `
 & .status-main:has(.status-note)>.status-state{grid-column:2;max-width:100%;line-height:1.1}
 & .status-main:has(.status-note)>.status-since{grid-column:3;margin-left:7px;color:var(--secondary-text-color)}
 & .sl.status .status-note{grid-column:2/-1;padding-left:0;font-size:14px;line-height:1.2}
+& .status-wrap .status-main:not(:has(.status-note)){display:grid;grid-template-columns:auto minmax(0,1fr);align-content:center;align-items:center;gap:2px 0;padding:0}
+& .status-wrap .status-main:not(:has(.status-note))>ha-icon{grid-row:1/span 2;margin-right:10px}
+& .status-wrap .status-main:not(:has(.status-note))>.status-state{max-width:100%;line-height:1.1}
+& .status-wrap .status-main:not(:has(.status-note))>.status-since{grid-column:2;color:var(--secondary-text-color)}
 
 /* Buttons: one raised pill each; a switched-on one fills with its colour. */
 & .panel.actions{padding:0;gap:5px;background:none}
