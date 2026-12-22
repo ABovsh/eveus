@@ -3921,5 +3921,7 @@ test('current slider: modern has no knob, only a line in the fill; classic keeps
   const modern=source.match(/const MODERN_STYLE = `([^`]*)`/)[1];
   for(const thumb of ['-webkit-slider-thumb','-moz-range-thumb'])assert.match(modern,new RegExp(`& \\.sl\\.current input::${thumb}\\{[^}]*opacity:0`));
   assert.doesNotMatch(source,/amp-scale|--marks|--lit/);
+  const radius=(part)=>modern.match(new RegExp(`\\.rw::${part}\\{[^}]*border-radius:([^;}]+)`))[1];
+  assert.equal(radius('after'),'11px','both ends of the fill are rounded alike');assert.equal(radius('before'),radius('after'));
   assert.match(source.match(/const MODULAR_STYLE = `([^`]*)`/)[1],/\.sl\.current input::-webkit-slider-thumb\{width:22px/);
 });

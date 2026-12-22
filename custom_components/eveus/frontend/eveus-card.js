@@ -3173,8 +3173,8 @@ const MODERN_STYLE = `
 & .sl.current{min-height:40px}
 & .sl.current .rw{margin:0 2px}
 & .sl.current .rw::before,& .sl.current .rw::after{content:"";position:absolute;left:0;top:5px;height:26px;pointer-events:none}
-& .sl.current .rw::before{right:0;border-radius:9px;background:var(--raised)}
-& .sl.current .rw::after{width:calc(22px + (100% - 22px)*var(--n,0));border-radius:9px 5px 5px 9px;
+& .sl.current .rw::before{right:0;border-radius:11px;background:var(--raised)}
+& .sl.current .rw::after{width:calc(22px + (100% - 22px)*var(--n,0));border-radius:11px;
   background:linear-gradient(color-mix(in srgb,var(--h) 38%,#06121d),color-mix(in srgb,var(--h) 38%,#06121d)) right 7px center/3px 14px no-repeat,linear-gradient(90deg,color-mix(in srgb,var(--h) 60%,transparent),var(--h))}
 & .sl.current .rw:has(input:disabled)::after{opacity:.45}
 & .sl.current input{position:relative;z-index:1}
