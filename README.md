@@ -183,7 +183,6 @@ A reading the charger's firmware does not report is not shown.
 - **Offline:** a card with Status shows only the status and the last session: `Offline · since 14:02 | 3h ago`. The time comes from Home Assistant's recorder, so a restart does not reset it. A card without Status keeps its sections and disables the controls.
 - **Standby and Stopped:** a card with **Status** uses the same compact layout in both states: it hides **Battery SOC** and **Meter**, while **Charger clock**, **Safety**, the session and section order stay. A plugged-in car that has reached its Target SOC with the SOC limit on keeps **Battery SOC**. Set `adapt: false` or turn off **Fit to the charger's state** in the editor to keep every section in every state.
 - **Compact readings:** energy and cost totals show whole kWh and whole currency amounts; session values share one font size that fits the row. On narrow cards, the readings move below the session label when needed, and **Charger clock** keeps the time zone whole by first hiding its icons, its label and the **Sync** text.
-- **Look:** **Modern** or **Classic**, chosen in the card editor. Both show the same sections, order and controls. New cards start in Modern; a card without the option stays Classic.
 - **Folding:** a card with six or more sections shows SOC settings, Adaptive charging, Limits, Schedules and Counters as one-line rows; tap a row to open it. A section's size **Small** always folds it, **Normal** keeps it open, **Large** shows bigger readings in a section with two items or fewer.
 - **Hints:** a fault shows the reading behind it and what to do. **Status** says why the charge runs below the set current. While **One charge** is on, Schedules and Limits say it ignores them, with a **Turn off** button. The SOC limit stays on: Home Assistant stops the charge at Target SOC even then. On REVE, while **Stop** is on they say Stop ignores them, also with **Turn off**, and manual mode started in the charger's app shows a manual-mode note with **Turn off**; before REVE_PLUS 1.0.3 see [Older REVE versions](#older-reve-versions).
 - **Taps:** tap a reading to open its entity. Long-press the battery tile to set Initial SOC, the target tile for Target SOC. Stopping a charge, raising the current, resetting a counter, turning off ground protection or a limit ask you to confirm. A refused change shows a message for 30 seconds. Target SOC and **Limit: SOC enabled** can be changed while the charger is off: Home Assistant keeps them.
@@ -213,7 +212,6 @@ sections:            # any of these, in any order; omit for all of them
 # device_id: ...     # only with several chargers; without it the card shows the first one and drops an open edit if that charger is removed
 # mode: basic        # advanced | basic (default: follows the integration)
 # language: uk       # auto (default, Home Assistant's language) | uk | en
-# look: modern       # modern | classic (default)
 # fold: false        # default: on from six sections
 # adapt: false       # default: on; hides what the charger's state leaves empty
 # size:              # per section: small (one line) | normal | large (two items or fewer)

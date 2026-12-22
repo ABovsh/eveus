@@ -36,8 +36,8 @@ const LARGE_MAX_ITEMS = 2;
 const LARGE_SCALE = 1.4, LARGE_SUB_SCALE = 1.15;
 // The last session's figures sit between separators, a little smaller than the live row's 15.
 const LAST_SESSION_FIT = 13;
-// Modern shows the battery figures this much larger, where they fit.
-const MODERN_LEAD_SCALE = 1.25;
+// The battery figures are this much larger than their data-fit, where they fit.
+const LEAD_SCALE = 1.25;
 // Month energy comes from Home Assistant's long-term statistics, asked again at most this often.
 const MONTH_REFRESH_MS = 15 * 60000;
 // How far back the recorder is asked when an outage or a Stop began.
@@ -146,7 +146,7 @@ const STATUS_BUTTONS = [
   {key: 'stop_charging', item: 'stop', label: 'stop', icon: STOP_SVG, title: 'stopTitle'},
 ];
 // Card words. English is the source; Ukrainian follows the integration's own uk.json names
-// (заряджання, Лічильник A, SOC) and the classic card's short labels.
+// (заряджання, Лічильник A, SOC) and the card's own short labels.
 const I18N = {
   en: {
     editGoal: 'Hold to edit target', tomorrow: 'Tomorrow', limitsOn: (n) => `${n} on`,
@@ -393,7 +393,7 @@ const EDITOR_I18N = {
     head: 'Sections', reset: 'Default order', advOnly: 'advanced mode only', up: 'Move up', down: 'Move down',
     device: 'Charger', mode: 'Mode', modeHelp: 'Empty follows the integration', language: 'Language',
     advanced: 'Advanced', basic: 'Basic', languages: {auto: 'Home Assistant language', uk: 'Українська', en: 'English'},
-    look: 'Look', lookHelp: 'Changes only the appearance; sections, order and controls stay the same', looks: {modern: 'Modern', classic: 'Classic'},
+
     fold: 'Fold settings', foldHelp: 'Long cards show settings as one-line summaries; tap one to open it',
     adapt: 'Fit to the charger\'s state', adaptHelp: 'With Status on the card: offline, only the status and the last session; in Standby or Stopped, Battery SOC and Meter are hidden; Charger clock stays visible',
     size: 'Size', sizes: {small: 'Small', normal: 'Normal', large: 'Large'}, largeHelp: 'Large: leave two items or fewer',
@@ -420,7 +420,7 @@ const EDITOR_I18N = {
     head: 'Розділи', reset: 'Типовий порядок', advOnly: 'лише розширений режим', up: 'Вище', down: 'Нижче',
     device: 'Станція', mode: 'Режим', modeHelp: 'Порожнє поле — як в інтеграції', language: 'Мова картки',
     advanced: 'Розширений', basic: 'Базовий', languages: {auto: 'Мова Home Assistant', uk: 'Українська', en: 'English'},
-    look: 'Вигляд', lookHelp: 'Змінює лише оформлення; розділи, порядок і керування лишаються', looks: {modern: 'Сучасний', classic: 'Класичний'},
+
     fold: 'Згортати налаштування', foldHelp: 'Довга картка показує налаштування одним рядком; натисніть рядок, щоб розгорнути',
     adapt: 'Підлаштовувати під стан станції', adaptHelp: 'Якщо на картці є Стан: без зв\'язку лишаються стан і остання сесія; в очікуванні або після Стоп приховані Заряд батареї й Показники; Годинник станції залишається',
     size: 'Розмір', sizes: {small: 'Малий', normal: 'Звичайний', large: 'Великий'}, largeHelp: 'Великий: залиште не більше двох елементів',
@@ -439,9 +439,6 @@ const VOLTAGE_LOW_V = 205, VOLTAGE_HIGH_V = 253;
 // Not Charging Reason states for a stop at a session limit.
 const LIMIT_STOPS = new Set(['Energy Limit Reached', 'Time Limit Reached', 'Cost Limit Reached']);
 
-// Classic is the look a saved card keeps; the card picker starts new cards in Modern.
-const LOOKS = ['classic', 'modern'];
-
 const validateSectionSizes = (sizes) => {
   for (const [section, size] of Object.entries(sizes || {})) {
     if (!sizesOf(section).includes(size)) throw new Error(`size: ${section} takes ${SECTIONS.includes(section) ? sizesOf(section).join(', ') : 'nothing'}`);
@@ -449,7 +446,7 @@ const validateSectionSizes = (sizes) => {
 };
 
 class EveusCard extends HTMLElement {
-  static getStubConfig() { return {sections: [...SECTIONS], look: 'modern'}; }
+  static getStubConfig() { return {sections: [...SECTIONS]}; }
   static getConfigElement() { return document.createElement('eveus-card-editor'); }
   setConfig(config) {
     const sections = sectionsOf(config);
@@ -457,7 +454,6 @@ class EveusCard extends HTMLElement {
       throw new Error(`Available sections: ${SECTIONS.join(', ')}`);
     }
     validateSectionSizes(config.size);
-    if (config.look && !LOOKS.includes(config.look)) throw new Error(`look: ${LOOKS.join(', ')}`);
     this._clearInteractions();
     this._config = {...config, sections: [...new Set(sections)]};
     this._ids = null;
@@ -2397,21 +2393,19 @@ class EveusCard extends HTMLElement {
       : null;
     const body = !this._resolved ? `<div class="message">${this._t.loading}</div>`
       : this._controlFeedback() + this._alertStrip() + this._config.sections.filter((section) => !this._hidden(section)).map((section) => this._section(section)).join('');
-    // The charger's state colours the card itself (glow, status badge); charging adds the
-    // old card's slow pulse. A data attribute, not a class: alert tints stay section-scoped.
+    // The charger's state colours the card itself (glow, status badge); charging adds a
+    // slow pulse. A data attribute, not a class: alert tints stay section-scoped.
     const mood = this._resolved && this._ids?.state ? this._statusView().cls : 'idle';
     const light = this._hass.themes?.darkMode === false;
-    const modern = this._config.look === 'modern';
     // Keep the ha-card and swap only what is inside it: a freshly created ha-card renders its
     // slot a frame later, the card is 0 px tall for that frame, and the page scrolls to the top.
     const haCard = this.shadowRoot.querySelector?.('ha-card');
     if (haCard) {
       haCard.setAttribute('data-state', mood);
       if (light) haCard.setAttribute('data-theme', 'light'); else haCard.removeAttribute('data-theme');
-      if (modern) haCard.setAttribute('data-look', 'modern'); else haCard.removeAttribute('data-look');
       this._patch(haCard, body);
     } else {
-      this.shadowRoot.innerHTML = `<style>${MODULAR_STYLE}${MODERN_RULES}</style><ha-card data-state="${mood}"${light ? ' data-theme="light"' : ''}${modern ? ' data-look="modern"' : ''}>${body}</ha-card>`;
+      this.shadowRoot.innerHTML = `<style>${CARD_STYLE}</style><ha-card data-state="${mood}"${light ? ' data-theme="light"' : ''}>${body}</ha-card>`;
       this._parts = null;
     }
     // The browser's top layer puts the question above every dashboard card: a fixed bar
@@ -2463,9 +2457,8 @@ class EveusCard extends HTMLElement {
       range.selectNodeContents(el);
       return range.getBoundingClientRect().width > el.getBoundingClientRect().width + 0.01;
     };
-    const modern = this._config?.look === 'modern';
     const fit = (el) => {
-      const lead = modern && el.matches?.('.soc-tile .tile-big b') ? MODERN_LEAD_SCALE : 1;
+      const lead = el.matches?.('.soc-tile .tile-big b') ? LEAD_SCALE : 1;
       let size = Math.max(11, Math.round((Number(el.dataset.fit) || 18) * lead));
       el.style.fontSize = `${size}px`;
       while (size > 11 && overflows(el)) {
@@ -2572,9 +2565,9 @@ class EveusCard extends HTMLElement {
 
 const MODULAR_STYLE = `
 :host{display:block}
-ha-card{box-sizing:border-box;display:flex;flex-direction:column;gap:1px;padding:2px 4px 1px;border-radius:14px;overflow:hidden;line-height:1.2}
+ha-card{box-sizing:border-box;display:flex;flex-direction:column;overflow:hidden;line-height:1.2}
 .guard-ask{position:fixed;inset:auto 12px calc(12px + env(safe-area-inset-bottom));z-index:10;box-sizing:border-box;width:auto;height:auto;max-width:480px;margin:0 auto;overflow:visible;color:var(--primary-text-color);display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:12px;border:1px solid #f39c12;border-radius:10px;background:var(--ha-card-background,var(--card-background-color,#1c1c1c));box-shadow:0 4px 12px #0006}.guard-ask span{flex:1 1 180px}.guard-ask button{min-height:32px;cursor:pointer}
-.sl{box-sizing:border-box;display:flex;align-items:center;gap:6px;min-width:0;padding:1px 8px;border:1px solid rgba(127,127,127,.16);border-radius:10px;background:rgba(127,127,127,.05)}
+.sl{box-sizing:border-box;display:flex;align-items:center;gap:6px;min-width:0;border:1px solid rgba(127,127,127,.16);background:rgba(127,127,127,.05)}
 ha-icon{--mdc-icon-size:16px;color:var(--secondary-text-color);flex:none}
 .label{font-size:13px;font-weight:600;white-space:nowrap;color:var(--primary-text-color)}
 .rw{position:relative;flex:1;display:flex;align-items:center;min-width:0}
@@ -2595,16 +2588,16 @@ input:disabled{cursor:not-allowed;opacity:.45}
 input:focus-visible,button:focus-visible{outline:2px solid var(--primary-color,#3498db);outline-offset:2px}
 .message,.error{font-size:12px;padding:2px 8px;color:var(--secondary-text-color)}.error{color:var(--error-color,#e74c3c)}
 .cmd-error{display:block;width:100%;margin:0;border:0;background:transparent;font-family:inherit;text-align:left;color:var(--error-color,#e74c3c);cursor:pointer}
-.limits{box-sizing:border-box;display:flex;flex-direction:column;gap:1px;min-width:0;padding:2px 2px 0;border:1px solid rgba(127,127,127,.16);border-radius:10px;background:rgba(127,127,127,.04)}
+.limits{box-sizing:border-box;display:flex;flex-direction:column;gap:1px;min-width:0;border:1px solid rgba(127,127,127,.16)}
 .limits-head{display:flex;align-items:center;justify-content:space-between;min-height:16px;padding:0 3px;gap:6px}
 .limits-head>span{display:flex;align-items:center;gap:5px;font-size:13px}.limits-head>span ha-icon{color:var(--primary-color,#3498db)}
 .disable-all,.limit-toggle,.limit-value button{box-sizing:border-box;border:0;font-family:inherit;color:inherit;cursor:pointer;touch-action:manipulation}
-.disable-all{display:flex;align-items:center;gap:4px;min-height:20px;padding:1px 6px;border:1px solid rgba(127,127,127,.25);border-radius:8px;background:rgba(127,127,127,.08);font-size:11px;font-weight:600}
+.disable-all{display:flex;align-items:center;gap:4px;min-height:20px;padding:1px 6px;border:1px solid rgba(127,127,127,.25);border-radius:8px;font-size:11px;font-weight:600}
 .disable-all i,.limit-toggle i{width:7px;height:7px;border-radius:50%;background:var(--secondary-text-color);opacity:.45}
-.disable-all.active{border-color:#f39c1299;background:#f39c1224;color:#f39c12}.disable-all.active i{background:#f39c12;opacity:1}
-.limits-grid{display:grid;gap:1px;min-width:0}.limits-grid.four{grid-template-columns:repeat(4,minmax(0,1fr))}.limits-grid.three{grid-template-columns:repeat(3,minmax(0,1fr))}.limits-grid.two{grid-template-columns:repeat(2,minmax(0,1fr))}.limits-grid.one{grid-template-columns:minmax(0,1fr)}
-.limit-tile{box-sizing:border-box;min-width:0;padding:1px 1px 0;border:1px solid rgba(127,127,127,.18);border-radius:8px;background:rgba(127,127,127,.06)}
-.limit-tile.active{border-color:#2ecc7188;background:#2ecc7118}.limit-tile.active .limit-toggle{color:#2ecc71}.limit-tile.active .limit-toggle i{background:#2ecc71;opacity:1}
+.disable-all.active{color:#f39c12}.disable-all.active i{background:#f39c12;opacity:1}
+.limits-grid{display:grid;min-width:0}.limits-grid.four{grid-template-columns:repeat(4,minmax(0,1fr))}.limits-grid.three{grid-template-columns:repeat(3,minmax(0,1fr))}.limits-grid.two{grid-template-columns:repeat(2,minmax(0,1fr))}.limits-grid.one{grid-template-columns:minmax(0,1fr)}
+.limit-tile{box-sizing:border-box;min-width:0;padding:1px 1px 0;border:1px solid rgba(127,127,127,.18)}
+.limit-tile.active .limit-toggle{color:#2ecc71}.limit-tile.active .limit-toggle i{background:#2ecc71;opacity:1}
 .limits-grid.suspended .limit-tile:not(.active){border-color:rgba(127,127,127,.18);background:rgba(127,127,127,.035)}.limits-grid.suspended .limit-tile.saved .limit-toggle i{background:#f39c12;opacity:.7}
 .limit-toggle{display:flex;align-items:center;width:100%;min-width:0;height:14px;padding:0 2px;background:transparent;font-size:10px;font-weight:600;gap:2px}
 .limit-toggle span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.limit-toggle i{margin-left:auto;flex:none;width:6px;height:6px}
@@ -2627,11 +2620,11 @@ button:disabled{cursor:not-allowed;opacity:.4}.limits.off{opacity:.55}
 .safety-value{white-space:nowrap;font-size:13px;font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums;color:var(--primary-text-color)}
 .safety-value small{margin-left:1px;font-size:.75em;font-weight:500;color:inherit}
 .safety-value.good{color:#2ecc71}.safety-value.bad{color:#e74c3c}
-.sl.safety.safety-good{background:rgba(46,204,113,.08);border-color:rgba(46,204,113,.35)}
+.sl.safety.safety-good{border-color:rgba(46,204,113,.35)}
 .sl.safety.safety-bad{background:rgba(231,76,60,.16);border-color:rgba(231,76,60,.5)}
-.sl.status{gap:4px;padding:1px 2px 1px 6px}.sl.status.off{opacity:1}
-.status-main{display:flex;align-items:center;gap:5px;flex:1;min-width:0;overflow:hidden;height:24px;padding:0;margin:0;border:0;background:transparent;font-family:inherit;color:inherit;cursor:pointer;text-align:left;-webkit-tap-highlight-color:transparent}
-.status-state{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:13px;font-weight:600;white-space:nowrap;color:var(--primary-text-color)}
+.sl.status{gap:4px}.sl.status.off{opacity:1}
+.status-main{display:flex;align-items:center;flex:1;min-width:0;overflow:hidden;padding:0;margin:0;border:0;background:transparent;font-family:inherit;color:inherit;cursor:pointer;text-align:left;-webkit-tap-highlight-color:transparent}
+.status-state{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;font-weight:600;white-space:nowrap;color:var(--primary-text-color)}
 .status-state.charging{color:#2ecc71}.status-state.paused{color:#f39c12}.status-state.fault{color:#e74c3c}.status-state.offline{color:var(--secondary-text-color)}
 .status-note{flex:0 1000 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:var(--secondary-text-color)}
 .sl.status.status-alert-fault{background:rgba(231,76,60,.16);border-color:rgba(231,76,60,.5)}
@@ -2644,10 +2637,9 @@ ha-card{container-type:inline-size}
 .info-value{min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:15px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--primary-text-color)}
 .info-value small{font-size:.7em;font-weight:500;color:var(--secondary-text-color)}
 .info-sep{font-style:normal;margin:0 2px;color:var(--secondary-text-color)}
-.limits.controls{padding-top:1px}.limits.controls .limit-toggle{cursor:default;color:var(--secondary-text-color)}
+.limits.controls .limit-toggle{cursor:default;color:var(--secondary-text-color)}
 .limit-value.readonly{grid-template-columns:minmax(0,1fr)}.limit-value.readonly b{color:var(--secondary-text-color)}
-
-.adaptive-mode{box-sizing:border-box;height:22px;min-width:0;padding:0 4px;border:1px solid rgba(127,127,127,.3);border-radius:8px;background:rgba(127,127,127,.08);color:var(--primary-text-color);font-family:inherit;font-size:13px;font-weight:600;cursor:pointer}
+.adaptive-mode{box-sizing:border-box;height:22px;min-width:0;padding:0 4px;border:1px solid rgba(127,127,127,.3);border-radius:8px;color:var(--primary-text-color);font-family:inherit;font-size:13px;font-weight:600;cursor:pointer}
 .adaptive-mode option{color:#000}
 .adaptive-threshold{flex:1;min-width:84px;max-width:130px}.adaptive-threshold .limit-value{height:22px}
 .sl.adaptive .info-item{margin-left:auto}
@@ -2658,24 +2650,24 @@ ha-card{container-type:inline-size}
 /* ---- One skin for every section: flat panels, no resting borders,
    one accent for section icons, one chip style, one type scale. Borders appear only as state
    (active / suspended / alert), so a border always means something. ---- */
-ha-card{--accent:var(--primary-color,#3498db);--panel:rgba(127,127,127,.075);--tile:rgba(127,127,127,.09);--chip:rgba(127,127,127,.12);gap:3px;padding:4px}
-.sl,.limits,.panel{border:1px solid transparent;border-radius:12px;background:var(--panel)}
-.sl{min-height:30px;padding:1px 8px}
+ha-card{--accent:var(--primary-color,#3498db);--panel:rgba(127,127,127,.075);--tile:rgba(127,127,127,.09);--chip:rgba(127,127,127,.12)}
+.sl,.limits,.panel{border:1px solid transparent;background:var(--panel)}
+.sl{min-height:30px}
 .sl>ha-icon,.limits-head>span ha-icon{--mdc-icon-size:17px;color:var(--accent)}
 .label,.limits-head>span{font-size:14px;font-weight:600}
-.limits{gap:2px;padding:2px 3px 3px}.limits-head{min-height:22px;padding:0 1px 0 5px}
+.limits{gap:2px}.limits-head{min-height:22px;padding:0 1px 0 5px}
 .limits-grid,.tiles{gap:3px}
 .limit-tile,.tile{border:1px solid transparent;border-radius:9px;background:var(--tile)}
 .limit-tile{padding:2px 2px 1px}
 .limit-toggle,.tile-head{font-size:10.5px;font-weight:600;letter-spacing:.02em;color:var(--secondary-text-color)}
 .limit-tile.active .limit-toggle{color:#2ecc71}
 .limit-value{height:22px}.limit-value>button[data-limit-step]{font-size:17px}
-.disable-all,.adaptive-mode{height:24px;min-height:22px;border:1px solid transparent;border-radius:12px;background:var(--chip);font-size:12px;font-weight:600}
-.status-state{font-size:14px}.status-main>ha-icon{--mdc-icon-size:17px;color:var(--accent)}
+.disable-all,.adaptive-mode{height:24px;min-height:22px;border:1px solid transparent;border-radius:12px;font-size:12px;font-weight:600}
+.status-main>ha-icon{color:var(--accent)}
 .info-value,.sv{font-size:15px;font-weight:650}
 .safety-value{font-size:14px}
 .sl.safety>ha-icon{color:var(--accent)}.sl.safety.safety-good>ha-icon{color:#2ecc71}.sl.safety.safety-bad>ha-icon{color:#e74c3c}
-.sl.safety.safety-good{background:rgba(46,204,113,.09);border-color:transparent}
+.sl.safety.safety-good{border-color:transparent}
 .sl.adaptive{gap:8px}.adaptive-mode{padding:0 8px}
 .adaptive-threshold{flex:none;width:112px;min-width:0;max-width:none}.adaptive-threshold .limit-value{height:24px}
 .panel{box-sizing:border-box;display:flex;flex-direction:column;gap:4px;min-width:0;padding:3px}
@@ -2688,48 +2680,32 @@ ha-card{--accent:var(--primary-color,#3498db);--panel:rgba(127,127,127,.075);--t
 .tile-big b{min-width:0;overflow:hidden;font-weight:700}.tile-big small{font-size:.6em;font-weight:500;color:var(--secondary-text-color);margin-left:1px}
 .tile-sub{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;font-weight:600;color:var(--secondary-text-color);font-variant-numeric:tabular-nums}
 .tile-sub small{font-size:.85em;font-weight:500}.tile-note{font-weight:500;opacity:.8}
-/* ---- Glass and glow from the 4.24.0 card, one hue per section.
-   --c = charger state colour (card glow, status badge). --h = the section's own hue: its icon
-   badge, a faint glass gradient and a hairline border. Structure and sizes stay as above. ---- */
-ha-card{--c:#7f8c8d;position:relative;isolation:isolate;
-  background:radial-gradient(140% 90px at 0 0,color-mix(in srgb,var(--c) 22%,transparent),transparent 70%),var(--ha-card-background,var(--card-background-color,#1c1c1c));transition:box-shadow .4s}
-ha-card[data-state=charging]{--c:#2ecc71;animation:card-pulse 2.6s ease-in-out infinite}
+/* ---- One hue per section.
+   --c = charger state colour (card glow, status badge). --h = the section's own hue, for its icon. ---- */
+ha-card{--c:#7f8c8d;position:relative;isolation:isolate;transition:box-shadow .4s}
+ha-card[data-state=charging]{--c:#2ecc71}
 ha-card[data-state=paused]{--c:#f39c12}ha-card[data-state=fault]{--c:#e74c3c}ha-card[data-state=offline]{--c:#636e72}ha-card[data-state=idle]{--c:#3498db}
-@keyframes card-pulse{0%,100%{box-shadow:0 1px 10px color-mix(in srgb,var(--c) 18%,transparent)}50%{box-shadow:0 2px 24px color-mix(in srgb,var(--c) 42%,transparent)}}
 .sl,.limits,.panel{--h:#95a5a6;border-color:color-mix(in srgb,var(--h) 16%,transparent);
   background:linear-gradient(135deg,color-mix(in srgb,var(--h) 13%,transparent),color-mix(in srgb,var(--h) 3%,transparent) 65%)}
 .sl.status{--h:var(--c)}.sl.current{--h:#3498db}.sl.info.basic{--h:#f5c542}.limits{--h:#f39c12}
 .panel.adaptive{--h:#22c1c3}.panel.meter,.sl.meter{--h:#f5c542}.panel.actions{--h:#95a5a6}.sl.safety{--h:#2ecc71}.sl.safety.safety-bad{--h:#e74c3c}
 .panel.soc,.limits.controls{--h:#3498db}:is(.panel.soc,.limits.controls):is(.soc-low){--h:#e74c3c}:is(.panel.soc,.limits.controls):is(.soc-mid){--h:#f39c12}:is(.panel.soc,.limits.controls):is(.soc-high){--h:#2ecc71}:is(.panel.soc,.limits.controls):is(.soc-reached){--h:#a78bfa}:is(.panel.soc,.limits.controls):is(.soc-off){--h:#636e72}
-/* Icon badges: every section's lead icon sits in a tinted rounded square of its hue. */
+/* Icon badges: every section's lead icon sits on a tint of its hue. */
 .sl>ha-icon,.limits-head>span ha-icon,.status-main>ha-icon,.panel-title>ha-icon{--mdc-icon-size:16px;box-sizing:content-box;padding:4px;border-radius:8px;color:var(--h,var(--c));
   background:color-mix(in srgb,var(--h,var(--c)) 20%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--h,var(--c)) 28%,transparent)}
-.status-main>ha-icon{color:var(--c);background:color-mix(in srgb,var(--c) 22%,transparent)}
-.sl{padding:2px 8px 2px 3px}.limits-head{padding-left:1px}
+.status-main>ha-icon{color:var(--c)}
+.limits-head{padding-left:1px}
 .panel.history .tile-head,.limits.controls .limit-toggle{color:color-mix(in srgb,var(--h) 75%,var(--secondary-text-color))}
-/* Counters and a healthy clock are reference data; reserve the stronger section glass
-   for the status, live charging readings and controls. Fault/reset colours still win. */
-.panel.history:not(.asking-reset),.sl.time:not(.time-bad){border-color:color-mix(in srgb,var(--h) 10%,transparent);
-  background:linear-gradient(135deg,color-mix(in srgb,var(--h) 7%,transparent),color-mix(in srgb,var(--h) 2%,transparent) 65%)}
 .limit-tile,.tile{background:linear-gradient(160deg,rgba(255,255,255,.06),rgba(127,127,127,.05))}
-.limit-tile.active{background:linear-gradient(145deg,color-mix(in srgb,#2ecc71 24%,transparent),color-mix(in srgb,#2ecc71 7%,transparent));border-color:color-mix(in srgb,#2ecc71 55%,transparent)}
-/* Charging glow on live values, like 4.24.0. */
-ha-card[data-state=charging] .sl.status>.status-main>ha-icon{animation:icon-glow 2.6s ease-in-out infinite}
-@keyframes icon-glow{0%,100%{filter:drop-shadow(0 0 2px color-mix(in srgb,var(--c) 40%,transparent))}50%{filter:drop-shadow(0 0 8px color-mix(in srgb,var(--c) 85%,transparent))}}
-.panel.soc{flex-direction:row;align-items:center;gap:8px;padding:4px 6px 4px 4px;overflow:hidden;position:relative}
-/* Slider: filled gradient up to the thumb, dim rest, glowing thumb. */
-.sl.current input::-webkit-slider-runnable-track{background:linear-gradient(90deg,#1f6fb2,#3498db calc(var(--n,1)*100%),rgba(127,127,127,.28) calc(var(--n,1)*100%))}
-.sl.current input::-moz-range-track{background:rgba(127,127,127,.28)}.sl.current input::-moz-range-progress{height:4px;border-radius:4px;background:linear-gradient(90deg,#1f6fb2,#3498db)}
+.panel.soc{flex-direction:row;align-items:center;overflow:hidden;position:relative}
 .sl.current input::-webkit-slider-thumb{box-shadow:0 0 0 3px color-mix(in srgb,#3498db 28%,transparent),0 0 8px #3498db99}
 .sv{font-weight:750}
 /* ---- Bigger values and touch targets, one job per section. ---- */
 .sl{min-height:32px}
-.sl.status{min-height:34px;padding:2px 8px 2px 3px}.status-main{height:28px;gap:7px}.status-state{font-size:15px;font-weight:700;line-height:1;flex-shrink:0;max-width:calc(100% - 31px)}.status-since{flex:0 0 auto;font-size:14px;font-weight:600;line-height:1;white-space:nowrap;color:var(--primary-text-color)}
+.sl.status{min-height:34px}.status-state{font-weight:700;line-height:1;flex-shrink:0}.status-since{flex:0 0 auto;font-size:14px;font-weight:600;line-height:1;white-space:nowrap;color:var(--primary-text-color)}
 .status-note{font-size:14px;font-weight:500;line-height:1;color:color-mix(in srgb,var(--primary-text-color) 72%,transparent)}
-.status-note::before{content:'';display:inline-block;width:1px;height:14px;margin-right:7px;vertical-align:-2px;background:currentColor;opacity:.45}
-.sl.status.status-alert-fault .status-note::before,.sl.status.status-wrap .status-note::before{display:none}
-/* Actions: three big buttons, icon over name over state (4.24.0 icons). */
-.panel.actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:4px}
+/* Actions: three big buttons, icon over name over state (the 4.24.0 icons). */
+.panel.actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
 .act-btn{--b:#95a5a6;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;min-width:0;min-height:56px;padding:4px 2px 3px;margin:0;
   border:1px solid rgba(127,127,127,.18);border-radius:11px;background:linear-gradient(160deg,rgba(255,255,255,.07),rgba(127,127,127,.05));font-family:inherit;color:var(--primary-text-color);cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;transition:background .2s,box-shadow .2s}
 .act-btn:active{transform:scale(.97)}
@@ -2738,29 +2714,25 @@ ha-card[data-state=charging] .sl.status>.status-main>ha-icon{animation:icon-glow
 .act-state{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;font-weight:600;color:var(--secondary-text-color)}
 .status-connect_to_ocpp{--b:#3498db}.status-one_charge{--b:#2ecc71}.status-stop_charging{--b:#e74c3c}
 .act-btn:not(.on):not(.asking) .act-icon ha-icon{color:color-mix(in srgb,var(--b) 70%,var(--secondary-text-color))}
-.act-btn.on,.act-btn.asking{border-color:color-mix(in srgb,var(--b) 60%,transparent);background:linear-gradient(145deg,color-mix(in srgb,var(--b) 26%,transparent),color-mix(in srgb,var(--b) 8%,transparent));box-shadow:0 0 12px color-mix(in srgb,var(--b) 30%,transparent)}
 .act-btn.on .act-state,.act-btn.asking .act-state{color:var(--b)}
 .act-btn.status-stop_charging.asking{--b:#e74c3c;animation:ask-blink 1s ease-in-out infinite}
 @keyframes ask-blink{50%{box-shadow:0 0 18px color-mix(in srgb,#e74c3c 55%,transparent)}}
 /* Meter: the charger screen's three big numbers. */
-.panel.meter{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;padding:4px}
+.panel.meter{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
 .meter-item{box-sizing:border-box;display:flex;flex-direction:column;align-items:flex-start;min-width:0;padding:3px 8px 4px;margin:0;border:0;border-radius:9px;background:linear-gradient(160deg,rgba(255,255,255,.06),rgba(127,127,127,.04));font-family:inherit;color:inherit;text-align:left;cursor:pointer;-webkit-tap-highlight-color:transparent}
-.meter-head{display:flex;align-items:center;gap:3px;font-size:11px;font-weight:600;color:color-mix(in srgb,var(--h) 70%,var(--secondary-text-color))}.meter-head ha-icon{--mdc-icon-size:14px;color:var(--h)}
+.meter-head{display:flex;align-items:center;gap:3px;font-weight:600;color:color-mix(in srgb,var(--h) 70%,var(--secondary-text-color))}.meter-head ha-icon{--mdc-icon-size:14px;color:var(--h)}
 .meter-value{display:block;max-width:100%;overflow:hidden;white-space:nowrap;font-size:24px;font-weight:800;line-height:1.15;letter-spacing:-.01em;font-variant-numeric:tabular-nums;color:var(--primary-text-color)}
 .meter-value small{font-size:.58em;font-weight:600;margin-left:1px;color:var(--secondary-text-color)}
 .meter-value.bad{color:#e74c3c}
 .meter.idle .info-row{justify-content:flex-end}.meter.idle .info-value{font-size:17px;font-weight:800}.meter.idle .info-value.bad{color:#e74c3c}
-ha-card[data-state=charging] .meter-value:not(.bad){color:#2ecc71;text-shadow:0 0 12px color-mix(in srgb,#2ecc71 40%,transparent)}
+ha-card[data-state=charging] .meter-value:not(.bad){color:#2ecc71}
 /* Session: one thin row under the meter. */
 .sl.session{gap:6px}.sl.session .info-item{flex:1;justify-content:flex-end}
 /* Current: a slider anyone can grab. */
-.sl.current{min-height:42px}
 .sl.current input[type=range]{height:36px}
-.sl.current input::-webkit-slider-runnable-track{height:6px;border-radius:6px}
-.sl.current input::-webkit-slider-thumb{width:22px;height:22px;margin-top:-8px;border:0}
-.sl.current input::-moz-range-thumb{width:22px;height:22px;border:0}
-.sl.current input::-moz-range-track,.sl.current input::-moz-range-progress{height:6px}
-.sl.current .mk{top:7px;height:22px}
+.sl.current input::-webkit-slider-runnable-track{border-radius:6px}
+.sl.current input::-webkit-slider-thumb{width:22px;border:0}
+.sl.current input::-moz-range-thumb{width:22px;border:0}
 .sv{font-size:17px}
 /* Steppers: wider +/−, taller value. */
 .limit-value{grid-template-columns:18px minmax(0,1fr) 18px;height:26px}
@@ -2769,26 +2741,23 @@ ha-card[data-state=charging] .meter-value:not(.bad){color:#2ecc71;text-shadow:0 
 .limit-value>button[data-limit-step]:active{background:rgba(127,127,127,.2)}
 .limit-toggle{height:16px;font-size:10.5px;letter-spacing:0;padding:0 1px 0 3px}.limit-toggle i{width:8px;height:8px}
 .disable-all{height:24px;font-size:12.5px}
-/* Battery: 4.24.0 pair + bar, coloured by SOC, glowing while charging. */
-.panel.soc{flex-direction:column;align-items:stretch;gap:6px;padding:4px 4px 7px}
+/* Battery: a pair of tiles over a bar, coloured by SOC. */
+.panel.soc{flex-direction:column;align-items:stretch}
 .soc-tile{gap:1px;padding:4px 9px 5px}
 .soc-tile .tile-head{font-size:11.5px}.soc-tile .tile-head ha-icon{--mdc-icon-size:16px;color:var(--h)}
 .soc-tile .tile-big{font-size:22px;font-weight:800;align-items:baseline}.soc-tile .tile-big b{color:var(--h)}
 .panel.soc.soc-idle .soc-tile .tile-big b,.panel.soc.soc-off .soc-tile .tile-big b{color:var(--primary-text-color)}
 .soc-tile .tile-sub{font-size:12px}
-ha-card[data-state=charging] .panel.soc:not(.soc-reached) .soc-tile{border-color:color-mix(in srgb,var(--h) 50%,transparent);background:linear-gradient(145deg,color-mix(in srgb,var(--h) 20%,transparent),color-mix(in srgb,var(--h) 5%,transparent));box-shadow:0 0 10px color-mix(in srgb,var(--h) 22%,transparent)}
-.panel.soc.soc-reached .soc-tile{border-color:color-mix(in srgb,#a78bfa 45%,transparent)}
-.soc-bar{position:relative;height:8px;margin:0 6px;border-radius:4px;background:rgba(127,127,127,.2)}
-.soc-base{position:absolute;left:0;top:0;bottom:0;border-radius:4px 0 0 4px;background:rgba(127,127,127,.42)}
-.soc-fill{position:absolute;top:0;bottom:0;border-radius:0 4px 4px 0;background:linear-gradient(90deg,color-mix(in srgb,var(--h) 55%,transparent),var(--h));box-shadow:0 0 8px color-mix(in srgb,var(--h) 60%,transparent)}
-ha-card[data-state=charging] .soc-fill{animation:icon-glow 2.6s ease-in-out infinite}
-.soc-target{position:absolute;top:-4px;width:3px;height:16px;border-radius:2px;background:var(--primary-text-color);transform:translateX(-50%);box-shadow:0 0 0 1px rgba(0,0,0,.35)}
+.soc-bar{position:relative}
+.soc-base{position:absolute;left:0;top:0;bottom:0}
+.soc-fill{position:absolute;top:0;bottom:0}
+.soc-target{position:absolute;border-radius:2px;background:var(--primary-text-color);transform:translateX(-50%);box-shadow:0 0 0 1px rgba(0,0,0,.35)}
 .limits.controls .limit-toggle{color:color-mix(in srgb,var(--h) 80%,var(--secondary-text-color))}
 /* Adaptive: named, mode on the right, what it does underneath. */
-.panel.adaptive{gap:2px;padding:3px 4px 3px 3px}
+.panel.adaptive{gap:2px}
 .panel-head{display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:28px}
 .panel-title{display:flex;align-items:center;gap:6px;min-width:0;font-size:14px;white-space:nowrap}.panel-title b{font-weight:600;overflow:hidden;text-overflow:ellipsis}
-.adaptive-mode{height:30px;padding:0 10px;font-size:13.5px;border:1px solid color-mix(in srgb,var(--h) 45%,transparent);background:color-mix(in srgb,var(--h) 14%,transparent)}
+.adaptive-mode{height:30px;padding:0 10px;font-size:13.5px;border:1px solid color-mix(in srgb,var(--h) 45%,transparent)}
 .adaptive-row{display:flex;align-items:center;gap:5px;min-height:30px;padding:0 4px 0 6px}
 .adaptive-hint{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:12px;color:var(--secondary-text-color);white-space:nowrap}
 .adaptive-threshold{flex:none;width:104px}.adaptive-threshold .limit-value{height:28px}
@@ -2808,10 +2777,8 @@ ha-card[data-state=charging] .soc-fill{animation:icon-glow 2.6s ease-in-out infi
 .reset-no,.reset-yes{flex:none;height:34px;padding:0 12px;border:1px solid rgba(127,127,127,.3);border-radius:10px;background:rgba(127,127,127,.12);font-family:inherit;font-size:13px;font-weight:700;color:inherit;cursor:pointer}
 .reset-yes{border-color:#e74c3c;background:#e74c3c;color:#fff}
 .panel.history.asking-reset{--h:#e74c3c}
-
 /* Narrow cards use the spare vertical space so labels and controls remain legible. */
 @container (max-width:340px){
-  .status-main{height:auto;min-height:28px}
   .soc-tile .tile-sub{white-space:normal;overflow:visible;text-overflow:clip;line-height:1.1}
   .soc-tile .nw{white-space:nowrap}.soc-tile .per-kwh{display:block}.soc-tile .per-kwh .info-sep{display:none}
   .panel.actions:not([style]){grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -2827,7 +2794,6 @@ ha-card[data-state=charging] .soc-fill{animation:icon-glow 2.6s ease-in-out infi
   .panel.history .hist-tile .tile-head{min-height:34px}
   .panel.history .reset-btn{width:34px;height:34px}
 }
-
 .tile-unit{margin-left:2px;font-size:.85em;font-weight:500;opacity:.75;text-transform:none}
 .limit-toggle{position:relative}.limit-toggle i{position:absolute;top:4px;right:2px;margin:0}
 /* The on/off dot sits over the header's right edge; keep the unit clear of it. */
@@ -2868,13 +2834,12 @@ button.limit-toggle>span{box-sizing:border-box;padding-right:9px}
 /* Schedules: one row per schedule, one hue. Badge = on/off, the window is tap-to-pick, caps are chips
    (icon = its switch, number = tap-to-edit). Lit = on, hollow dot = cap kept in a schedule that is off,
    glowing badge = running now. */
-.panel.sched{--h:#7c83fd;gap:3px;padding:3px}
-.sched-row{box-sizing:border-box;display:flex;align-items:center;gap:6px;min-width:0;min-height:40px;padding:0 3px 0 0;border:1px solid transparent;border-radius:10px;background:linear-gradient(160deg,rgba(255,255,255,.05),rgba(127,127,127,.04))}
-.sched-row.on{border-color:color-mix(in srgb,var(--h) 50%,transparent);background:linear-gradient(145deg,color-mix(in srgb,var(--h) 22%,transparent),color-mix(in srgb,var(--h) 6%,transparent))}
+.panel.sched{--h:#7c83fd;gap:3px}
+.sched-row{box-sizing:border-box;display:flex;align-items:center;gap:6px;min-width:0;min-height:40px;padding:0 3px 0 0;border:1px solid transparent}
 .sched-toggle{flex:none;display:flex;align-items:center;gap:4px;height:38px;padding:0 4px 0 3px;margin:0;border:0;border-radius:9px;background:transparent;font-family:inherit;color:var(--secondary-text-color);cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
-.sched-toggle ha-icon{--mdc-icon-size:16px;box-sizing:content-box;padding:4px;border-radius:8px;color:var(--h);background:color-mix(in srgb,var(--h) 20%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--h) 28%,transparent)}
+.sched-toggle ha-icon{--mdc-icon-size:16px;box-sizing:content-box;padding:4px;color:var(--h);background:color-mix(in srgb,var(--h) 20%,transparent)}
 .sched-toggle b{font-size:16px;font-weight:800;font-variant-numeric:tabular-nums}
-.sched-row.on .sched-toggle ha-icon{color:#fff;background:var(--h);box-shadow:0 0 8px color-mix(in srgb,var(--h) 45%,transparent)}
+.sched-row.on .sched-toggle ha-icon{color:#fff;background:var(--h)}
 .sched-row.on .sched-toggle b{color:var(--h)}
 .sched-row{flex-wrap:wrap}
 .sched-days{flex:1 0 100%;display:flex;gap:3px;padding:0 0 4px 4px}
@@ -2888,7 +2853,7 @@ button.sched-days-sum[aria-expanded=true]{color:var(--primary-text-color);box-sh
 .sched-day.on{color:var(--primary-text-color);border-color:color-mix(in srgb,var(--h) 50%,transparent);background:color-mix(in srgb,var(--h) 24%,transparent)}
 .sched-day:disabled{cursor:default}
 .sched-num{flex:none;display:flex;align-items:center;gap:4px;height:38px;padding:0 4px 0 3px;color:var(--secondary-text-color)}
-.sched-num ha-icon{--mdc-icon-size:16px;box-sizing:content-box;padding:4px;border-radius:8px;color:var(--h);background:color-mix(in srgb,var(--h) 12%,transparent)}
+.sched-num ha-icon{--mdc-icon-size:16px;box-sizing:content-box;padding:4px;color:var(--h);background:color-mix(in srgb,var(--h) 12%,transparent)}
 .sched-num b{font-size:16px;font-weight:800;font-variant-numeric:tabular-nums}
 .sched-row.extra .sched-window{padding:0 2px;font-weight:750;font-variant-numeric:tabular-nums;color:var(--secondary-text-color)}
 .sched-row.extra.on .sched-window{color:var(--primary-text-color)}
@@ -2906,7 +2871,7 @@ ha-card[data-theme=light] .sched-time-input{color-scheme:light}
 .sched-arrow{flex:none;font-style:normal;font-size:.76em;color:var(--secondary-text-color);margin:0 1px}
 .sched-caps{display:flex;align-items:center;gap:3px;flex:none;margin-left:auto}
 .sched-lim{display:flex;align-items:center;height:38px;border:1px solid transparent;border-radius:9px;background:var(--chip)}
-.sched-lim.active{border-color:color-mix(in srgb,var(--h) 60%,transparent);background:color-mix(in srgb,var(--h) 22%,transparent)}
+.sched-lim.active{background:color-mix(in srgb,var(--h) 22%,transparent)}
 .sched-lim-toggle{position:relative;flex:none;display:flex;align-items:center;height:100%;padding:0 3px 0 6px;margin:0;border:0;background:transparent;font-family:inherit;color:var(--secondary-text-color);cursor:pointer;touch-action:manipulation}
 .sched-lim-toggle ha-icon{--mdc-icon-size:15px;color:inherit}
 .sched-lim-toggle i{position:absolute;top:3px;right:0;width:6px;height:6px;border-radius:50%;background:var(--secondary-text-color);opacity:.45}
@@ -2926,7 +2891,7 @@ ha-card[data-theme=light] .sched-time-input{color-scheme:light}
 .time-zone-wrap{position:relative;display:flex;align-items:center;gap:3px;flex:none}
 .time-zone-sizer{position:absolute;left:0;top:0;visibility:hidden;pointer-events:none;white-space:pre;font-size:14px;font-weight:700;font-variant-numeric:tabular-nums}
 .time-zone-wrap ha-icon{--mdc-icon-size:15px;color:color-mix(in srgb,var(--h) 80%,var(--secondary-text-color))}
-.time-zone{box-sizing:border-box;height:36px;padding:0 6px;border:1px solid color-mix(in srgb,var(--h) 45%,transparent);border-radius:12px;background:color-mix(in srgb,var(--h) 14%,transparent);color:var(--primary-text-color);font-family:inherit;font-size:14px;font-weight:700;font-variant-numeric:tabular-nums;cursor:pointer}
+.time-zone{box-sizing:border-box;height:36px;padding:0 6px;border:1px solid color-mix(in srgb,var(--h) 45%,transparent);border-radius:12px;color:var(--primary-text-color);font-family:inherit;font-size:14px;font-weight:700;font-variant-numeric:tabular-nums;cursor:pointer}
 .time-zone option{color:#000}
 .time-item{display:flex;align-items:center;gap:3px;height:36px;padding:0;margin:0;border:0;background:transparent;font-family:inherit;color:inherit;cursor:pointer;white-space:nowrap;-webkit-tap-highlight-color:transparent}
 .time-item ha-icon{--mdc-icon-size:15px}
@@ -2936,7 +2901,7 @@ ha-card[data-theme=light] .sched-time-input{color-scheme:light}
 .time-sync{display:flex;align-items:center;gap:4px;height:36px;padding:0 10px 0 8px;margin:0;border:1px solid color-mix(in srgb,var(--h) 40%,transparent);border-radius:12px;background:color-mix(in srgb,var(--h) 12%,transparent);font-family:inherit;font-size:13px;font-weight:700;color:var(--primary-text-color);white-space:nowrap;cursor:pointer;touch-action:manipulation}
 .time-sync ha-icon{--mdc-icon-size:15px;color:var(--h)}
 .time-sync:active{transform:scale(.96)}
-.time-sync.done{background:var(--h);color:#fff}.time-sync.done ha-icon{color:#fff}
+.time-sync.done{color:#fff}.time-sync.done ha-icon{color:#fff}
 @container (max-width:350px){.time-label{display:none}}
 .sl.time.time-tight .time-zone-wrap ha-icon{display:none}.sl.time.time-tighter .time-label{display:none}.sl.time.time-tightest .time-sync:not(.time-fix) span{display:none}.sl.time.time-tightest .time-sync:not(.time-fix){padding:0 8px}.sl.time.time-narrowest .time-item ha-icon,.sl.time.time-narrowest .time-fix ha-icon{display:none}
 /* Light theme: yellow and cyan text lose contrast on white; darker hues there, dark mode untouched. */
@@ -2945,7 +2910,7 @@ ha-card[data-theme=light] .panel.meter{--h:#b7860b}ha-card[data-theme=light] .pa
 .fold-btn,.fold-head,.fold-title{box-sizing:border-box;display:flex;align-items:center;gap:6px;min-width:0;margin:0;padding:0;border:0;background:transparent;font-family:inherit;color:inherit;cursor:pointer;text-align:left;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 .fold-btn{flex:1;min-height:30px}
 .fold-head{width:100%;min-height:26px;padding:0 2px 0 1px}
-.fold-btn>ha-icon:first-child,.fold-head>ha-icon:first-child{--mdc-icon-size:16px;box-sizing:content-box;padding:4px;border-radius:8px;color:var(--h);background:color-mix(in srgb,var(--h) 20%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--h) 28%,transparent)}
+.fold-btn>ha-icon:first-child,.fold-head>ha-icon:first-child{--mdc-icon-size:16px;box-sizing:content-box;color:var(--h)}
 .fold-sum{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;font-size:13px;font-weight:650;color:var(--primary-text-color);font-variant-numeric:tabular-nums}
 .fold-sum small{font-size:.75em;font-weight:500;color:var(--secondary-text-color)}
 ha-icon.fold-chev{--mdc-icon-size:18px;flex:none;padding:0;margin-left:auto;background:none;box-shadow:none;color:var(--secondary-text-color)}
@@ -2954,10 +2919,8 @@ ha-icon.fold-chev{--mdc-icon-size:18px;flex:none;padding:0;margin-left:auto;back
 .fold-chev-btn{flex:none;display:flex;align-items:center;justify-content:center;width:28px;height:28px;margin:0;padding:0;border:0;border-radius:8px;background:transparent;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 /* Narrow cards: a folded row keeps its icon and summary (like Time and Safety drop their labels). */
 @container (max-width:350px){.sl.fold .fold-btn>.label{display:none}.fold-chev-btn{width:18px}ha-icon.fold-chev{--mdc-icon-size:16px}.panel-head .adaptive-mode{padding:0 4px;font-size:12.5px}.panel-title.fold-title{gap:4px}}
-.limits-head>.fold-title>ha-icon:first-child{--mdc-icon-size:16px;box-sizing:content-box;padding:4px;border-radius:8px;color:var(--h);background:color-mix(in srgb,var(--h) 20%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--h) 28%,transparent)}
+.limits-head>.fold-title>ha-icon:first-child{--mdc-icon-size:16px;box-sizing:content-box;color:var(--h)}
 .limits-head>.fold-title b,.panel-title.fold-title b{font-weight:600}
-.limits.folded{padding-bottom:2px}
-.sl.fold{padding:1px 6px 1px 3px}
 .sl.fold-schedules{--h:#7c83fd}
 .sl.fold-advanced_controls{--h:#3498db}.sl.fold-advanced_controls.soc-low{--h:#e74c3c}.sl.fold-advanced_controls.soc-mid{--h:#f39c12}.sl.fold-advanced_controls.soc-high{--h:#2ecc71}.sl.fold-advanced_controls.soc-reached{--h:#a78bfa}.sl.fold-advanced_controls.soc-off{--h:#636e72}
 /* Energy readings share one hue: meter, session and counters. Pink read as a warning next to real faults. */
@@ -2978,8 +2941,8 @@ ha-card[data-theme=light] :is(.sl.session,.panel.history,.sl.fold-history){--h:#
 .soc-plan ha-icon{--mdc-icon-size:14px;color:var(--h)}
 /* A fault's reading and what to do wraps under the fault's name. */
 .sl.status.status-alert-fault .status-main,.sl.status.status-wrap .status-main{height:auto;min-height:28px;flex-wrap:wrap;row-gap:0;padding:2px 0}
-.sl.status.status-wrap .status-note{flex-basis:100%;padding-left:31px;white-space:normal;overflow:visible;line-height:1.2}
-.sl.status.status-alert-fault .status-note{flex-basis:100%;padding-left:31px;white-space:normal;overflow:visible;line-height:1.2;color:var(--primary-text-color);opacity:.85}
+.sl.status.status-wrap .status-note{flex-basis:100%;white-space:normal;overflow:visible}
+.sl.status.status-alert-fault .status-note{flex-basis:100%;white-space:normal;overflow:visible;color:var(--primary-text-color);opacity:.85}
 /* Stop with nothing charging blocks the next charge: the sign is quieter until a charge runs. */
 .act-btn.idle .act-stop-icon{filter:grayscale(.6);opacity:.8}
 /* Clock: the zone that fixes a whole-hour drift. */
@@ -2995,38 +2958,32 @@ ha-card[data-theme=light] :is(.sl.session,.panel.history,.sl.fold-history){--h:#
 .big .meter-item,.big .tile{padding:6px 10px 8px}
 .panel.history.big .tiles.one .hist-tile{flex-direction:row;align-items:center;justify-content:space-between}
 .panel.history.big .tiles.one .tile-head{width:auto;min-height:0}.panel.history.big .tiles.one .tile-body{width:auto;flex-direction:row;align-items:baseline;gap:8px}
-.sl.session.big{padding:6px 10px}.big .session-label{font-size:16px}.big .session-label small{font-size:13px}
+.big .session-label{font-size:16px}.big .session-label small{font-size:13px}
 .big .info-item{height:auto}.big .session-row .info-item ha-icon{--mdc-icon-size:20px}
-.big .soc-bar{height:12px;border-radius:6px}
 .big .hist-month{min-height:30px}.big .hist-month-cur,.big .hist-month-prev{font-size:15px}.big .hist-month-cur b{font-size:21px}.big .hist-month ha-icon{--mdc-icon-size:19px}
 /* One charge: the charger ignores schedules and limits, so where they are set the card says so
    in the amber that already means "kept, not applied" (Disable all), and offers the way back. */
-.override{display:flex;align-items:center;gap:6px;min-height:34px;padding:2px 3px 2px 6px;border:1px solid color-mix(in srgb,#f39c12 45%,transparent);border-radius:10px;background:color-mix(in srgb,#f39c12 14%,transparent);font-size:12.5px;font-weight:600;line-height:1.25;color:var(--primary-text-color)}
+.override{display:flex;align-items:center;gap:6px;min-height:34px;padding:2px 3px 2px 6px;border:1px solid color-mix(in srgb,#f39c12 45%,transparent);background:color-mix(in srgb,#f39c12 14%,transparent);font-size:12.5px;font-weight:600;line-height:1.25;color:var(--primary-text-color)}
 .override>ha-icon{--mdc-icon-size:18px;color:#f39c12}
 .override>span{flex:1;min-width:0}
 .override-off{flex:none;height:28px;padding:0 10px;margin:0;border:1px solid color-mix(in srgb,#f39c12 60%,transparent);border-radius:9px;background:color-mix(in srgb,#f39c12 24%,transparent);font-family:inherit;font-size:12.5px;font-weight:700;color:var(--primary-text-color);white-space:nowrap;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 .override-off:active{transform:scale(.96)}
 .limits>.override{margin:0 0 1px}
-.override.quiet{border-color:rgba(127,127,127,.25);background:rgba(127,127,127,.06);font-weight:500;color:var(--secondary-text-color)}.override.quiet>ha-icon{color:var(--secondary-text-color)}
-.panel.sched.overridden .sched-row.on{border-color:color-mix(in srgb,var(--h) 22%,transparent);background:linear-gradient(160deg,rgba(255,255,255,.05),rgba(127,127,127,.04))}
+.override.quiet{background:rgba(127,127,127,.06);font-weight:500;color:var(--secondary-text-color)}.override.quiet>ha-icon{color:var(--secondary-text-color)}
 .panel.sched.overridden .sched-row.on .sched-toggle ha-icon{color:var(--h);background:color-mix(in srgb,var(--h) 20%,transparent);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--h) 28%,transparent)}
 .panel.sched.overridden .sched-row.on .sched-time{text-decoration:line-through;text-decoration-color:color-mix(in srgb,#f39c12 80%,transparent);text-decoration-thickness:1.5px}
 .limits-head ha-icon.override-flag,ha-icon.override-flag{--mdc-icon-size:15px;padding:0;margin:0 4px 0 0;background:none;box-shadow:none;color:#f39c12;vertical-align:-3px}
 .limits-head .override-flag{margin-left:6px}
 .fold-btn>.override-flag{margin:0 -2px 0 auto;vertical-align:baseline}.fold-sum.overridden{flex:0 1 auto}
 .fold-sum.overridden s{text-decoration-color:color-mix(in srgb,#f39c12 80%,transparent);text-decoration-thickness:1.5px;color:var(--secondary-text-color)}
-
 /* A plugged-in car at its goal: the goal and how to change it read clearly. */
 .soc-reached .soc-tile:last-child .tile-sub{font-weight:550;color:var(--secondary-text-color)}
 .soc-reached .soc-goal{font-weight:700;color:var(--primary-text-color)}
-
 /* Theme surfaces: section hues stay on the badges; text uses HA's colours on tinted glass. */
 ha-card{--ev-line:var(--ha-card-border-color,var(--divider-color,#80808038));--ev-tile:color-mix(in srgb,var(--primary-text-color) 5%,transparent)}
 ha-card :is(.sl.fold,.sl.time:not(.time-bad),.sl.session,.panel.actions,.panel.adaptive,.limits,.panel.sched,.panel.history:not(.asking-reset)){
   background:color-mix(in srgb,var(--h) 5%,transparent);border-color:color-mix(in srgb,var(--ev-line) 75%,transparent)}
-ha-card .panel.actions .act-btn:not(.on):not(.asking),ha-card .limit-tile.inactive:not(.saved){background:var(--ev-tile);border-color:transparent}
 ha-card .panel.actions .act-btn:not(.on):not(.asking) .act-icon ha-icon{color:var(--secondary-text-color)}
-ha-card[data-state=charging] .panel.soc:not(.soc-reached) .soc-tile{box-shadow:none;background:color-mix(in srgb,var(--h) 10%,transparent);border-color:color-mix(in srgb,var(--h) 34%,transparent)}
 ha-card[data-theme=light]{--ev-ok:#096b40;--ev-alert:#aa231a}
 ha-card[data-theme=light][data-state=charging]{--c:var(--ev-ok)}
 ha-card[data-theme=light][data-state=paused]{--c:#915000}
@@ -3041,28 +2998,22 @@ ha-card[data-theme=light] .limits:not(.controls){--h:#915000}
 ha-card[data-theme=light] .panel.adaptive{--h:#076b70}
 ha-card[data-theme=light] :is(.limit-tile.active .limit-toggle,.disable-all.active,.adaptive-cap b,.limits.controls .limit-toggle,.panel.history .tile-head){color:var(--primary-text-color)}
 ha-card[data-theme=light] .act-btn.on:not(.status-stop_charging) .act-state{color:var(--primary-text-color)}
-ha-card[data-theme=light][data-state=charging] .meter-value:not(.bad){text-shadow:none;color:var(--ev-ok)}
+ha-card[data-theme=light][data-state=charging] .meter-value:not(.bad){color:var(--ev-ok)}
 ha-card[data-theme=light] .safety-ground i.good{background:var(--ev-ok)}
 ha-card[data-theme=light] .sl.safety.safety-good>ha-icon{color:var(--ev-ok)}
 ha-card :is(button,select,input):focus-visible{outline:2px solid var(--primary-color,#3498db);outline-offset:-2px}
 @media(prefers-reduced-motion:reduce){ha-card[data-state],ha-card[data-state] *{animation:none!important;transition:none!important}}
-
 /* Set to: the requested current in its own chip; the actual-current tick matches the thumb. */
-.sl.current .readout>b.sv{box-sizing:border-box;min-width:53px;text-align:center;border-radius:9px;background:color-mix(in srgb,var(--h) 15%,transparent);padding:6px 5px}
+.sl.current .readout>b.sv{box-sizing:border-box;text-align:center;border-radius:9px}
 .sl.current .label{font-size:13px}
-.sl.current .mk{width:3px;box-shadow:0 0 0 1px #513103}
-
 /* Finish time with Tomorrow or a date. */
 .soc-tile .soc-finish{background:color-mix(in srgb,var(--h) 14%,transparent);padding:2px 5px;border-radius:6px;font-size:12px;letter-spacing:0}
 .soc-tile .tile-head:has(.soc-finish){flex-wrap:wrap;row-gap:2px}
 .soc-tile .soc-goal{color:var(--primary-text-color);font-weight:650}
-
 /* Which limits are on, and the Disable all button. */
 .limits-head .disable-all{min-height:28px;padding:0 8px;gap:3px;font-size:12px;color:var(--primary-text-color);border:1px solid color-mix(in srgb,var(--h) 32%,transparent)}
-.limits-head .disable-all.active{background:color-mix(in srgb,var(--h) 18%,transparent)}
 .limits-head .enabled-count{color:var(--primary-text-color);padding:3px 5px;background:color-mix(in srgb,var(--h) 14%,transparent);border-radius:6px;min-width:0;white-space:nowrap}
 @container(max-width:330px){.limits-head .disable-all{padding:0 5px}.limits-head .disable-all ha-icon{display:none}.limits-head .enabled-count{margin:0;padding:2px 3px}}
-
 /* REVE: locks on the limits that change only during a charge. */
 .limit-toggle .session-lock{--mdc-icon-size:12px;position:absolute;right:0;top:50%;transform:translateY(-50%)}
 .limit-tile.active:has(.session-lock) .session-lock{color:currentColor}
@@ -3073,10 +3024,9 @@ ha-card :is(button,select,input):focus-visible{outline:2px solid var(--primary-c
 .limits .override.quiet{padding:4px 6px;font-size:12px;line-height:1.3}
 .limits .override.quiet strong{display:block;color:var(--primary-text-color);font-weight:650}
 .limits-head .limits-note{white-space:normal;line-height:1.2;text-align:left}
-
 /* Fault and overheating: the alert shield and the hot reading stand out. */
 .sl.status.status-alert-fault .status-state{color:var(--primary-text-color)}
-.sl.status.status-alert-fault .status-note{font-size:13px;line-height:1.35;text-wrap:pretty;opacity:1}
+.sl.status.status-alert-fault .status-note{text-wrap:pretty;opacity:1}
 .sl.status.status-alert-fault .status-main>ha-icon,.sl.safety.safety-bad>ha-icon{color:#fff;background:color-mix(in srgb,var(--error-color,#cf342b) 85%,#000)}
 .sl.safety.safety-bad .safety-row .safety-value.good{color:var(--primary-text-color)}
 .sl.safety.safety-bad .safety-ground:has(i.bad){outline:2px dashed var(--primary-text-color);outline-offset:1px}
@@ -3088,19 +3038,19 @@ ha-card :is(button,select,input):focus-visible{outline:2px solid var(--primary-c
 .sl.safety.safety-bad .safety-item{min-height:20px}
 `;
 
-const MODERN_STYLE = `
-/* The Modern look: the same markup, restyled. Every selector starts with &, which stands for the
-   modern card, so nothing here reaches a classic one. A section is one borderless surface, the
+const SURFACE_STYLE = `
+/* The card's surfaces, over the layout above. Every selector starts with &, which stands for the card
+   and outranks the section, state and theme rules of the base sheet. A section is one borderless surface, the
    values sit on it directly, and only the state, the battery and what is switched on carry colour. */
 &{--surface:color-mix(in srgb,var(--primary-text-color) 5.5%,transparent);--raised:color-mix(in srgb,var(--primary-text-color) 8%,transparent);--hair:color-mix(in srgb,var(--primary-text-color) 11%,transparent);
-  gap:4px;padding:4px 5px 5px;border-radius:var(--ha-card-border-radius,20px);animation:none;
+  gap:4px;padding:4px 5px 5px;border-radius:var(--ha-card-border-radius,20px);
   background:var(--ha-card-background,var(--card-background-color,#1c1c1c))}
 /* The state's light behind the card. Only its opacity moves, so the pulse costs no repaint. */
 &::before{content:'';position:absolute;inset:0;z-index:-1;pointer-events:none;border-radius:inherit;
   background:radial-gradient(110% 210px at 12% 0,color-mix(in srgb,var(--c) 34%,transparent),transparent 72%),radial-gradient(80% 190px at 100% 90px,color-mix(in srgb,var(--c) 14%,transparent),transparent 75%);opacity:.75}
 &[data-state=idle]::before{opacity:.5}
-&[data-state=charging]::before{animation:modern-breathe 3.6s ease-in-out infinite}
-@keyframes modern-breathe{0%,100%{opacity:.6}50%{opacity:1}}
+&[data-state=charging]::before{animation:card-breathe 3.6s ease-in-out infinite}
+@keyframes card-breathe{0%,100%{opacity:.6}50%{opacity:1}}
 & :is(.sl,.limits,.panel):not(.safety-bad,.time-bad,.asking-reset,.status-alert-fault,.status-alert-offline,.ask){border-color:transparent;background:var(--surface)}
 & :is(.sl,.limits,.panel){border-radius:16px}
 &[data-theme=light]{--surface:color-mix(in srgb,var(--primary-text-color) 4.5%,transparent)}
@@ -3123,17 +3073,15 @@ const MODERN_STYLE = `
 & .sl.status{padding:1px 8px 1px 5px}
 & .status-main{gap:10px;min-height:37px;height:auto}
 & .status-main>ha-icon{--mdc-icon-size:20px;position:relative;padding:8px;border-radius:50%;box-shadow:none;background:color-mix(in srgb,var(--c) 20%,transparent)}
-&[data-state=charging] .sl.status>.status-main>ha-icon{animation:none}
 &[data-state=charging] .status-main>ha-icon::before{content:'';position:absolute;inset:0;border-radius:50%;background:conic-gradient(from 0deg,transparent 25%,var(--c));
-  -webkit-mask:radial-gradient(farthest-side,transparent calc(100% - 2.5px),#000 calc(100% - 2px));mask:radial-gradient(farthest-side,transparent calc(100% - 2.5px),#000 calc(100% - 2px));animation:modern-turn 2.4s linear infinite}
-@keyframes modern-turn{to{transform:rotate(360deg)}}
+  -webkit-mask:radial-gradient(farthest-side,transparent calc(100% - 2.5px),#000 calc(100% - 2px));mask:radial-gradient(farthest-side,transparent calc(100% - 2.5px),#000 calc(100% - 2px));animation:card-turn 2.4s linear infinite}
+@keyframes card-turn{to{transform:rotate(360deg)}}
 & .status-state{font-size:19px;letter-spacing:-.01em;max-width:calc(100% - 47px)}
 & .sl.status .status-main:has(.status-note){display:grid;grid-template-columns:auto auto minmax(0,1fr);align-content:center;align-items:baseline;gap:2px 0;padding:0}
 & .status-main:has(.status-note)>ha-icon{grid-row:1/span 2;align-self:center;margin-right:10px}
 & .status-main:has(.status-note)>.status-state{grid-column:2;max-width:100%;line-height:1.1}
 & .status-main:has(.status-note)>.status-since{grid-column:3;margin-left:7px;color:var(--secondary-text-color)}
 & .sl.status .status-note{grid-column:2/-1;padding-left:0;font-size:14px;line-height:1.2}
-& .status-note::before{display:none}
 
 /* Buttons: one raised pill each; a switched-on one fills with its colour. */
 & .panel.actions{padding:0;gap:5px;background:none}
@@ -3154,10 +3102,9 @@ const MODERN_STYLE = `
 & .soc-base[style="width:0%"]+.soc-fill{border-radius:5px 3px 3px 5px}
 /* A thin line every 10 %. */
 & .soc-bar::before{content:'';position:absolute;inset:0;z-index:1;border-radius:inherit;pointer-events:none;background:repeating-linear-gradient(90deg,transparent 0 calc(10% - 1.5px),var(--ha-card-background,var(--card-background-color,#1c1c1c)) 0 10%);opacity:.7}
-&[data-state=charging] .soc-fill{animation:none}
 /* The energy of this charge, moving towards the target. */
-&[data-state=charging] .soc-fill::after{content:'';position:absolute;inset:0;background:linear-gradient(100deg,transparent 20%,rgba(255,255,255,.45) 50%,transparent 80%);animation:modern-flow 2.4s ease-in-out infinite}
-@keyframes modern-flow{0%{transform:translateX(-100%)}70%,100%{transform:translateX(100%)}}
+&[data-state=charging] .soc-fill::after{content:'';position:absolute;inset:0;background:linear-gradient(100deg,transparent 20%,rgba(255,255,255,.45) 50%,transparent 80%);animation:card-flow 2.4s ease-in-out infinite}
+@keyframes card-flow{0%{transform:translateX(-100%)}70%,100%{transform:translateX(100%)}}
 & .soc-target{z-index:2;top:-3px;height:21px;width:3px}
 & .big .soc-bar{height:20px}
 & .big .soc-target{height:26px}
@@ -3167,7 +3114,6 @@ const MODERN_STYLE = `
 & .panel.meter .meter-item{border-radius:0;background:transparent}
 & .panel.meter .meter-item+.meter-item{border-left:1px solid var(--hair)}
 & .meter-head{font-size:12px}
-&[data-state=charging] .meter-value:not(.bad){text-shadow:none}
 
 /* Current: a thick bar whose filled end, with a thin line in it, is the handle. The native thumb is 22px wide and invisible; the line stands 2.5px right of its centre, and so does the arrow of the actual current. */
 & .sl.current{min-height:40px}
@@ -3214,8 +3160,8 @@ const MODERN_STYLE = `
 & .override{border-color:transparent;border-radius:12px}
 & .sl.safety.safety-good{background:var(--surface)}
 `;
-// The attribute is named twice to outrank the classic theme and state rules above it.
-const MODERN_RULES = MODERN_STYLE.replaceAll('&', 'ha-card[data-look=modern][data-look]');
+// data-state is always on the card; naming it twice only raises the weight of these rules.
+const CARD_STYLE = MODULAR_STYLE + SURFACE_STYLE.replaceAll('&', 'ha-card[data-state][data-state]');
 
 const ADVANCED_SECTIONS = ['advanced_info', 'advanced_controls'];
 
@@ -3263,7 +3209,6 @@ class EveusCardEditor extends HTMLElement {
       {name: 'device_id', selector: {device: {integration: 'eveus'}}},
       {name: 'mode', selector: {select: {options: [{value: 'advanced', label: l.advanced}, {value: 'basic', label: l.basic}]}}},
       {name: 'language', selector: {select: {mode: 'dropdown', options: Object.entries(l.languages).map(([value, label]) => ({value, label}))}}},
-      {name: 'look', selector: {select: {options: [{value: 'modern', label: l.looks.modern}, {value: 'classic', label: l.looks.classic}]}}},
       {name: 'fold', selector: {boolean: {}}},
       {name: 'adapt', selector: {boolean: {}}},
     ];
@@ -3396,15 +3341,13 @@ class EveusCardEditor extends HTMLElement {
     if (!this._hass) return;
     if (!this._form) {
       this._form = document.createElement('ha-form');
-      this._form.computeLabel = (f) => ({device_id: this._labels().device, mode: this._labels().mode, language: this._labels().language, look: this._labels().look, fold: this._labels().fold, adapt: this._labels().adapt})[f.name];
-      this._form.computeHelper = (f) => ({mode: this._labels().modeHelp, look: this._labels().lookHelp, fold: this._labels().foldHelp, adapt: this._labels().adaptHelp})[f.name];
+      this._form.computeLabel = (f) => ({device_id: this._labels().device, mode: this._labels().mode, language: this._labels().language, fold: this._labels().fold, adapt: this._labels().adapt})[f.name];
+      this._form.computeHelper = (f) => ({mode: this._labels().modeHelp, fold: this._labels().foldHelp, adapt: this._labels().adaptHelp})[f.name];
       this._form.addEventListener('value-changed', (e) => {
         e.stopPropagation();
-        const {device_id, mode, language, look, fold, adapt} = e.detail.value, next = {...this._config};
+        const {device_id, mode, language, fold, adapt} = e.detail.value, next = {...this._config};
         // "auto" is the default, so it is not written into the card's YAML.
         for (const [k, v] of Object.entries({device_id, mode, language})) { if (v && v !== 'auto') next[k] = v; else delete next[k]; }
-        // Classic is the default, so only Modern is written.
-        if (look === 'modern') next.look = look; else delete next.look;
         // Folding follows the card's length unless set the other way.
         if (typeof fold !== 'boolean' || fold === this._foldDefault) delete next.fold; else next.fold = fold;
         // On by default: only Off is written.
@@ -3418,7 +3361,7 @@ class EveusCardEditor extends HTMLElement {
     }
     this._form.hass = this._hass;
     this._form.schema = this._schema();
-    this._form.data = {device_id: this._config.device_id, mode: this._config.mode, language: this._config.language || 'auto', look: this._config.look || 'classic', fold: this._config.fold ?? this._foldDefault, adapt: this._config.adapt !== false};
+    this._form.data = {device_id: this._config.device_id, mode: this._config.mode, language: this._config.language || 'auto', fold: this._config.fold ?? this._foldDefault, adapt: this._config.adapt !== false};
   }
 }
 const EDITOR_CSS = `

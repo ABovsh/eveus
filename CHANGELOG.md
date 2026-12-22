@@ -2,12 +2,9 @@
 
 ## Unreleased
 
-### ✨ Added
-
-- **Card: a Modern look.** A large status line, larger battery figures over a bar marked every 10%, a thick current slider and one-line sections joined into a list, in the dark and light themes. Sections, their order and all controls are the same. Cards already on a dashboard keep the Classic look until you choose **Look → Modern** in the card editor; newly added cards start in Modern.
-
 ### 🔧 Changed
 
+- **Card: a new look for every card.** A large status line, larger battery figures over a bar marked every 10%, a thick current slider and one-line sections joined into a list, in the dark and light themes. Sections, their order and all controls are the same, and saved cards need no changes.
 - **Card: the current slider is always labelled “Current”.** It no longer changes to “Set to” while the charger is online.
 
 ## 4.34.1 - 2026-12-17
