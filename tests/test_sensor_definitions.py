@@ -359,6 +359,8 @@ def test_adaptive_and_schedule_helpers_cover_invalid_and_cap_paths() -> None:
     assert sensors.get_adaptive_charging_state(_updater({"aiStatus": "1"}), None) == "Voltage"
     assert sensors.get_adaptive_charging_state(_updater({"aiStatus": "2"}), None) == "Auto"
     assert sensors.get_adaptive_charging_state(_updater({"aiStatus": "3"}), None) == "Power"
+    # Firmware 1.x has a fifth mode; Adaptive Mode offers it as Auto 2.
+    assert sensors.get_adaptive_charging_state(_updater({"aiStatus": "4"}), None) == "Auto 2"
 
     schedule = sensors._make_schedule_getter(1)
     attrs = sensors._make_schedule_attrs(1)
@@ -1152,3 +1154,14 @@ def test_diagnostic_measurement_specs_are_unchanged_by_the_refactor() -> None:
     order = [s.key for s in create_sensor_specifications(phases=1)]
     assert order == sorted(order, key=order.index)  # stable snapshot below
     assert [k for k in order if k in expected] == list(expected)
+
+
+def test_adaptive_charging_names_every_mode_the_select_offers() -> None:
+    """Both entities read `aiStatus`: a mode the select shows must not read
+    unknown on the sensor."""
+    from custom_components.eveus import select
+
+    for code, option in select._LEGACY_ADAPTIVE_OPTIONS.items():
+        assert sensors.get_adaptive_charging_state(_updater({"aiStatus": code}), None) == option
+    spec = next(s for s in sensors.get_sensor_specifications() if s.key == "adaptive_charging")
+    assert set(spec.options) == set(select._LEGACY_ADAPTIVE_OPTIONS.values())

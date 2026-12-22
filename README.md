@@ -862,7 +862,7 @@ Advanced mode provides four `number` entities for SOC settings.
 | Entity ID | Type | What it gives you |
 | --- | --- | --- |
 | `select.eveus_ev_charger_adaptive_mode` | Select | Adaptive mode: Off / Voltage / Auto / Power |
-| `sensor.eveus_ev_charger_adaptive_charging` | Sensor | Active adaptive mode (Off / Voltage / Auto / Power) |
+| `sensor.eveus_ev_charger_adaptive_charging` | Sensor | Active adaptive mode (Off / Voltage / Auto / Power; Auto 2 on firmware 1.x) |
 | `sensor.eveus_ev_charger_adaptive_current_limit` | A | Current cap selected by adaptive mode |
 | `number.eveus_ev_charger_undervoltage_threshold` | V | **Undervoltage threshold** — Voltage-mode trigger (210–220 V) |
 | `switch.eveus_ev_charger_schedule_1_enabled` | Switch | Enable or disable schedule slot 1 |

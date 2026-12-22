@@ -7,6 +7,10 @@
 - **Card: a new look for every card.** A large status line, larger battery figures over a bar marked every 10%, a thick current slider and one-line sections joined into a list, in the dark and light themes. Sections, their order and all controls are the same, and saved cards need no changes.
 - **Card: the current slider is always labelled “Current”.** It no longer changes to “Set to” while the charger is online.
 
+### 🐛 Fixed
+
+- **Eveus 1.x and 2.x: Adaptive Charging showed Unknown in Auto 2.** Adaptive Mode already named the mode; the sensor now does too.
+
 ## 4.34.1 - 2026-12-17
 
 ### 🔧 Changed

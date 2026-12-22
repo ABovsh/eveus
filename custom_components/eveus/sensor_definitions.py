@@ -1079,7 +1079,7 @@ get_session_cost = _make_value_getter(
 # =============================================================================
 
 get_adaptive_charging_state = _make_enum_getter(
-    "aiStatus", {0: "Off", 1: "Voltage", 2: "Auto", 3: "Power"}
+    "aiStatus", {0: "Off", 1: "Voltage", 2: "Auto", 3: "Power", 4: "Auto 2"}
 )
 
 

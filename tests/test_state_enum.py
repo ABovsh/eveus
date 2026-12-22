@@ -89,7 +89,7 @@ _CLOSED_SET_SENSORS = {
     "ground": ("Connected", "Not Connected"),
     "rate_2_status": ("Enabled", "Disabled"),
     "rate_3_status": ("Enabled", "Disabled"),
-    "adaptive_charging": ("Off", "Voltage", "Auto", "Power"),
+    "adaptive_charging": ("Off", "Voltage", "Auto", "Power", "Auto 2"),
     "schedule_1": ("Enabled", "Disabled"),
     "schedule_2": ("Enabled", "Disabled"),
 }
