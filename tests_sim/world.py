@@ -15,6 +15,7 @@ import logging
 import sys
 import time
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 
 from homeassistant import bootstrap, loader
@@ -24,7 +25,9 @@ from homeassistant.helpers import (
     area_registry,
     category_registry,
     device_registry,
+    entity,
     entity_registry,
+    event,
     floor_registry,
     issue_registry,
     label_registry,
@@ -42,7 +45,6 @@ ENTRY_ID = "sim"
 PREFIX = "eveus_ev_charger_"
 CAR_SENSOR = "sensor.car_battery"
 START = 1_800_000_000.0
-_REAL_TIME, _REAL_MONOTONIC = time.time, time.monotonic
 _REGISTRIES = (
     area_registry,
     category_registry,
@@ -204,16 +206,16 @@ class World:
                 module.async_get_clientsession = lambda *_a, **_k: self.charger
 
     @callback
-    def _on_event(self, event) -> None:
-        name = event.event_type.removeprefix("eveus_")
-        self.events.append((self.clock.monotonic(), name, dict(event.data)))
+    def _on_event(self, heard) -> None:
+        name = heard.event_type.removeprefix("eveus_")
+        self.events.append((self.clock.monotonic(), name, dict(heard.data)))
 
     @callback
-    def _on_change(self, event) -> None:
-        entity_id = event.data["entity_id"]
+    def _on_change(self, heard) -> None:
+        entity_id = heard.data["entity_id"]
         if PREFIX in entity_id:
             self.changes.append(
-                (self.clock.monotonic(), entity_id, event.data["new_state"])
+                (self.clock.monotonic(), entity_id, heard.data["new_state"])
             )
 
     # -- time
@@ -247,6 +249,19 @@ class World:
             if PREFIX in state.entity_id
         }
 
+    def ask(self, what: str) -> Any:
+        """What the integration answers a dashboard card over the WebSocket."""
+        answers = []
+        everything = SimpleNamespace(access_all_entities=lambda _policy: True)
+        connection = SimpleNamespace(
+            user=SimpleNamespace(permissions=everything, is_admin=True),
+            send_result=lambda _id, result: answers.append(result),
+            send_error=lambda *_error: answers.append(None),
+        )
+        handler = getattr(sys.modules["custom_components.eveus"], f"_ws_{what}")
+        handler(self.hass, connection, {"id": 1, "type": f"eveus/{what}"})
+        return answers[0]
+
     def value(self, name: str) -> str | None:
         state = self.entities().get(name)
         return None if state is None else state.state
@@ -272,6 +287,32 @@ class World:
         return None
 
 
+@contextlib.contextmanager
+def virtual_time(clock: Clock):
+    """Every clock Home Assistant and the integration read, private copies included."""
+
+    def utcnow() -> datetime:
+        return datetime.fromtimestamp(clock.time(), UTC)
+
+    def now(zone=None) -> datetime:
+        return datetime.fromtimestamp(clock.time(), zone or dt_util.get_default_time_zone())
+
+    places = [
+        (time, "time", clock.time), (time, "monotonic", clock.monotonic),
+        (dt_util, "utcnow", utcnow), (dt_util, "now", now),
+        (entity, "timer", clock.time),
+        (event, "time_tracker_utcnow", utcnow), (event, "time_tracker_timestamp", clock.time),
+    ]
+    real = [(place, name, getattr(place, name)) for place, name, _ in places]
+    for place, name, virtual in places:
+        setattr(place, name, virtual)
+    try:
+        yield
+    finally:
+        for place, name, value in real:
+            setattr(place, name, value)
+
+
 def run_world(scenario, make_charger, **world_options):
     """Run ``await scenario(world)`` in virtual time and return its result."""
     clock = Clock()
@@ -281,7 +322,6 @@ def run_world(scenario, make_charger, **world_options):
     root, level = logging.getLogger(), logging.getLogger().level
     root.addHandler(world.log)
     root.setLevel(logging.WARNING)
-    real_now, real_utcnow = dt_util.now, dt_util.utcnow
 
     async def main():
         with mock_storage(world.store):
@@ -293,15 +333,9 @@ def run_world(scenario, make_charger, **world_options):
                         await world.stop()
 
     try:
-        time.time, time.monotonic = clock.time, clock.monotonic
-        dt_util.utcnow = lambda: datetime.fromtimestamp(clock.time(), UTC)
-        dt_util.now = lambda tz=None: datetime.fromtimestamp(
-            clock.time(), tz or dt_util.get_default_time_zone()
-        )
-        return loop.run_until_complete(main())
+        with virtual_time(clock):
+            return loop.run_until_complete(main())
     finally:
-        time.time, time.monotonic = _REAL_TIME, _REAL_MONOTONIC
-        dt_util.now, dt_util.utcnow = real_now, real_utcnow
         root.removeHandler(world.log)
         root.setLevel(level)
         for task in asyncio.all_tasks(loop):

@@ -509,6 +509,7 @@ class Life:
         self.check_events()
         self.check_presence(entities)
         self.snapshots.append(self.snapshot(entities))
+        self.frame(settled=True)
         await self.check_quiet()
 
     def show(self, entities: dict, name: str, truth: Any, tolerance: float | None = None) -> None:
@@ -730,6 +731,44 @@ class Life:
             "states": {name: state.state for name, state in sorted(entities.items())},
         }
 
+    frames: list[dict[str, Any]] | None = None
+
+    def frame(self, *, settled: bool = False) -> None:
+        """Everything the dashboard card is given at this moment, and the truth."""
+        if self.frames is None or self.world.hass is None:
+            return
+        card = self.world.ask("card_entities")
+        if card is None:
+            return
+        charger = self.charger
+        states = self.world.hass.states
+        names = card["entities"]
+        since = self.clock.monotonic() - 172_800
+        history = {}
+        for name in ("state", "stop_charging"):
+            entity_id = names.get(name)
+            history[entity_id] = [
+                {"s": state.state, "lu": state.last_changed.timestamp()}
+                for when, changed, state in self.world.changes
+                if changed == entity_id and state and when > since
+            ][-40:]
+        silent = self.dark_since is not None and self.clock.monotonic() - self.dark_since > 900
+        self.frames.append({
+            "step": self.at, "minute": self.clock.minutes, "now": self.clock.time() * 1000,
+            "card": card, "history": history,
+            "schedules": self.world.ask("reve_schedules") if card.get("reve") else None,
+            "states": {
+                state.entity_id: state.as_dict() for entity_id in names.values()
+                if (state := states.get(entity_id))
+            },
+            "truth": {
+                "settled": settled, "silent": silent, "charging": charger.charging,
+                "plugged": charger.plugged, "stop": charger.stop, "fault": bool(charger.fault),
+                "current": charger.current, "target": self.target,
+                "soc": charger.soc if self.soc_known and charger.energy > 0.2 else None,
+            },
+        })
+
     def check_log(self) -> None:
         for level, text in self.world.log.rows:
             if not any(known in text for known in OUTAGE_LOGS) and (level == "ERROR" or "Error" in text):
@@ -743,6 +782,8 @@ class Life:
         for self.at, (name, *args) in enumerate(self.plan["steps"]):
             await getattr(self, f"do_{name}")(*args)
             self.charger.tick()
+            if name != "check":
+                self.frame()
         self.check_log()
 
 
@@ -768,6 +809,7 @@ def run_life(plan: dict[str, Any]) -> dict[str, Any]:
     async def scenario(world: World) -> None:
         world.car_reading = 40.0 if plan["car"] != "none" else None
         life = Life(world, plan)
+        life.frames = [] if plan.get("frames") else None
         lives.append(life)
         await life.live()
 
@@ -788,4 +830,10 @@ def run_life(plan: dict[str, Any]) -> dict[str, Any]:
         "commands": [[key, value] for _when, key, value in life.charger.writes],
         "events": [[name, data.get("reason")] for _when, name, data in life.world.events],
     }
-    return json.loads(json.dumps(result, default=str))
+    if life.frames is not None:
+        result["frames"] = life.frames
+    return json.loads(json.dumps(result, default=encode))
+
+
+def encode(value: Any) -> Any:
+    return value.isoformat() if isinstance(value, datetime) else str(value)

@@ -1,0 +1,17 @@
+[
+  {
+    "since": "v4.34.1",
+    "entities": ["charging_finish_time", "time_to_target_soc", "cost_to_target_soc"],
+    "reason": "The forecast now stops at the end of the schedule and goes on in the next one"
+  },
+  {
+    "since": "v4.34.1",
+    "entities": ["limit_soc_enabled"],
+    "reason": "A late reading of Disable all limits no longer switches the SOC limit off"
+  },
+  {
+    "since": "v4.34.1",
+    "entities": ["adaptive_charging", "adaptive_mode"],
+    "reason": "Auto 2 of 1.x firmware is shown by name"
+  }
+]

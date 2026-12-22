@@ -80,7 +80,15 @@ def command_verify(args: argparse.Namespace) -> int:
     return verify(args.jobs)
 
 
+def command_card(args: argparse.Namespace) -> int:
+    """The dashboard card in a browser, on every state the lives produce."""
+    from .card import check_cards  # noqa: PLC0415 - needs a browser, unlike the rest
+
+    return check_cards(fresh_plans(args), args.revision, jobs=args.jobs, pictures=args.output)
+
+
 COMMANDS = {
+    "card": command_card,
     "run": command_run, "verify": command_verify, "compare": command_compare, "score": command_score,
 }
 
