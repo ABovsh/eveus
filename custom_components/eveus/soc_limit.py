@@ -160,6 +160,7 @@ class SocLimitController:
         # Stop no poll has confirmed yet is kept too: a reload in those seconds
         # would lose its event and stop the resumed charge once more.
         self._saved_pending: tuple[int, float] | None = None
+        self._save_task: asyncio.Task | None = None
         self._store: Store | None = None
         self._stored: dict | None = None
         self._clock_gap_listener: Callable[[], None] | None = None
@@ -256,7 +257,7 @@ class SocLimitController:
             # An empty record, not a file removal: saves go through the
             # store's write lock in order, a removal could overtake a save
             # still on its way to the disk and leave a stale latch behind.
-            self._hass.async_create_task(store.async_save({}))
+            self._save_task = self._hass.async_create_task(store.async_save({}))
             return
         record: dict[str, Any] = {
             "target": self._confirmed_target,
@@ -266,7 +267,7 @@ class SocLimitController:
         }
         if self._pending is not None:
             record["pending"] = list(self._pending)
-        self._hass.async_create_task(store.async_save(record))
+        self._save_task = self._hass.async_create_task(store.async_save(record))
 
     def set_enabled(self, enabled: bool) -> None:
         """Enable/disable enforcement; re-arm only on an actual change.
@@ -298,8 +299,10 @@ class SocLimitController:
             self._save_pending()  # sent, and its reply may still be on the way
         # Unloading must not forget the latch: the next setup restores it.
         self._rearm(persist=False)  # bumps the generation and cancels the in-flight task
-        if task is not None:
-            await asyncio.gather(task, return_exceptions=True)
+        # The save too: removing the entry deletes the file right after this.
+        running = [item for item in (task, self._save_task) if item is not None]
+        if running:
+            await asyncio.gather(*running, return_exceptions=True)
 
     def _rearm(self, *, keep_confirmed: bool = False, persist: bool = True) -> None:
         """Invalidate any in-flight Stop and optionally keep the confirmed target."""

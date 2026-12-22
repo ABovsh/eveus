@@ -759,3 +759,28 @@ def test_a_reload_while_the_stop_is_on_the_wire_remembers_it():
     new, _, events = _reloaded(updater)
     new.process()
     assert len(events) == 1
+
+
+def test_unloading_waits_for_the_stop_it_is_saving(monkeypatch):
+    # Removing the charger deletes the file right after the unload: a save
+    # still running then would land later and leave the file behind.
+    done = []
+
+    async def async_save(self, data):
+        await asyncio.sleep(0.01)
+        done.append(dict(data))
+
+    monkeypatch.setattr(_SharedStore, "async_save", async_save)
+    updater = _with_entry(_updater(state=4, session_energy=30.0, ev=0))
+
+    async def scenario():
+        hass = SimpleNamespace(async_create_task=asyncio.get_running_loop().create_task)
+        ctrl = soc_limit.SocLimitController(hass, updater, _calc(target=80, initial=20, cap=50, corr=0))
+        await ctrl.async_load()
+        ctrl.set_enabled(True)
+        ctrl.process()
+        await asyncio.sleep(0.005)  # accepted, its save has begun
+        await ctrl.async_shutdown()
+        return list(done)
+
+    assert [record["pending"] for record in asyncio.run(scenario())] == [[80, 80]]
