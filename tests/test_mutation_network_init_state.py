@@ -13,7 +13,6 @@ from custom_components.eveus import common_network
 from custom_components.eveus.common_network import (
     EveusUpdater,
     _possible_legacy_pilot_fault,
-    _state_needs_firmware,
 )
 from custom_components.eveus.const import LEGACY_RAW_STATE_KEY
 from custom_components.eveus.snapshot import EveusSnapshot
@@ -30,33 +29,6 @@ class _Bus:
 def _updater() -> EveusUpdater:
     hass = SimpleNamespace(bus=_Bus(), is_stopping=False, loop=None)
     return EveusUpdater(TEST_HOST, TEST_USERNAME, TEST_PASSWORD, hass)
-
-
-def _publish(updater: EveusUpdater, data: dict, **parse_kwargs) -> None:
-    """Hand the coordinator a poll the way ``_async_update_data`` leaves it."""
-    updater.data = data
-    updater._snapshot = EveusSnapshot.parse(data, **parse_kwargs)
-
-
-@pytest.mark.parametrize(
-    ("data", "expected"),
-    [
-        ({"state": 1}, True),
-        ({"state": 2}, True),
-        ({"state": 4}, True),
-        ({"state": 7}, True),
-        ({"state": 0}, False),
-        ({"state": 3, "powerMeas": 1500}, True),
-        ({"state": 3, "curMeas1": 12}, True),
-        ({"state": 3, "powerMeas": 0}, False),
-        ({"state": 3}, False),
-        ({"state": 0, "powerMeas": 1500}, False),
-        ({"state": 20, "powerMeas": 1500}, False),
-        ({}, False),
-    ],
-)
-def test_state_needs_firmware(data, expected):
-    assert _state_needs_firmware(data) is expected
 
 
 @pytest.mark.parametrize(

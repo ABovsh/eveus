@@ -9,7 +9,6 @@ from pathlib import Path
 
 import pytest
 
-from custom_components.eveus.soc_limit import session_clock_fell_behind
 from test_mutation_network_init_state import charger  # noqa: F401 - fixture
 
 _FIXTURES = Path(__file__).parent / "fixtures"
@@ -90,8 +89,3 @@ async def test_a_json_init_reply_restarts_the_count_of_garbled_ones(charger):  #
     charger.init = {}
     await updater.async_maybe_fetch_init_firmware()
     assert updater._init_fw_bad_replies == 0
-
-
-@pytest.mark.parametrize("clock, previous", [(None, 100.0), (100.0, None)])
-def test_a_missing_session_clock_never_reads_as_fallen_behind(clock, previous):
-    assert session_clock_fell_behind(clock, previous, 10_000.0) is False

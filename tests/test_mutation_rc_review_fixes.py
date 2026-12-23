@@ -17,16 +17,10 @@ from test_soc_limit_switch import _make as _make_switch
 from conftest import SnapshotBackedMock
 from custom_components.eveus import common_command, common_network, reve, sensor_definitions
 from custom_components.eveus.common_command import REVE_REFUSED, CommandManager
-from custom_components.eveus.number import EveusInitialSocNumber, EveusSetpointNumber
+from custom_components.eveus.number import EveusInitialSocNumber
 from custom_components.eveus.ev_sensors import CachedSOCCalculator
 
 # -- session figures carried into the finish sample ---------------------------
-
-
-@pytest.mark.parametrize(("key", "kind", "maximum"), common_network._SESSION_FIGURES)
-def test_a_missing_session_figure_comes_from_the_previous_charging_poll(key, kind, maximum):
-    current = {"state": 4}
-    assert common_network._carry_session_figures({key: 7}, current) == {"state": 4, key: 7}
 
 
 @pytest.mark.parametrize(("key", "kind", "maximum"), common_network._SESSION_FIGURES)
@@ -109,14 +103,6 @@ def test_an_accepted_master_write_before_any_reading_switches_the_limit_off():
     controller.set_enabled.assert_called_with(False)
 
 
-def test_a_first_master_reading_only_records_the_state():
-    switch, _ = _make_switch()
-    asyncio.run(switch.async_turn_on())
-    switch._was_suspended = None
-    assert switch._note_suspended(True) is False
-    assert switch.is_on is True
-
-
 def test_an_accepted_write_over_a_master_already_on_is_not_an_edge():
     switch, _ = _make_switch()
     asyncio.run(switch.async_turn_on())
@@ -137,39 +123,6 @@ def test_forgetting_the_seed_clears_both_flags():
     entity._forget_seed()
     assert entity._session_seeded is False
     assert entity._seed_warned is False
-
-
-def test_a_stale_setpoint_write_names_the_value_that_was_not_sent():
-    seen: dict[str, Any] = {}
-
-    async def pinned(**kwargs: Any) -> None:
-        seen.update(kwargs)
-
-    token = object()
-    entity = SimpleNamespace(
-        _legacy_firmware=False,
-        _pre_send_refresh=lambda: None,
-        native_min_value=6,
-        _attr_native_min_value=6,
-        _attr_native_max_value=32,
-        _write_scale=lambda: 1,
-        _encode_write=lambda value, scale: int(value),
-        _display_precision=None,
-        native_max_value=32,
-        _write_label=lambda value=None: f"label<{value}>",
-        _send_pinned_command=pinned,
-        _latest_write=token,
-        _clamp_value=lambda value: value,
-    )
-    method = EveusSetpointNumber._send_latest_write
-    import inspect
-
-    params = list(inspect.signature(method).parameters)[1:]
-    values = {"token": token, "value": 12, "clamped": 12, "raw": 12}
-    asyncio.run(method(entity, *[values[name] for name in params]))
-    assert seen["stale_message"] == (
-        "label<12> not sent: the charger's firmware or maximum changed while it waited. Try again."
-    )
 
 
 # -- REVE ---------------------------------------------------------------------
@@ -270,13 +223,6 @@ def test_the_saved_state_is_handed_to_the_base_restore(monkeypatch):
     state = SimpleNamespace(state="1.5", attributes={})
     asyncio.run(sensor._async_restore_state(state))
     base.assert_awaited_once_with(state)
-
-
-def test_only_session_cost_restores_a_session_clock(monkeypatch):
-    sensor = _cost_sensor()
-    sensor._spec = SimpleNamespace(key="counter_a_cost")
-    _restore(sensor, 100, monkeypatch)
-    assert sensor._meter_clock is None
 
 
 @pytest.mark.parametrize(

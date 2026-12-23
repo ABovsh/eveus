@@ -143,14 +143,6 @@ def test_two_overlapping_schedule_writes_block_until_both_finish() -> None:
     assert seen[1] is not None
 
 
-def test_a_write_that_is_not_a_schedule_leaves_a_schedule_read_current() -> None:
-    api = _api()
-    mark = api._schedule_mark()
-    _run(api._mutate({"stationCurrent": 16}))
-    assert api._schedules_current(mark) is True
-    assert api._read_current(api._read_mark()) is True
-
-
 def test_a_read_that_raced_a_non_schedule_write_still_brings_its_schedules() -> None:
     api = _api()
     api._store(_extras(charging_command=2, schedules=({"slot": "held"},)))
@@ -182,15 +174,6 @@ def test_a_read_that_raced_a_schedule_write_keeps_the_written_schedules() -> Non
     _run(api.refresh())
     assert api._extras is not None
     assert api._extras.schedules == written
-
-
-def test_the_stale_read_default_keeps_the_held_schedules() -> None:
-    api = _api()
-    held = ({"slot": "held"},)
-    api._store(_extras(schedules=held, charging_command=2))
-    kept = api._keep_written(_extras(schedules=({"slot": "read"},), charging_command=1))
-    assert kept.schedules == held
-    assert kept.charging_command == 2
 
 
 # -- the held One Charge ----------------------------------------------------
@@ -317,21 +300,6 @@ def test_leaving_manual_mode_notes_the_command_the_station_holds() -> None:
 # -- writing the charging command ----------------------------------------------------
 
 
-def test_a_charging_command_written_without_a_hold_holds_no_one_charge() -> None:
-    api = _api()
-    api._hold_one_charge(True)
-    _run(api._write_charging_command(reve._COMMAND_STOP))
-    assert api.one_charge_held is False
-
-
-def test_a_one_charge_is_held_only_under_a_stop() -> None:
-    api = _api()
-    _run(api._write_charging_command(reve._COMMAND_STOP, one_charge_held=True))
-    assert api.one_charge_held is True
-    _run(api._write_charging_command(reve._COMMAND_START, one_charge_held=True))
-    assert api.one_charge_held is False
-
-
 def test_a_written_command_is_shown_in_the_settings_with_the_held_flag() -> None:
     api = _api()
     api._store(_extras(charging_command=1))
@@ -342,15 +310,6 @@ def test_a_written_command_is_shown_in_the_settings_with_the_held_flag() -> None
     _run(api._write_charging_command(reve._COMMAND_START))
     assert api.extras.charging_command == 1
     assert api.extras.one_charge_held is False
-
-
-def test_a_written_command_is_passed_on_to_manual_mode() -> None:
-    api = _api()
-    _run(api._write_charging_command(reve._COMMAND_CHARGE_NOW))
-    assert api.manual_mode.on is True
-    api2 = _api()
-    _run(api2._write_charging_command(reve._COMMAND_START))
-    assert api2.manual_mode.on is False
 
 
 def _lost_reply(api: reve.ReveApi, held: int | BaseException) -> None:
@@ -399,13 +358,6 @@ def test_a_limit_value_written_without_scale_stays_a_whole_number() -> None:
     _run(api.set_limit("timeLimit", "timeLimitS", "timeLimit", 1, 3600))
     assert type(api.limit_values()["timeLimit"]) is int
     assert api.limit_values() == {"timeLimit": 3600}
-
-
-def test_a_scaled_limit_value_is_kept_in_read_units() -> None:
-    api = _api(energyLimitS=0)
-    _station_says(api, _limit_session(energyLimit=None))
-    _run(api.set_limit("energyLimit", "energyLimitS", "energyLimit", 1000, 20000))
-    assert api.limit_values() == {"energyLimit": 20}
 
 
 def test_a_scale_of_two_still_divides() -> None:

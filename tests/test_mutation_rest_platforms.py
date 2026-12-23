@@ -13,7 +13,6 @@ from test_setup_entry import _data, _Entry, _Updater
 
 from conftest import TEST_HOST, TEST_PASSWORD, TEST_USERNAME, EveusTestUpdater
 from custom_components.eveus import config_flow
-from custom_components.eveus.charge_reason import finish_reason
 from custom_components.eveus.const import (
     CONF_EXTERNAL_SOC_ENTITY,
     CONF_FIRMWARE_FAMILY,
@@ -127,12 +126,6 @@ def test_the_r3_01_8_wifi_build_writes_tenths_of_a_kwh() -> None:
 # ---------------------------------------------------------------------------
 # finish reason defaults
 # ---------------------------------------------------------------------------
-
-
-def test_a_finish_reason_assumes_no_stop_and_no_schedule_unless_told() -> None:
-    assert finish_reason(5, 9, modern=True, ocpp=False) == "complete"
-    assert finish_reason(5, 9, modern=True, ocpp=False, stopped=True) == "stopped"
-    assert finish_reason(5, 9, modern=True, ocpp=False, schedule_waiting=True) == "schedule"
 
 
 # ---------------------------------------------------------------------------

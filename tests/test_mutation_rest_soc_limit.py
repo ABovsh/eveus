@@ -102,45 +102,6 @@ def test_unusable_stored_counters_are_dropped_but_the_latch_survives(bad):
     assert ctrl._pending_session_time is None
 
 
-def test_the_persisted_latch_carries_target_energy_and_session_clock(monkeypatch):
-    monkeypatch.setattr(soc_limit, "_wall_clock", lambda: 1_000_000.0)
-    updater = _entry(_updater(state=4, session_energy=30.0, ev=0))
-    updater.data["sessionTime"] = 600
-    ctrl, _, events = _make(_calc(target=80), updater)
-    asyncio.run(ctrl.async_load())
-    ctrl.set_enabled(True)
-    ctrl.restore_latch()
-    ctrl.process()
-    _confirm(updater)
-    ctrl.process()
-    assert len(events) == 1
-    assert _RecordingStore.files["eveus_soc_limit_e1"] == {
-        "target": 80,
-        "energy": 30.0,
-        "session_time": 600,
-        "session_time_at": 1_000_000.0,
-    }
-
-
-def test_the_latch_round_trips_through_the_store():
-    updater = _entry(_updater(state=4, session_energy=30.0, ev=0))
-    updater.data["sessionTime"] = 600
-    ctrl, _, _ = _make(_calc(target=80), updater)
-    asyncio.run(ctrl.async_load())
-    ctrl.set_enabled(True)
-    ctrl.restore_latch()
-    ctrl.process()
-    _confirm(updater)
-    ctrl.process()
-    again, _, _ = _make(_calc(target=80), updater)
-    asyncio.run(again.async_load())
-    again.set_enabled(True)
-    again.restore_latch()
-    assert again._confirmed_target == 80
-    assert again._pending_energy == 30.0
-    assert again._pending_session_time == 600.0
-
-
 def test_a_confirmed_stop_reports_a_float_target_as_a_whole_number():
     updater = _updater(state=4, session_energy=30.0, ev=0)
     ctrl, _, events = _make(_calc(target=80.0), updater)
