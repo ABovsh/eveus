@@ -141,7 +141,7 @@ class Life:
             self.world.loaded and charger.power and charger.net and charger.damage is None
             and getattr(charger, "graphql", True) and charger.latency < 2
             and not charger.zero_meters and not charger.lost_replies
-            and not charger.ignored_writes
+            and not charger.ignored_writes and not charger.init_silent
         )
 
     def settled(self, seconds: float = SETTLE) -> bool:
@@ -282,6 +282,10 @@ class Life:
                 CHARGING in change[1:] and when - change[0] < 600 for change in self.charger.transitions
             ):
                 self.fail("announced a charge that never was")
+            if name == "car_disconnected" and self.charger.plugged and not any(
+                STANDBY in change[1:] and when - change[0] < 600 for change in self.charger.transitions
+            ) and when - self.trouble > 300:
+                self.fail("announced a car leaving that never left")
 
     def watch_battery(self, shown: float | None) -> None:
         """A battery being charged does not lose what it had."""
@@ -569,6 +573,10 @@ class Life:
             self.charger.graphql = works
             self.note_trouble("graphql", works)
 
+    async def do_init_silent(self, silent: bool) -> None:
+        self.charger.init_silent = silent
+        self.note_trouble("the firmware page is silent", silent)
+
     async def do_damage(self, kind: str | None, share: float = 1.0) -> None:
         self.charger.damage = (kind, share) if kind else None
         self.note_trouble("damage", kind)
@@ -748,7 +756,8 @@ class Life:
         self.show(entities, "session_active", charger.charging)
         if not (charger.family == "legacy" and charger.stop):
             self.show(entities, "car_connected", charger.plugged)
-        self.show(entities, "adaptive_mode", (ADAPTIVE[charger.adaptive],))
+        for name in ("adaptive_mode", "adaptive_charging"):
+            self.show(entities, name, (ADAPTIVE[charger.adaptive],))
         reason = self.true_reason()
         if reason:
             self.show(entities, "not_charging_reason", (reason,))
@@ -803,12 +812,14 @@ class Life:
             self.show(entities, "limit_energy", self.typed_limit, 0.06)
         for name, value in self.wanted.items():
             if name in truths and not self.same(truths[name], value):
-                self.fail("command undone", name, value, truths[name])
+                self.fail(f"{name} undone", value, truths[name])
         self.show(entities, "target_soc", self.target, 0.0)
         self.show(entities, "limit_soc_enabled", self.limit_on)
 
     @staticmethod
     def same(truth: Any, value: Any) -> bool:
+        if truth is None:
+            return False
         if isinstance(truth, bool):
             return truth == bool(value)
         if isinstance(truth, str):

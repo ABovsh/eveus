@@ -4,6 +4,9 @@
 found when a random life breaks one of its rules (``signs``) on the last release
 that had the bug, and the same life keeps that rule on the release that fixed it.
 Nothing here is told where to look: the lives are the ones every push runs.
+
+A bug with a ``life`` is one the rules can notice; ``verify`` replays them. One
+without signs is a known gap: no rule notices it yet.
 """
 
 from __future__ import annotations
@@ -53,7 +56,12 @@ def score(plans: list[Plan], *, jobs: int | None = None, output: str | None = No
         ]
         bug["lives"] = len(lives)
         found += bool(lives)
-        print(f"{'found ' if lives else 'missed'} {len(lives):4} {bug['broken']:8} {bug['id']}")
+        shares = [
+            other["id"] for other in bugs if lives and other is not bug
+            and other["broken"] == bug["broken"] and set(other["signs"]) & set(bug["signs"])
+        ]
+        note = f" (the same rule as {', '.join(shares)})" if shares else ""
+        print(f"{'found ' if lives else 'missed'} {len(lives):4} {bug['broken']:8} {bug['id']}{note}")
     print(f"\nscore: {found} of {len(bugs)} known bugs ({found / len(bugs):.0%}), {len(plans)} lives per release")
     claimed = {
         (bug["broken"], family, sign) for bug in bugs for family in families(bug) for sign in bug["signs"]

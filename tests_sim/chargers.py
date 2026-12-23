@@ -122,6 +122,8 @@ class Charger:
         self.latency = 0.1
         # How much longer a full status takes to arrive than a short yes.
         self.read_delay = 0.0
+        # The page that names the firmware can fail while the status answers.
+        self.init_silent = False
         self.lost_replies = self.ignored_writes = self.missed_reads = 0
         self.took_no_notice = False
         self.damage: tuple[str, float] | None = None
@@ -291,6 +293,8 @@ class Charger:
         self.tick()
         data = options.get("data")
         write = self.is_write(path, data)
+        if self.init_silent and path == "/init":
+            await self._silence(limit)
         if self.missed_reads and not write:
             self.missed_reads -= 1
             await self._silence(limit)
@@ -845,7 +849,7 @@ class Reve(Charger):
         if not self.stop:
             # One Charge asked for during a Stop waits in Home Assistant.
             controls["one_charge"] = self.one
-        if self.has_manual_control and self.plugged:
+        if self.plugged:
             controls["manual_mode"] = self.manual
         return controls
 

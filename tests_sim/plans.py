@@ -175,6 +175,7 @@ class Author:
         kinds = ["net", "power", "down", "down", "crash", "reload", "lose", "slow", "damage", "car", "error", "car_waits", "miss", "last"]
         # A 1.33 charger is known to ignore commands, a REVE one is not.
         kinds += ["graphql"] * 3 if self.family == "reve" else ["ignore"]
+        kinds += ["init"] if self.family == "legacy" else []
         kind = rng.choice(kinds)
         if kind == "reload":
             self.add("reload")
@@ -184,6 +185,14 @@ class Author:
             self.add("lose_replies", 0)
         elif kind == "last":
             self.add("last_poll_corrupt")
+        elif kind == "init":
+            # Home Assistant starts before it can learn the firmware.
+            self.add("init_silent", True)
+            self.add("ha_down")
+            self.add("ha_up")
+            self.wait(60, 400)
+            self.add("init_silent", False)
+            self.wait(400)
         elif kind == "miss":
             self.add("miss_a_poll")
         elif kind == "ignore":
