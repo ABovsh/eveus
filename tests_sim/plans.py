@@ -255,7 +255,172 @@ class Author:
         self.add("wait", round(seconds * 0.4))
 
 
+# Most bugs users met were of one shape: something happened while something else
+# was wrong, and the charge stood in a certain way. Chance seldom brings the
+# three together, so every second life is built of such scenes. The pairs of
+# trouble and event are gone through in turn; the state and the timing are drawn.
+STATES = {
+    "no car": [],
+    "one charge ended": [["plug", 40], ["wait", 1200], ["unplug"], ["wait", 100]],
+    "just plugged in": [["plug", 40], ["wait", 60]],
+    "charging": [["plug", 40], ["wait", 1500]],
+    "second charge": [
+        ["app", "current", 8], ["plug", 40], ["wait", 1800], ["unplug"], ["wait", 100],
+        ["app", "current", 16], ["plug", 45], ["wait", 1200],
+    ],
+    "near the target": [["plug", 78], ["wait", 200]],
+    "stopped at the target": [["plug", 78], ["until_stop"]],
+    "above the target": [["plug", 84], ["wait", 100]],
+    "stopped": [["plug", 40], ["wait", 300], ["ha", "stop_charging", True], ["wait", 60]],
+    "stopped at the charger": [["plug", 40], ["wait", 300], ["app", "stop", True], ["wait", 60]],
+    "one charge": [["plug", 40], ["wait", 200], ["ha", "one_charge", True], ["wait", 100]],
+    "a limit typed, off": [["plug", 40], ["wait", 200], ["ha", "limit_energy", 12], ["wait", 60]],
+    "a limit on": [
+        ["plug", 40], ["wait", 200], ["ha", "limit_energy", 12], ["ha", "limit_energy_enabled", True], ["wait", 60],
+    ],
+    "counter reset": [["ha", "reset_counter_a"], ["ha", "reset_counter_b"], ["plug", 40], ["wait", 1200]],
+    "level typed in": [["car_sensor", False], ["plug", 40], ["wait", 200], ["type_soc", 6], ["wait", 300]],
+    "waiting for a schedule": [["app", "schedule", [60, 480]], ["plug", 40], ["wait", 900]],
+    "stopped at the target long ago": [["plug", 84], ["until_stop"], ["wait", 900]],
+    "a SOC limit on, all others off": [
+        ["ha", "limit_disable_all", True], ["wait", 100], ["ha", "limit_soc_enabled", True], ["plug", 40], ["wait", 300],
+    ],
+    "stopped and resumed": [
+        ["plug", 40], ["wait", 900], ["ha", "stop_charging", True], ["wait", 60], ["ha", "stop_charging", False],
+        ["wait", 60],
+    ],
+    "adaptive charge": [["app", "adaptive", 1], ["plug", 40], ["wait", 280]],
+}
+ZEROS = [["power", False], ["wait", 40], ["zero_meters", 2], ["power", True], ["wait", 40]]
+# What is wrong: how it begins, how long it may last, how it ends.
+TROUBLES: dict[str, tuple[list, tuple[float, ...], list]] = {
+    "none": ([], (20, 300, 1500), []),
+    "a poll is due": ([["before_poll"]], (0, 3), []),
+    "a poll is under way": ([["mid_poll"]], (0, 3), []),
+    "a reply is lost": ([], (0, 5), [["miss_a_poll"]]),
+    "no network": ([["net", False]], (60, 400, 4000), [["net", True]]),
+    "no power": ([["power", False]], (60, 400, 4000), [["power", True]]),
+    "boots with zero meters": ([["power", False]], (40, 400), [["zero_meters", 2], ["power", True]]),
+    "boots again and again": (ZEROS * 3, (20,), ZEROS),
+    "restart": ([["ha_down"]], (0, 60, 900, 4000), [["ha_up"]]),
+    "crash": ([["ha_down", True]], (0, 60, 900, 4000), [["ha_up"]]),
+    "power cut in the house": ([["power", False], ["ha_down", True]], (60, 900), [["ha_up"], ["power", True]]),
+    "restart into no network": ([["ha_down", True]], (60, 900), [["ha_up"], ["net", False], ["wait", 200], ["net", True]]),
+    "reload": ([["reload"]], (0, 5, 100), []),
+    "part of the charger is silent": ([["graphql", False]], (60, 400, 900), [["graphql", True]]),
+    "silent at the start": ([["graphql", False], ["ha_down"], ["ha_up"]], (100, 900), [["graphql", True], ["wait", 400]]),
+    "a fault": ([["fault", 6]], (60, 600), [["fault", 0]]),
+    "the car's sensor is lost": ([["car_sensor", False]], (200, 1500), [["car_sensor", True]]),
+    "off since the start": ([["power", False], ["ha_down"], ["ha_up"]], (320, 1200), [["power", True]]),
+    "restart into no power": ([["ha_down"]], (20, 900), [["power", False], ["ha_up"], ["wait", 200], ["power", True]]),
+    "firmware page silent at the start": (
+        [["ha_down"], ["init_silent", True], ["ha_up"]], (100, 400), [["init_silent", False], ["wait", 700]],
+    ),
+    "commands get no reply": ([["lose_replies", 3]], (1, 5), [["look"], ["lose_replies", 0]]),
+    "commands do nothing": ([["ignore_writes", 50]], (60, 300), [["ignore_writes", 0]]),
+    "commands do nothing, then silence": (
+        [["ignore_writes", 50]], (60, 300), [["graphql", False], ["wait", 300], ["graphql", True], ["ignore_writes", 0]],
+    ),
+    "no schedules and tariffs": ([["check"], ["settings", False]], (400, 4500), [["check"], ["settings", True]]),
+    "impossible hours": ([["damage", "hours"]], (100, 600), [["damage", None]]),
+    "slow replies": ([["latency", 1.5], ["slow_reads", 3.0]], (20, 200), [["latency", 0.1], ["slow_reads", 0]]),
+}
+# What happens. The first word says who does it: "ha" needs Home Assistant.
+EVENTS: dict[str, list] = {
+    "nothing": [],
+    "another car": [["unplug"], ["wait", 60], ["plug", 30]],
+    "another car at once": [["unplug"], ["plug", 55]],
+    "the car leaves": [["unplug"]],
+    "a car comes": [["unplug"], ["wait", 100], ["plug", 50]],
+    "stopped at the charger": [["app", "stop", True]],
+    "resumed at the charger": [["app", "stop", False]],
+    "one charge at the charger": [["app", "one", True]],
+    "one charge ended at the charger": [["app", "one", False]],
+    "current at the charger": [["app", "current", 10]],
+    "schedule at the charger": [["app", "schedule", [60, 480]]],
+    "stop": [["ha", "stop_charging", True]],
+    "resume": [["ha", "stop_charging", False]],
+    "stop, resume": [["ha", "stop_charging", True], ["ha", "stop_charging", False]],
+    "one charge": [["ha", "one_charge", True]],
+    "one charge off": [["ha", "one_charge", False]],
+    "current": [["ha", "charging_current", 10]],
+    "a limit is typed": [["ha", "limit_energy", 7]],
+    "a limit is switched on": [["ha", "limit_energy", 9], ["ha", "limit_energy_enabled", True]],
+    "a limit is switched off": [["ha", "limit_energy_enabled", False], ["ha", "limit_energy", 10]],
+    "a higher target": [["ha", "target_soc", 90]],
+    "a lower target": [["ha", "target_soc", 60]],
+    "SOC limit off and on": [["ha", "limit_soc_enabled", False], ["ha", "limit_soc_enabled", True]],
+    "all limits off and on": [["ha", "limit_disable_all", True], ["ha", "limit_disable_all", False],
+                              ["ha", "limit_soc_enabled", True]],
+    "all limits off": [["ha", "limit_disable_all", True]],
+    "the level is typed in": [["type_soc", 6]],
+    "a counter is reset": [["ha", "reset_counter_a"]],
+    "a level typed, then a car": [["unplug"], ["wait", 100], ["ha", "initial_soc", 55], ["plug", 30]],
+    "many orders at once": [
+        ["latency", 0.8], ["together", [["charging_current", 10], ["one_charge", True], ["stop_charging", True]]],
+        ["latency", 0.1],
+    ],
+    "a limit moved a little": [["before_poll"], ["ha", "limit_energy", 20.4]],
+    "an order cut by a reload": [
+        ["latency", 0.9], ["midway", [["charging_current", 10], ["schedule_1_enabled", True]]], ["latency", 0.1],
+    ],
+    "a schedule cut by a reload": [
+        ["latency", 0.9], ["midway", [["schedule_1_enabled", True]]], ["latency", 0.1],
+    ],
+    "adaptive limit at the charger": [["app", "adaptive_current", 9]],
+    "stopped and resumed at the charger": [["app", "stop", True], ["wait", 60], ["app", "stop", False]],
+    "durations in hours": [["show_in_hours"]],
+}
+SCENES = 6
+
+
+def scene_life(number: int, family: str) -> dict[str, Any]:
+    """Six scenes in a row, each one more pair of a trouble and an event."""
+    rng = random.Random(f"scene-{family}-{number}")
+    pairs = [(trouble, event) for trouble in TROUBLES for event in EVENTS]
+    random.Random(family).shuffle(pairs)
+    steps: list[list[Any]] = [["ha", "limit_soc_enabled", True]]
+    for index in range(number * SCENES, (number + 1) * SCENES):
+        trouble, event = pairs[index % len(pairs)]
+        begin, lasts, end = TROUBLES[trouble]
+        happens = EVENTS[event]
+        # Home Assistant takes no orders while it is down, only just before.
+        ordered = any(step[0] in ("ha", "type_soc", "together", "midway") for step in happens)
+        away = any(step[0] in ("ha_down", "net", "power") for step in begin)
+        when = "before" if ordered and away else rng.choice(["before", "during", "during", "during", "after"])
+        last = rng.choice(lasts)
+        steps += STATES[rng.choice(list(STATES))]
+        steps += [["check"]] * rng.randint(0, 1)
+        steps += happens if when == "before" else []
+        steps += begin
+        steps += [["wait", round(last * 0.3)], *happens, ["wait", round(last * 0.7)]] if when == "during" else [["wait", last]]
+        steps += end
+        steps += happens if when == "after" else []
+        steps += [["wait", rng.choice([5, 100, 600, 1800])], ["check"], ["unplug"], ["wait", 100], ["check"]]
+        # Back to how every scene begins.
+        steps += [["car_sensor", True], ["app", "schedule", None], ["app", "adaptive", 0], ["app", "adaptive_current", 7], ["app", "stop", False], ["app", "current", 16],
+                  ["ha", "limit_disable_all", False], ["ha", "limit_soc_enabled", True], ["ha", "target_soc", 80],
+                  ["wait", 100]]
+    if family == "legacy":
+        steps = [step for step in steps if "limit_energy_enabled" not in step and "limit_disable_all" not in step]
+    if family != "reve":
+        steps = [step for step in steps if step[0] not in ("graphql", "settings")]
+    if family != "classic":
+        steps = [step for step in steps if step != ["damage", "hours"]]
+    plan = {"family": family, "car": rng.choices(["live", "rare", "none"], [7, 2, 1])[0], "steps": steps}
+    if version := rng.choice(VERSIONS[family]):
+        plan["version"] = version
+    if rng.random() < 0.4:
+        plan["capacity"] = 12.0
+    if family != "legacy" and rng.random() < 0.4:
+        plan["pauses"] = True
+    return plan
+
+
 def random_life(seed: int, family: str) -> dict[str, Any]:
+    """Every second life is written by chance, the others go through the scenes."""
+    if seed % 2:
+        return scene_life(seed // 2, family)
     return Author(seed, family).write()
 
 

@@ -18,5 +18,10 @@
     "since": "v4.34.1",
     "entities": ["last_session_min_voltage", "last_session_max_voltage", "last_session_max_box_temperature"],
     "reason": "A REVE charge that ended with an unplug during a fault now shows its own record"
+  },
+  {
+    "since": "v4.34.1",
+    "entities": ["events", "last_session_energy", "last_session_cost", "last_session_duration"],
+    "reason": "A charge that starts or ends as one reply is lost is announced, and its end is the Last Session"
   }
 ]

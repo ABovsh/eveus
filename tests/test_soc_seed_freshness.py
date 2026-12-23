@@ -6,7 +6,10 @@ minutes) under a poll that otherwise succeeds. Rebasing a car reading against
 that older energy leaves the anchor off for the rest of the session.
 """
 import asyncio
+from datetime import timedelta
 from types import SimpleNamespace
+
+from homeassistant.util import dt as dt_util
 
 from conftest import HelperHass, disable_state_writes
 from test_reve_graphql_writes import _known_charging
@@ -93,3 +96,40 @@ def test_classic_firmware_session_energy_is_always_measured(monkeypatch):
     updater = _updater(monkeypatch, _Charger(_classic_main()))
     asyncio.run(updater._async_update_data())
     assert updater.session_energy_measured
+
+
+def test_a_reading_from_before_an_unseen_start_is_not_rebased(monkeypatch):
+    """The charger was out of reach when a scheduled charge began, the car asleep."""
+    monkeypatch.setattr('custom_components.eveus.number.async_dispatcher_send', lambda *_: None)
+    charger, updater = _known_charging(monkeypatch)
+    calc = _calc(initial=20, cap=50, target=80, corr=0)
+    updater.config_entry = SimpleNamespace(entry_id='e1', data={'external_soc_entity': 'sensor.car_soc'})
+    entity = EveusInitialSocNumber(updater, calc, seed=20)
+    disable_state_writes(entity)
+    asleep_since = dt_util.utcnow()
+    car = SimpleNamespace(state='60', last_updated=asleep_since)
+    entity.hass = SimpleNamespace(states=SimpleNamespace(get=lambda _entity_id: car))
+
+    def poll(state, energy, clock):
+        charger.station.update(stationState=state)
+        charger.station['session'].update(sessionEnergy=energy, sessionTime=clock)
+        asyncio.run(updater._async_update_data())
+        entity._maybe_seed_from_external_soc()
+
+    poll(3, 0, 60)  # plugged in, waiting for its schedule
+    assert not entity._session_seeded
+    poll(4, 10, 7200)
+    assert calc.get_soc_percent_exact(10) == 80
+
+    # The car is back and says what it holds now: the energy is in it already.
+    entity._session_seeded = False
+    car.last_updated = asleep_since + timedelta(hours=2)
+    car.state = '80'
+    poll(4, 10, 7260)
+    assert calc.get_soc_percent_exact(10) == 80
+
+    # Another car: nothing is known of its start.
+    entity._forget_seed()
+    car.last_updated = asleep_since
+    poll(4, 10, 7320)
+    assert calc.get_soc_percent_exact(10) == 80

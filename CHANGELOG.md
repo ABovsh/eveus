@@ -18,7 +18,8 @@
 - **Card: labels no longer lose their last letters on a phone.** “Tap to resume” is now “Resume”, a unit steps aside when its label needs the room, and the Ukrainian “Адаптивне заряджання” takes two lines on a narrow card.
 - **REVE: Last Session voltage and box temperature stayed from an older charge if the car was unplugged during a charger fault.** They are read again once the fault clears.
 - **Controls could go back to old values for a minute after a Home Assistant restart.** It took a setting changed while Home Assistant was off and a missed reply right after it started: Stop Charging, for example, showed off while it was on.
-- **A charge that ended just as one reply was lost had no finish.** The `eveus_charging_finished` event and Last Session now come when the next reply arrives within a minute.
+- **A charge that started or ended just as one reply was lost was not announced.** The events, and Last Session after a finish, now come when the next reply arrives within a minute.
+- **A scheduled charge that began while the charger was offline could run past Target SOC.** If the car had not reported its battery since the plug-in, SOC came out too low by the energy already delivered.
 - **Battery level fell for a moment after a power cut during a charge.** It showed Initial SOC until the energy counted before the cut was added back, which could start an automation.
 
 ## 4.34.1 - 2026-12-17

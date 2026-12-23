@@ -46,7 +46,12 @@ def cured(plans: list[Plan], broken: str, fixed: str | None, jobs: int | None) -
 def score(plans: list[Plan], *, jobs: int | None = None, output: str | None = None) -> int:
     bugs = known_bugs()
     pairs = sorted({(bug["broken"], bug["fixed"] or "") for bug in bugs})
-    cures = {pair: cured(plans, pair[0], pair[1] or None, jobs) for pair in pairs}
+    cures = {}
+    for pair in pairs:
+        concerned = {
+            family for bug in bugs if (bug["broken"], bug["fixed"] or "") == pair for family in families(bug)
+        }
+        cures[pair] = cured([plan for plan in plans if plan["family"] in concerned], pair[0], pair[1] or None, jobs)
     found = 0
     for bug in bugs:
         cure = cures[bug["broken"], bug["fixed"] or ""]

@@ -309,7 +309,7 @@ provided by another integration.
 2. It must be a `sensor` with device class `battery`, unit `%` and a value from 0 to 100; others are not listed.
 3. Without a sensor, set **Initial SOC** by hand before charging.
 
-- The sensor is read once per plug-in, when charging starts. If it is unavailable then, the integration retries and counts the energy already delivered. On REVE it also waits while only `/main` answers: the session energy shown then is the last one read, not a new measurement.
+- The sensor is read once per plug-in, when charging starts. If it is unavailable then, the integration retries and counts the energy already delivered. A reading the car sent before a charge whose start the integration missed (the charger was offline) counts as the level at that start. On REVE it also waits while only `/main` answers: the session energy shown then is the last one read, not a new measurement.
 - A value you enter by hand while the car is plugged in wins until the next plug-in, including after a reload or when an unavailable car sensor recovers.
 - A value entered before the car is plugged in is used only if the car sensor gives no reading at the plug-in. The car's last reading counts even if the car sent it before the plug-in.
 - After you pull the connector out and plug it in again, a new initial value is needed.

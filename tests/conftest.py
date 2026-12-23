@@ -10,6 +10,7 @@ from typing import Any, Callable
 from unittest.mock import MagicMock
 
 import pytest
+from homeassistant.util import dt as dt_util
 
 TEST_HOST = "10.0.0.50"  # NOSONAR(python:S1313) - RFC 1918 LAN address, test fixture only
 TEST_HOST_ALT = "10.0.0.55"  # NOSONAR(python:S1313) - RFC 1918 LAN address, test fixture only
@@ -41,7 +42,8 @@ class HelperStates:
         value = self._values.get(entity_id)
         if value is None:
             return None
-        return SimpleNamespace(state=str(value))
+        # A value here is always just reported.
+        return SimpleNamespace(state=str(value), last_updated=dt_util.utcnow())
 
 
 class HelperHass:

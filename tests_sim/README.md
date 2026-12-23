@@ -22,11 +22,22 @@ A stored life may name entities to print as they change: `"follow": ["soc_percen
 `gate`, `compare`, `verify` and `score` need the release tags. `card` needs
 `requirements_sim.txt` and Chromium (`playwright install chromium`).
 
+## What the lives are made of
+
+Every second life is written by chance. The others are scenes, because most bugs
+users met had one shape: something happened (`EVENTS`) while something was wrong
+(`TROUBLES`) and the charge stood in a certain way (`STATES`). The scenes go
+through every pair of trouble and event in turn; the state and the timing are
+drawn. A new line in one of the three tables of `plans.py` meets all the others
+by itself, so when a whole kind of situation is missing, add the line there.
+
 ## When a life fails
 
 `--shrink` cuts it to the few steps that matter. Then decide which of the two is
 wrong: the integration, or a belief of the simulator. The simulator may be
-changed only with a recording, a field report or a documented limit that says so.
+changed only with a recording, a field report or a documented limit that says so. Where nothing
+is recorded but the integration claims to cope (a paused state, impossible schedule
+hours), some lives try it.
 
 A rare failure usually lives in the second around a poll. The steps `before_poll`
 and `mid_poll` aim there; a longer run of random waits does not.

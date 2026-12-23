@@ -27,7 +27,7 @@ BASE_RATE = 4.32
 STEP = 10.0
 # A charge shorter than one poll can pass unseen.
 BLINK = 90
-STANDBY, CONNECTED, CHARGING, COMPLETE, ERROR = 2, 3, 4, 5, 7
+STANDBY, CONNECTED, CHARGING, COMPLETE, PAUSED, ERROR = 2, 3, 4, 5, 6, 7
 READS = ("/main", "/init")
 
 
@@ -88,8 +88,11 @@ class Charger:
     # 1.33 ignores a Stop from outside, so nobody can ask it for one.
     obeys_stop = True
 
-    def __init__(self, clock: Clock, *, capacity: float = 50.0) -> None:
+    def __init__(self, clock: Clock, *, capacity: float = 50.0, pauses: bool = False) -> None:
         self.clock, self.capacity = clock, capacity
+        # The state of a stopped charge is recorded only as complete (5); the
+        # integration knows 6, paused, too, so some lives use that.
+        self.pauses = pauses
         self._ticked = clock.monotonic()
         self.random = random.Random(0)
         self.soc = 40.0
@@ -171,6 +174,8 @@ class Charger:
             return STANDBY
         if self.charging:
             return CHARGING
+        if self.stop and self.pauses and self.energy > 0:
+            return PAUSED
         return COMPLETE if self.energy > 0 else CONNECTED
 
     def tick(self) -> None:
@@ -232,8 +237,11 @@ class Charger:
     def unplug(self) -> None:
         if self.plugged:
             self.tick()
-            if self.charging and self.clock.monotonic() - self._charging_since > BLINK:
-                self.charged_until = self.seconds
+            if self.charging:
+                if self.clock.monotonic() - self._charging_since > BLINK:
+                    self.charged_until = self.seconds
+                else:
+                    self.blinked = True
             self.sessions.append(
                 {
                     "energy": self.energy, "cost": self.cost, "seconds": self.charged_until,
@@ -332,6 +340,12 @@ class Charger:
                 return self.answer(path, data, headers)
             finally:
                 self.energy, self.cost = true
+        if kind == "hours":
+            # Never seen, but nothing in the firmware rules it out.
+            hours = {"sh1Enabled": 1, "sh1Start": -60, "sh1Stop": 480}
+            if path == "/main" and self.family == "classic":
+                return Reply(200, {**self.reply(), **hours})
+            return self.answer(path, data, headers)
         if kind == "timeout":
             await self._silence(limit)
         await asyncio.sleep(self.latency)
@@ -618,6 +632,8 @@ class Reve(Charger):
     def __init__(self, clock: Clock, *, version: str = "REVE_PLUS_1.0.5", **options) -> None:
         # One setting holds Stop (2), One Charge (0) and normal charging (1).
         self.command, self.manual, self.graphql = 1, False, True
+        # The long answer with schedules and tariffs can fail by itself.
+        self.settings = True
         self.plugged = self.started = False
         self.has_manual_control = version >= "REVE_PLUS_1.0.3"
         self.limits: dict[str, Any] = dict.fromkeys(("energyLimit", "timeLimit", "costLimit"))
@@ -799,6 +815,8 @@ class Reve(Charger):
         if self.is_write(path, data):
             accepted = all([self.write(*item) for item in body["variables"]["input"].items()])
             return Reply(200, {"data": {"updateStationData": {"success": accepted}}})
+        if not self.settings and "scheduleV2" in body["query"]:
+            return Reply(500, "error")
         reply = self.station_reply()
         asked = {key: value for key, value in reply.items() if key in body["query"]}
         return Reply(200, {"data": {"stationData": asked}})
