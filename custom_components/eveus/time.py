@@ -112,6 +112,7 @@ class EveusScheduleTimeEntity(
     async def async_added_to_hass(self) -> None:
         """Resolve the initial value once coordinator data is available."""
         await super().async_added_to_hass()
+        self._keep_setup_reading(self._read_device_value())
         self._attr_native_value = minutes_to_time(self._resolve_minutes())
 
     @property

@@ -12,11 +12,13 @@
 - **Eveus 1.x and 2.x: Adaptive Charging showed Unknown in Auto 2.** Adaptive Mode already named the mode; the sensor now does too.
 - **During a scheduled charge, the finish time and cost ignored the end of the schedule.** Whatever does not fit before it closes is now counted in the next window.
 - **The SOC limit forgot its stop if Home Assistant reloaded in the next few seconds.** The “SOC limit reached” event still comes, and a charge you resume is not stopped again.
-- **Counter A and B Cost could be added to the long-term statistics again.** It took a Home Assistant restart during a charge while the charger was starting too. This no longer looks like a reset.
+- **Counter A and B energy and cost could be added to the long-term statistics again.** It took a Home Assistant restart or crash during a charge while the charger was starting too. This no longer looks like a reset.
 - **The SOC limit could turn itself off if you turned it on right after turning off “Limit: disable all”.** A late reading from the charger no longer switches it off.
 - **Card, REVE: schedule times could stay at a small size.** Beside tariff rows, one fit in a narrow or unfinished layout kept them small until the section was redrawn.
 - **Card: labels no longer lose their last letters on a phone.** “Tap to resume” is now “Resume”, a unit steps aside when its label needs the room, and the Ukrainian “Адаптивне заряджання” takes two lines on a narrow card.
 - **REVE: Last Session voltage and box temperature stayed from an older charge if the car was unplugged during a charger fault.** They are read again once the fault clears.
+- **Controls could go back to old values for a minute after a Home Assistant restart.** It took a setting changed while Home Assistant was off and a missed reply right after it started: Stop Charging, for example, showed off while it was on.
+- **Battery level fell for a moment after a power cut during a charge.** It showed Initial SOC until the energy counted before the cut was added back, which could start an automation.
 
 ## 4.34.1 - 2026-12-17
 

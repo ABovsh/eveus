@@ -13,14 +13,15 @@ from typing import Any
 from .chargers import FAMILIES
 from .compare import compare, describe, last_release
 from .fleet import Fleet, run_lives
-from .plans import random_life
+from .plans import random_life, remixed_life
 from .score import score, verify
 from .shrink import kinds, shrink
 
 
 def fresh_plans(args: argparse.Namespace) -> list[dict[str, Any]]:
+    write = remixed_life if args.remix else random_life
     return [
-        {**random_life(seed, family), "seed": seed}
+        {**write(seed, family), "seed": seed}
         for family in args.family
         for seed in range(args.start, args.start + args.lives)
     ]
@@ -71,7 +72,11 @@ def report(plans: list[dict[str, Any]], results: list[dict[str, Any]], args: arg
             print(f"\n{key[0]}: {kind} {detail} ({counts[key]} lives, first seed {plan.get('seed')})")
             if args.shrink:
                 with Fleet(args.revision, args.jobs) as fleet:
-                    print(json.dumps(shrink(plan, kind, fleet)))
+                    try:
+                        print(json.dumps(shrink(plan, kind, fleet)))
+                    except ValueError as err:
+                        # Not the same twice is news too, and no reason to lose the others.
+                        print(err, json.dumps(plan))
     return 1 if broken else 0
 
 
@@ -128,6 +133,7 @@ def main() -> int:
         command.add_argument("--jobs", type=int)
         command.add_argument("--plan", help="run one stored life and print what happened")
         command.add_argument("--shrink", action="store_true")
+        command.add_argument("--remix", action="store_true", help="past bugs, varied and combined")
         command.add_argument("--output")
     args = parser.parse_args()
     args.family = args.family or sorted(FAMILIES)

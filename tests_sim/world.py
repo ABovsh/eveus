@@ -33,6 +33,7 @@ from homeassistant.helpers import (
     label_registry,
     restore_state,
 )
+from homeassistant.helpers.entity_component import DATA_INSTANCES
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
@@ -276,6 +277,10 @@ class World:
         """Use a control as a person would; the refusal text, or None."""
         state = self.entities().get(name)
         if state is None or state.state == "unavailable":
+            return "unavailable"
+        entity = self.hass.data[DATA_INSTANCES][state.domain].get_entity(state.entity_id)
+        if not entity.available:
+            # Home Assistant skips it without a word, seconds before it shows.
             return "unavailable"
         if state.domain == "switch":
             service, data = "turn_on" if value else "turn_off", {}

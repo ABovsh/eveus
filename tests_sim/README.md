@@ -13,6 +13,7 @@ python -m tests_sim run --plan life.json    # one life, step by step
 python -m tests_sim run --revision v4.33.0  # the same lives on a release
 python -m tests_sim compare                 # what changed since the last release
 python -m tests_sim card --output pictures  # the dashboard card in a browser
+python -m tests_sim run --remix --lives 200 # two past bugs in one life, varied
 python -m tests_sim score                   # known bugs the random lives find
 ```
 

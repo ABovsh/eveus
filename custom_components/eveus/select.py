@@ -85,6 +85,11 @@ class _EveusIntegerSelect(
         value = self._updater.snapshot.get_int(self.READ_KEY)
         return value if value in self.DEVICE_TO_OPTION else None
 
+    async def async_added_to_hass(self) -> None:
+        """Prefer what setup read to the restored option."""
+        await super().async_added_to_hass()
+        self._keep_setup_reading(self._device_value())
+
     @property
     def current_option(self) -> str | None:
         """Return optimistic, device, or grace-window restored option."""

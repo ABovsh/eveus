@@ -71,15 +71,18 @@ def _boot_zero() -> dict[str, Any]:
     return {**_classic_main(), **{key: 0 for key in _SAVED}}
 
 
-def test_the_first_poll_after_a_restart_is_held_against_the_saved_readings(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_first_poll_after_a_restart_shows_neither_zeros_nor_older_readings(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_FakeStore, "loaded", dict(_SAVED))
     updater = _updater(monkeypatch, _Charger(_boot_zero()))
     asyncio.run(updater.async_load_meter_baseline())
 
     asyncio.run(updater._async_update_data())
 
+    # A crash can leave readings older than the last one recorded, so they are
+    # only compared with, not shown.
     for key, value in _SAVED.items():
-        assert updater.snapshot.get(key) == value, key
+        assert updater.snapshot.get(key) is None, key
+        assert updater._meter_guard.baseline()[key] == value, key
 
 
 def test_without_saved_readings_the_first_poll_is_believed(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -359,7 +362,7 @@ async def test_meter_drop_evidence_does_not_cross_poll_gaps(monkeypatch, gap):
 
     charger.main["totalEnergy"] = 0
     await updater._async_update_data()
-    assert updater.snapshot.get("totalEnergy") == _SAVED["totalEnergy"], (
+    assert updater._meter_guard.baseline()["totalEnergy"] == _SAVED["totalEnergy"], (
         "isolated meter dips were accepted as a consecutive drop"
     )
     assert store.saves == []
@@ -443,12 +446,12 @@ async def test_cancelled_reset_save_does_not_accept_the_meter_drop(monkeypatch):
     with pytest.raises(asyncio.CancelledError):
         await poll
 
-    assert updater.snapshot.get("IEM1") == 100
+    assert updater.snapshot.get("IEM1") is None
     assert updater._meter_guard.baseline()["IEM1"] == 100
     monkeypatch.setattr(store, "async_save", save)
     for _ in range(2):
         await updater._async_update_data()
-        assert updater.snapshot.get("IEM1") == 100
+        assert updater.snapshot.get("IEM1") is None
     await updater._async_update_data()
     assert updater.snapshot.get("IEM1") == 0
 
@@ -486,7 +489,7 @@ async def test_shutdown_discards_a_late_meter_reset_before_storage(monkeypatch, 
     with pytest.raises(asyncio.CancelledError):
         await poll
 
-    assert updater.snapshot.get("IEM1") == 100
+    assert updater.snapshot.get("IEM1") is None
     assert updater._meter_guard.baseline()["IEM1"] == 100
     assert _FakeStore.instances[-1].saves == []
 

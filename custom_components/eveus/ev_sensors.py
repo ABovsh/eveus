@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from datetime import datetime
 from typing import ClassVar, Optional
 
@@ -88,6 +89,8 @@ class CachedSOCCalculator:
         # recorded here rather than on the number entity so diagnostics can
         # reach it through runtime_data. {"seeded": bool, "detail": str}.
         self.last_seed: dict = {}
+        # Set by the Initial SOC entity: brings it up to date with this poll.
+        self.settle_initial_soc: Callable[[], None] | None = None
 
     def set_value(self, key: str, value: Optional[float]) -> None:
         """Store a pushed SOC input value (None clears it)."""
@@ -214,6 +217,10 @@ class BaseEVHelperSensor(EveusSensorBase):
             if availability_changed or previous_available != self.available:
                 self.async_write_ha_state()
             return
+        # The session can start over in this poll. Its energy next to the
+        # Initial SOC of the session before would show a wrong level for a moment.
+        if self._soc_calculator.settle_initial_soc is not None:
+            self._soc_calculator.settle_initial_soc()
         value_changed = self._update_native_value()
         attributes_changed = self._update_extra_state_attributes()
         if availability_changed or previous_available != self.available or value_changed or attributes_changed:

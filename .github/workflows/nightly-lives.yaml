@@ -57,6 +57,12 @@ jobs:
           echo "seeds from $start"
           python -m tests_sim run --lives "$LIVES" --start "$start" --shrink
 
+      - name: Live past bugs again, varied and combined
+        if: always()
+        run: |
+          start=$(( $(date +%s) / 86400 * 1000 ))
+          python -m tests_sim run --remix --lives 300 --start "$start" --shrink
+
       - name: Show their states on the card
         if: always()
         env:

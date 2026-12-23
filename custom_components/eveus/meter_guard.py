@@ -140,7 +140,12 @@ class MeterGuard:
                 drops = self._drops.get(key, 0) + 1
                 if drops < METER_DROP_CONFIRM_POLLS:
                     self._drops[key] = drops
-                    out[key] = last
+                    # A stored reading can be older than the one Home Assistant
+                    # recorded last: shown again, it would be a dip of its own.
+                    if key in self._stored:
+                        out.pop(key)
+                    else:
+                        out[key] = last
                     continue
             self._accepted[key] = value
             self._stored.discard(key)

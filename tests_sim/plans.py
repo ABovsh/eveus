@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import random
+from pathlib import Path
 from typing import Any
 
 VERSIONS = {
@@ -255,3 +257,33 @@ class Author:
 
 def random_life(seed: int, family: str) -> dict[str, Any]:
     return Author(seed, family).write()
+
+
+# What can happen in the middle of anything.
+MISHAPS = (
+    [["reload"]], [["ha_down"], ["wait", 30], ["ha_up"]], [["ha_down", True], ["ha_up"]],
+    [["net", False], ["wait", 100], ["net", True]], [["net", False], ["wait", 700], ["net", True]],
+    [["power", False], ["wait", 60], ["power", True]], [["unplug"], ["plug", 55]],
+    [["before_poll"]], [["mid_poll"]], [["miss_a_poll"]], [["app", "stop", True]], [["app", "stop", False]],
+)
+
+
+def remixed_life(seed: int, family: str) -> dict[str, Any]:
+    """Two past bugs in one life, with other waits and mishaps in between.
+
+    Defects gather where defects were. These lives know where that is, so they
+    are no part of the score.
+    """
+    rng = random.Random(f"remix-{family}-{seed}")
+    bugs = json.loads(Path(__file__).with_name("known_bugs.json").read_text(encoding="utf-8"))
+    lives = [bug["life"] for bug in bugs if bug.get("life", {}).get("family") == family]
+    first, second = rng.choice(lives), rng.choice(lives)
+    steps = [*first["steps"], ["check"], ["unplug"], ["wait", 100], *second["steps"], ["wait", 200], ["check"]]
+    for _ in range(rng.randint(1, 3)):
+        place = rng.randrange(len(steps))
+        steps[place:place] = rng.choice(MISHAPS)
+    varied = [
+        ["wait", round(step[1] * rng.choice([0.3, 0.8, 1, 1.2, 2]), 1)] if step[0] == "wait" else step
+        for step in steps
+    ]
+    return {**first, "steps": varied}

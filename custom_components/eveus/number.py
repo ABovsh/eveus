@@ -300,6 +300,7 @@ class EveusNumberEntity(
         already do this; charger-backed numbers used not to.)
         """
         await super().async_added_to_hass()
+        self._keep_setup_reading(self._read_device_value())
         self._set_display_value(self._resolve_display_value())
 
 
@@ -845,12 +846,17 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         # an observed unplug ends the restored cycle, and an active unseeded
         # cycle must use the car's SOC before limit enforcement starts.
         self._maybe_seed_from_external_soc()
+        self._soc_calculator.settle_initial_soc = self._maybe_seed_from_external_soc
+        self.async_on_remove(self._leave_calculator)
         if self._external_soc_entity_id():
             runtime_data = getattr(self._updater.config_entry, "runtime_data", None)
             if runtime_data is not None:
                 self.async_on_remove(
                     runtime_data.soc_limit.listen_for_clock_gap(self._reseed_after_clock_gap)
                 )
+
+    def _leave_calculator(self) -> None:
+        self._soc_calculator.settle_initial_soc = None
 
     def _reseed_after_clock_gap(self) -> None:
         """Read the car when the SOC controller detects a missed replug."""
