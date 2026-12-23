@@ -16,6 +16,8 @@ python -m tests_sim card --output pictures  # the dashboard card in a browser
 python -m tests_sim score                   # known bugs the random lives find
 ```
 
+A stored life may name entities to print as they change: `"follow": ["soc_percent"]`.
+
 `gate`, `compare`, `verify` and `score` need the release tags. `card` needs
 `requirements_sim.txt` and Chromium (`playwright install chromium`).
 
@@ -24,6 +26,16 @@ python -m tests_sim score                   # known bugs the random lives find
 `--shrink` cuts it to the few steps that matter. Then decide which of the two is
 wrong: the integration, or a belief of the simulator. The simulator may be
 changed only with a recording, a field report or a documented limit that says so.
+
+A rare failure usually lives in the second around a poll. The steps `before_poll`
+and `mid_poll` aim there; a longer run of random waits does not.
+
+## How good it is
+
+`known_bugs.json` lists the bugs users met since 4.27. One with a `life` is
+noticed by the rules, and `verify` replays it on the release that had it. One
+without is a known gap. `score` counts how many the random lives find with no
+hint. Raise these two numbers, not coverage or killed mutants.
 
 ## When a user reports a bug
 
