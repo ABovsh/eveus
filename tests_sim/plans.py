@@ -44,6 +44,7 @@ class Author:
         rng = self.rng
         car = rng.choices(["live", "rare", "none"], [6, 2, 2])[0]
         version = rng.choice(VERSIONS[self.family])
+        self.add("latency", rng.choice([0.1, 0.1, 0.8, 1.5]))
         self.add("ha", "limit_soc_enabled", True)
         self.faults = rng.choice([0, 1, 2, 2])
         for _ in range(rng.randint(8, 16)):
@@ -52,6 +53,9 @@ class Author:
         plan = {"family": self.family, "car": car, "steps": self.steps}
         if version:
             plan["version"] = version
+        if rng.random() < 0.6:
+            # A plug-in hybrid: it reaches its target within the hour.
+            plan["capacity"] = 12.0
         return plan
 
     def act(self, car: str) -> None:
@@ -99,11 +103,16 @@ class Author:
             self.add("ha", "limit_soc_enabled", True)
         elif choice == "reset":
             self.add("ha", rng.choice(["reset_counter_a", "reset_counter_b"]))
+            if rng.random() < 0.4:
+                self.wait(5, 60)
+                self.add("ha_down", True)
+                self.add("ha_up")
         elif choice == "current":
             self.add("ha", "charging_current", rng.choice([8, 10, 12, 16]))
         elif choice == "energy" and self.family != "legacy":
             self.add("ha", "limit_energy", rng.choice([5, 10, 20]))
-            self.add("ha", "limit_energy_enabled", rng.random() < 0.6)
+            if rng.random() < 0.7:
+                self.add("ha", "limit_energy_enabled", rng.random() < 0.6)
         else:
             self.add("together", [
                 ["stop_charging", True], ["stop_charging", False],
@@ -114,8 +123,8 @@ class Author:
     def at_charger(self) -> None:
         """Someone uses the charger or its own app."""
         rng = self.rng
-        name = rng.choice(["stop", "stop", "stop", "one", "current", "adaptive"])
-        value = {"current": rng.choice([8, 12, 16]), "adaptive": rng.choice([0, 1, 4 if self.family == "legacy" else 2])}.get(
+        name = rng.choice(["stop", "stop", "stop", "one", "current", "adaptive", "adaptive_current"])
+        value = {"current": rng.choice([8, 12, 16]), "adaptive_current": rng.choice([7, 9, 11]), "adaptive": rng.choice([0, 1, 4 if self.family == "legacy" else 2])}.get(
             name, rng.random() < 0.5
         )
         self.add("app", name, value)
@@ -124,19 +133,26 @@ class Author:
     def schedule(self) -> None:
         rng = self.rng
         window = rng.choice([None, [-30, 120], [-300, 420], [60, 480], [300, 600]])
+        if window and self.family == "reve":
+            window = [*window, rng.choice([0, 0, 2])]
         self.add("app", "schedule", window)
         if rng.random() < 0.5:
             rate = rng.choice([None, [-60, 480, 2.16], [120, 480, 2.16]])
             if rate and self.family == "reve":
                 rate.append(rng.choice([0, 2]))
             self.add("app", "night_rate", rate)
+        if rng.random() < 0.3:
+            # Someone keeps turning the current up and down all the while.
+            for amps in (8, 10, 12, 14, 16):
+                self.add("ha", "charging_current", amps)
+                self.wait(200)
         self.wait(100, 900)
 
     def fault(self) -> None:
         """Something breaks for a while, and life goes on meanwhile."""
         rng = self.rng
         self.faults -= 1
-        kinds = ["net", "power", "down", "down", "crash", "reload", "lose", "slow", "damage", "car", "error", "car_waits"]
+        kinds = ["net", "power", "down", "down", "crash", "reload", "lose", "slow", "damage", "car", "error", "car_waits", "miss"]
         # A 1.33 charger is known to ignore commands, a REVE one is not.
         kinds += ["graphql"] * 3 if self.family == "reve" else ["ignore"]
         kind = rng.choice(kinds)
@@ -146,6 +162,8 @@ class Author:
             self.add("lose_replies", 1)
             self.add("ha", "stop_charging", rng.random() < 0.5)
             self.add("lose_replies", 0)
+        elif kind == "miss":
+            self.add("miss_a_poll")
         elif kind == "ignore":
             self.add("ignore_writes", 1)
             self.add("ha", *rng.choice([("stop_charging", True), ("charging_current", 9)]))
@@ -153,6 +171,9 @@ class Author:
         elif kind == "car":
             self.add("car_sensor", False)
             self.meanwhile(rng.choice(LONG))
+            if self.plugged and rng.random() < 0.6:
+                self.add("type_soc")
+                self.wait(100, 1800)
             self.add("car_sensor", True)
         else:
             begin, end, times = {

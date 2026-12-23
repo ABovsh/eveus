@@ -102,11 +102,12 @@ class Charger:
         self.schedule: tuple[int, int] | None = None
         # Start, stop, price and, on REVE, which of its four rows holds it.
         self.night_rate: tuple | None = None
-        self.adaptive = 0
+        self.adaptive, self.adaptive_current = 0, 7
         self.energy = self.cost = self.seconds = 0.0
         self.spent = 0.0
         # The session clock when charging last ended; the clock itself runs on.
         self.charged_until = self._charging_since = 0.0
+        self.blinked = False
         self.total, self.meters = 5000.0, [100.0, 200.0]
         self.meter_costs = [400.0, 800.0]
         self.sessions: list[dict[str, float]] = []
@@ -117,7 +118,7 @@ class Charger:
         # Faults on the way to Home Assistant.
         self.power = self.net = True
         self.latency = 0.1
-        self.lost_replies = self.ignored_writes = 0
+        self.lost_replies = self.ignored_writes = self.missed_reads = 0
         self.took_no_notice = False
         self.damage: tuple[str, float] | None = None
         self.zero_meters = 0
@@ -130,7 +131,7 @@ class Charger:
 
     @property
     def window_open(self) -> bool:
-        return self.schedule is None or in_window(self.minute, *self.schedule)
+        return self.schedule is None or in_window(self.minute, *self.schedule[:2])
 
     @property
     def rate(self) -> float:
@@ -202,8 +203,11 @@ class Charger:
             now = self.clock.monotonic()
             if state == CHARGING:
                 self._charging_since = now
-            elif self._last_state == CHARGING and now - self._charging_since > BLINK:
-                self.charged_until = self.seconds
+            elif self._last_state == CHARGING:
+                if now - self._charging_since > BLINK:
+                    self.charged_until = self.seconds
+                else:
+                    self.blinked = True
             self.transitions.append((self.clock.monotonic(), self._last_state, state))
             self._last_state = state
 
@@ -222,13 +226,17 @@ class Charger:
             if self.charging and self.clock.monotonic() - self._charging_since > BLINK:
                 self.charged_until = self.seconds
             self.sessions.append(
-                {"energy": self.energy, "cost": self.cost, "seconds": self.charged_until}
+                {
+                    "energy": self.energy, "cost": self.cost, "seconds": self.charged_until,
+                    "blinked": self.blinked,
+                }
             )
             self.plugged = False
             self.on_unplug()
             self._note_state()
 
     def new_session(self) -> None:
+        self.blinked = False
         self.energy = self.cost = self.seconds = 0.0
 
     def on_unplug(self) -> None:
@@ -276,6 +284,9 @@ class Charger:
         self.tick()
         data = options.get("data")
         write = self.is_write(path, data)
+        if self.missed_reads and not write:
+            self.missed_reads -= 1
+            await self._silence(limit)
         if self.damage and not write and self.random.random() < self.damage[1]:
             return await self._damaged(path, data, options.get("headers") or {}, limit)
         if write and self.ignored_writes:
@@ -345,6 +356,7 @@ class Charger:
             "power": self.kilowatts * 1000 if self.charging else 0,
             "current_set": self.current, "voltage": self.volts,
             "primary_rate_cost": BASE_RATE, "active_rate_cost": self.rate,
+            "adaptive_current_limit": self.adaptive_current,
         }
 
 
@@ -397,6 +409,7 @@ class Classic(Charger):
     def flags(self) -> dict[str, Any]:
         flags = {
             "evseEnabled": int(self.stop), "oneCharge": int(self.one), "aiStatus": self.adaptive,
+            "aiModecurrent": self.adaptive_current,
         }
         if self.schedule:
             flags.update(sh1Enabled=1, sh1Start=self.schedule[0], sh1Stop=self.schedule[1])
@@ -588,6 +601,8 @@ class Reve(Charger):
     """REVE firmware: GraphQL, with ``/main`` as the older status page."""
 
     family = "reve"
+    # Which of the app's schedule rows holds the window.
+    row = 0
 
     def __init__(self, clock: Clock, *, version: str = "REVE_PLUS_1.0.5", **options) -> None:
         # One setting holds Stop (2), One Charge (0) and normal charging (1).
@@ -604,6 +619,8 @@ class Reve(Charger):
         self.station.update(
             wifiFWVersion=version, scheduleV2=extras["scheduleV2"], ratesV2=extras["ratesV2"]
         )
+        # People add a third one in the app.
+        self.station["scheduleV2"].append({**self.station["scheduleV2"][1], "name": "Schedule 3"})
         self.station["ratesV2"]["base"] = BASE_RATE
         self.station["timeSettings"]["timeZone"] = self.zone
         self.command, self.manual = 1, False
@@ -683,9 +700,10 @@ class Reve(Charger):
 
     def _schedule(self) -> list[dict[str, Any]]:
         slots = copy.deepcopy(self.station["scheduleV2"])
-        slots[0]["enabled"] = self.schedule is not None
+        for slot in slots:
+            slot["enabled"] = False
         if self.schedule:
-            slots[0].update(start=self.schedule[0], end=self.schedule[1])
+            slots[self.row].update(enabled=True, start=self.schedule[0], end=self.schedule[1])
         return slots
 
     def _rates(self) -> dict[str, Any]:
@@ -723,6 +741,7 @@ class Reve(Charger):
         ).strftime("%Y-%m-%dT%H:%M:%SZ")
         if self.has_manual_control:
             reply["chargingManualControl"] = self.manual
+            reply["adaptiveModeCurrent"] = self.adaptive_current
         return reply
 
     def main_reply(self) -> dict[str, Any]:
@@ -730,6 +749,7 @@ class Reve(Charger):
         return {
             **self.main,
             "state": self.state, "subState": self.substate, "currentSet": self.current,
+            "aiModecurrent": self.adaptive_current,
             "systemTime": int(self.clock.time() + self.zone * 3600), "totalEnergy": total,
             "IEM1": meters[0], "IEM2": meters[1],
             "IEM1_money": costs[0], "IEM2_money": costs[1],
@@ -781,21 +801,24 @@ class Reve(Charger):
             self.reset_meter(int(next(iter(value))[-1]) - 1)
         elif key == "scheduleV2":
             slots = self.station[key] = copy.deepcopy(value)
-            first = slots[0]
-            self.schedule = (first["start"], first["end"]) if first["enabled"] else None
+            enabled = [row for row, slot in enumerate(slots) if slot["enabled"]]
+            self.row = enabled[0] if enabled else 0
+            slot = slots[self.row]
+            self.schedule = (slot["start"], slot["end"]) if enabled else None
         else:
             self.station[key] = value
         return True
 
     def app_command(self, name: str, value: Any) -> None:
-        super().app_command(name, value)
         if name == "schedule" and value:
-            self.station["scheduleV2"][0].update(start=value[0], end=value[1])
+            self.row = value[2] if len(value) > 2 else 0
+            self.station["scheduleV2"][self.row].update(start=value[0], end=value[1])
+        super().app_command(name, value)
 
     def controls(self) -> dict[str, Any]:
         controls = {
             "stop_charging": self.stop, "charging_current": self.current,
-            "schedule_1_enabled": self.schedule is not None,
+            "schedule_1_enabled": self.schedule is not None and self.row == 0,
             "schedule_1_start": clock_text(self.station["scheduleV2"][0]["start"]),
             "limit_energy_enabled": self.limits["energyLimit"] is not None,
             "limit_time_enabled": self.limits["timeLimit"] is not None,

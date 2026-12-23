@@ -83,7 +83,7 @@ class Life:
         self.at = -1
         self.snapshots: list[dict[str, Any]] = []
         # What the person asked for.
-        self.target, self.limit_on, self.typed_soc = 80.0, False, None
+        self.target, self.limit_on = 80.0, False
         self.wanted: dict[str, Any] = {}
         # What the SOC limit has done during this plug-in.
         self.stopped_at: float | None = None
@@ -264,11 +264,11 @@ class Life:
         """A car that rarely reports, plugged in unseen: nobody can tell whether
         its reading is from before the charge or from now."""
         seen_plug, self.seen_plug = self.seen_plug, True
-        if self.plan["car"] == "rare" and not seen_plug and self.charger.energy > 0.5:
+        if self.plan["car"] == "rare" and not seen_plug and self.charger.soc > self.start_soc + 0.5:
             self.soc_known = False
 
-    seen_plug = faulted = False
-    dark_from = seen_seconds = plugged_at = 0.0
+    seen_plug = faulted = car_waited = quick_swap = False
+    dark_from = seen_seconds = plugged_at = unplugged_at = 0.0
     last_seen: tuple[float, float, float] | None = None
     unseen_start: dict[str, float] | None = None
 
@@ -301,9 +301,12 @@ class Life:
         if not self.settled(90) and self.charger.sessions:
             self.unseen_start = self.charger.sessions[-1]
         self.charger.plug(soc)
+        self.start_soc = soc
         self.new_plug_in()
-        self.seen_plug = self.faulted = False
+        self.seen_plug = self.faulted = self.car_waited = False
         self.plugged_at = self.clock.monotonic()
+        # Out and in again between two polls: nobody saw the charge end.
+        self.quick_swap = self.plugged_at - self.unplugged_at < 40
         if self.world.car_reading is not None:
             self.world.car_reading = float(soc)
         self.soc_known = self.world.car_reading is not None
@@ -317,6 +320,7 @@ class Life:
         self.session_ends()
         self.say("unplug", round(self.charger.energy, 2))
         self.charger.unplug()
+        self.unplugged_at = self.clock.monotonic()
         self.new_plug_in()
         self.soc_known = False
 
@@ -330,6 +334,7 @@ class Life:
                     self.wanted.pop(name)
 
     async def do_car_ready(self, ready: bool) -> None:
+        self.car_waited = True
         self.charger.app_command("car_ready", ready)
 
     async def do_car_sensor(self, works: bool) -> None:
@@ -349,10 +354,16 @@ class Life:
             if self.charger.family == "legacy":
                 return
             value = self.around_now(value)
-            if value and name == "night_rate" and self.charger.family == "reve":
-                value = (*value, 0)[:4]
+            if value and self.charger.family == "reve":
+                # The row of the app that holds it; the first unless said.
+                value = (*value, 0)[: 4 if name == "night_rate" else 3]
             if self.charger.family == "reve":
                 self.slow_until = self.clock.monotonic() + SLOW_SETTLE
+        if name == "adaptive_current" and self.charger.family == "reve" and not (
+            self.charger.has_manual_control or self.charger.adaptive and self.charger.charging
+        ):
+            # Older versions tell it only on the status page, read as rarely.
+            self.slow_until = self.clock.monotonic() + SLOW_SETTLE
         if name == "stop" and not value:
             self.resumed = True
         if name in ("stop", "one"):
@@ -405,7 +416,7 @@ class Life:
         if name == "target_soc":
             self.target = float(value)
         elif name == "initial_soc":
-            self.typed_soc, self.soc_known = value, abs(value - self.charger.soc) < 0.5
+            self.soc_known = abs(value - self.start_soc) < 0.5
         elif name == "limit_soc_enabled":
             if bool(value) != self.limit_on:
                 self.stopped_at, self.resumed = None, False
@@ -460,6 +471,33 @@ class Life:
     async def do_lose_replies(self, count: int) -> None:
         self.charger.lost_replies = count
         self.note_trouble("lost replies", count)
+
+    async def do_miss_a_poll(self) -> None:
+        """One reply is lost. Nothing may disappear for that."""
+        if not self.settled(90):
+            return
+        before = {
+            name for name, state in self.world.entities().items() if state.state != "unavailable"
+        }
+        self.charger.missed_reads = 1
+        for _ in range(12):
+            await self.run(5)
+            if not self.charger.missed_reads:
+                await self.run(11)
+                break
+        self.charger.missed_reads = 0
+        entities = self.world.entities()
+        gone = sorted(name for name in before if entities[name].state == "unavailable")
+        if len(gone) > 5:
+            self.fail("unavailable after one missed reply", gone[:4])
+        self.note_trouble("one missed reply")
+
+    async def do_type_soc(self) -> None:
+        """Someone reads the battery off the car's own screen and types it in."""
+        if self.charger.plugged and self.world.loaded:
+            await self.do_ha("initial_soc", round(self.start_soc, 1))
+
+    start_soc = 0.0
 
     async def do_ignore_writes(self, count: int) -> None:
         """The charger answers yes to the next commands and does nothing."""
@@ -567,7 +605,8 @@ class Life:
         if not charger.plugged:
             return "Cable Not Connected"
         if charger.stop:
-            return None if charger.full or not charger.car_ready else REASONS[1]
+            # A car that stopped by itself first reads as a finished charge.
+            return None if charger.full or self.car_waited else REASONS[1]
         if charger.substate == 0:
             return "Charge Complete" if charger.state == COMPLETE else "Waiting for Car"
         if charger.full or charger.family == "reve" and charger.limit:
@@ -583,9 +622,10 @@ class Life:
             last = charger.sessions[-1]
             self.show(entities, "last_session_energy", last["energy"], 0.13)
             self.show(entities, "last_session_cost", last["cost"], 0.7)
-            self.show(entities, "last_session_duration", last["seconds"], 95)
+            if not last["blinked"]:
+                self.show(entities, "last_session_duration", last["seconds"], 95)
         records = getattr(charger, "records", None)
-        if records and charger.sessions[-1]["seconds"] > BLINK:
+        if records and charger.sessions[-1]["seconds"] > BLINK and not self.quick_swap:
             self.show(entities, "last_session_min_voltage", records[-1]["minVoltageA"], 0.01)
             self.show(entities, "last_session_max_voltage", records[-1]["maxVoltageA"], 0.01)
 
@@ -647,6 +687,9 @@ class Life:
     def may_be_cut_short(self) -> bool:
         charger = self.charger
         controls = charger.controls()
+        # Documented: a third or later schedule of REVE leaves no forecast.
+        if getattr(charger, "row", 0) > 1:
+            return True
         return bool(
             controls.get("limit_energy_enabled") or controls.get("limit_time_enabled") or charger.one
             or getattr(charger, "manual", False)
@@ -814,7 +857,7 @@ def world_options(plan: dict[str, Any]) -> dict[str, Any]:
     data = {
         "host": HOST, "username": "user", "password": "pass", "scheme": "http", "phases": 1,
         "model": "16A", "soc_mode": "advanced", "initial_soc": 40.0, "target_soc": 80.0,
-        "battery_capacity": 50.0, "soc_correction": 0.0,
+        "battery_capacity": plan.get("capacity", 50.0), "soc_correction": 0.0,
     }
     if plan["family"] == "reve":
         data["firmware_family"] = "reve"
@@ -827,7 +870,7 @@ def run_life(plan: dict[str, Any]) -> dict[str, Any]:
     """Live one plan through. The result is plain JSON."""
     random.seed(0)
     lives: list[Life] = []
-    options = {"version": plan["version"]} if plan.get("version") else {}
+    options = {key: plan[key] for key in ("version", "capacity") if plan.get(key)}
 
     async def scenario(world: World) -> None:
         world.car_reading = 40.0 if plan["car"] != "none" else None
