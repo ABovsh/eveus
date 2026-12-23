@@ -1,0 +1,75 @@
+name: Nightly Lives
+
+# New random charger lives every night (tests_sim/README.md). Validate runs the
+# same fixed lives on every push; this run looks for what nobody thought of. A
+# failure is shortened to its few steps and printed ready for `run --plan`.
+on:
+  workflow_dispatch:
+    inputs:
+      lives:
+        description: "Lives per charger family"
+        default: "600"
+  schedule:
+    - cron: "20 1 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-lives-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lives:
+    name: New lives
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Pick the branch the work lives on
+        # The schedule only fires on the default branch; rc exists between releases.
+        run: |
+          if git ls-remote --exit-code --heads origin rc > /dev/null; then
+            git fetch --depth=1 origin rc
+            git checkout --detach FETCH_HEAD
+          else
+            echo "No rc branch; running the default branch."
+          fi
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+          cache: "pip"
+          cache-dependency-path: "requirements*.txt"
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements_test.txt -r requirements_sim.txt
+
+      - name: Live them
+        env:
+          LIVES: ${{ inputs.lives || '600' }}
+        run: |
+          start=$(( $(date +%s) / 86400 * 1000 ))
+          echo "seeds from $start"
+          python -m tests_sim run --lives "$LIVES" --start "$start" --shrink
+
+      - name: Show their states on the card
+        if: always()
+        env:
+          CARD_BROWSER: "chrome"
+        run: |
+          start=$(( $(date +%s) / 86400 * 1000 ))
+          python -m tests_sim card --lives 10 --start "$start" --output card-problems
+
+      - name: Keep pictures of card problems
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: card-problems
+          path: card-problems
+          if-no-files-found: ignore
+          retention-days: 7

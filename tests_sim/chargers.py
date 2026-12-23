@@ -112,6 +112,8 @@ class Charger:
         self.meter_costs = [400.0, 800.0]
         self.sessions: list[dict[str, float]] = []
         self.transitions: list[tuple[float, int, int]] = []
+        # When each charge ended, and the energy of the session by then.
+        self.finishes: list[tuple[float, float]] = []
         self._last_state = STANDBY
         self.writes: list[tuple[float, str, Any]] = []
         self.requests: list[tuple[float, str]] = []
@@ -204,6 +206,9 @@ class Charger:
             if state == CHARGING:
                 self._charging_since = now
             elif self._last_state == CHARGING:
+                # An unplugged REVE has already forgotten the session.
+                ended = self.sessions[-1] if not self.plugged else {"energy": self.energy}
+                self.finishes.append((now, ended["energy"]))
                 if now - self._charging_since > BLINK:
                     self.charged_until = self.seconds
                 else:

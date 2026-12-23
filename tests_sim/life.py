@@ -212,6 +212,8 @@ class Life:
         changes = self.world.changes[self.seen_changes:]
         self.seen_changes = len(self.world.changes)
         for _when, entity_id, state in changes:
+            if entity_id.endswith("_soc_percent"):
+                self.watch_battery(state and number(state.state))
             kind = state and state.attributes.get("state_class")
             value = state and number(state.state)
             if kind not in ("total", "total_increasing") or value is None:
@@ -226,6 +228,18 @@ class Life:
             self.watch_swapped_car()
             if self.charger.plugged:
                 self.seen_cost, self.seen_seconds = self.charger.cost, self.charger.seconds
+
+    def watch_battery(self, shown: float | None) -> None:
+        """A battery being charged does not lose what it had."""
+        lately = self.clock.monotonic() - max(self.plugged_at, self.started_at) < 120
+        if shown is None or lately or not (self.soc_known and self.charger.plugged):
+            return
+        if shown < self.shown_soc - 1.5:
+            self.fail("the battery level fell", shown, self.shown_soc)
+        # Only what was right can be lost; the last car's level may still show.
+        self.shown_soc = shown if near(shown, self.charger.soc, 3) else 0.0
+
+    shown_soc = started_at = 0.0
 
     def session_ends(self) -> None:
         seen_cost, self.seen_cost = self.seen_cost, 0.0
@@ -325,6 +339,7 @@ class Life:
         self.soc_known = False
 
     def new_plug_in(self) -> None:
+        self.shown_soc = 0.0
         self.stopped_at, self.resumed = None, False
         # What the charger itself forgets with the car.
         self.wanted.pop("one_charge", None)
@@ -416,6 +431,7 @@ class Life:
         if name == "target_soc":
             self.target = float(value)
         elif name == "initial_soc":
+            self.shown_soc = 0.0
             self.soc_known = abs(value - self.start_soc) < 0.5
         elif name == "limit_soc_enabled":
             if bool(value) != self.limit_on:
@@ -430,6 +446,11 @@ class Life:
         else:
             if name == "stop_charging":
                 self.wanted.pop("one_charge", None)
+            if name == "limit_energy" and self.charger.family == "reve":
+                self.typed_limit = value
+                self.last_store_change = self.clock.monotonic() if self.charger.controls()[
+                    "limit_energy_enabled"
+                ] else self.last_store_change
             self.wanted[name] = value
             return
         self.last_store_change = self.clock.monotonic()
@@ -480,16 +501,15 @@ class Life:
             name for name, state in self.world.entities().items() if state.state != "unavailable"
         }
         self.charger.missed_reads = 1
-        for _ in range(12):
+        asked = len(self.charger.requests)
+        while len(self.charger.requests) < asked + 2:
             await self.run(5)
-            if not self.charger.missed_reads:
-                await self.run(11)
+            entities = self.world.entities()
+            gone = sorted(name for name in before if entities[name].state == "unavailable")
+            if len(gone) > 5:
+                self.fail("unavailable after one missed reply", gone[:4])
                 break
         self.charger.missed_reads = 0
-        entities = self.world.entities()
-        gone = sorted(name for name in before if entities[name].state == "unavailable")
-        if len(gone) > 5:
-            self.fail("unavailable after one missed reply", gone[:4])
         self.note_trouble("one missed reply")
 
     async def do_type_soc(self) -> None:
@@ -498,6 +518,7 @@ class Life:
             await self.do_ha("initial_soc", round(self.start_soc, 1))
 
     start_soc = 0.0
+    typed_limit: float | None = None
 
     async def do_ignore_writes(self, count: int) -> None:
         """The charger answers yes to the next commands and does nothing."""
@@ -521,12 +542,14 @@ class Life:
         if crash and self.clock.monotonic() - self.plugged_at < SAVED:
             # Home Assistant loses what the car's sensor said at the plug-in.
             self.seen_plug = False
+        self.shown_soc = 0.0
         self.note_trouble("Home Assistant crashes" if crash else "Home Assistant stops")
         await self.world.stop(crash=crash)
 
     async def do_ha_up(self) -> None:
         if self.world.hass is None:
             self.note_trouble("Home Assistant starts")
+            self.started_at = self.clock.monotonic()
             await self.world.start()
 
     async def do_reload(self) -> None:
@@ -641,6 +664,9 @@ class Life:
             elif not name.startswith("limit_") or truth:
                 self.show(entities, name, truth, 0.06)
         truths = self.charger.controls()
+        if self.typed_limit is not None and not truths.get("limit_energy_enabled"):
+            # REVE has nowhere to keep it, so Home Assistant does.
+            self.show(entities, "limit_energy", self.typed_limit, 0.06)
         for name, value in self.wanted.items():
             if name in truths and not self.same(truths[name], value):
                 self.fail("command undone", name, value, truths[name])
@@ -700,7 +726,7 @@ class Life:
         clock = Clock(self.clock.start)
         clock.offset = begin = self.clock.offset
         twin = copy.copy(self.charger)
-        twin.clock, twin.transitions = clock, []
+        twin.clock, twin.transitions, twin.finishes = clock, [], []
         cost = twin.cost
         while twin.soc < min(target, 99.9):
             clock.offset += 60
@@ -759,7 +785,15 @@ class Life:
             "charging_started": sum(new == CHARGING for _when, _old, new in changes),
             "charging_finished": sum(old == CHARGING for _when, old, _new in changes),
         }
-        heard = Counter(name for _when, name, _data in self.world.events[before[2]:])
+        events = self.world.events[before[2]:]
+        heard = Counter(name for _when, name, _data in events)
+        ends = [end for end in self.charger.finishes if end[0] > before[0]]
+        told = [data for _when, name, data in events if name == "charging_finished"]
+        for (_when, energy), data in zip(ends, told, strict=False):
+            # REVE forgets the session with the plug, so its last poll must do.
+            spare = 0.08 if data["reason"] == "unplugged" else 0.012
+            if not near(data["session_energy_kwh"], energy, spare):
+                self.fail("wrong energy in charging_finished", data["session_energy_kwh"], round(energy, 3))
         for name, count in expected.items():
             if heard[name] != count:
                 self.fail(f"event {name}", heard[name], count)

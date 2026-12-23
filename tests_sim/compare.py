@@ -77,11 +77,16 @@ def first_difference(old: dict[str, Any], new: dict[str, Any]) -> list[tuple[str
     return []
 
 
-def compare(plans: list[dict[str, Any]], release: str) -> dict[str, list[dict[str, Any]]]:
-    """Undeclared differences by entity, with the lives that show them."""
+def compare(
+    plans: list[dict[str, Any]], release: str, results: list[dict[str, Any]] | None = None
+) -> dict[str, list[dict[str, Any]]]:
+    """Undeclared differences by entity, with the lives that show them.
+
+    ``results`` are the same lives on this code, when they were run already.
+    """
     declared = {name for entry in intended(release) for name in entry["entities"]}
     found: dict[str, list[dict[str, Any]]] = defaultdict(list)
-    pairs = zip(plans, run_lives(plans, release), run_lives(plans), strict=True)
+    pairs = zip(plans, run_lives(plans, release), results or run_lives(plans), strict=True)
     for plan, old, new in pairs:
         old, new = without(old, declared), without(new, declared)
         for name, before, after, minute in first_difference(old, new):

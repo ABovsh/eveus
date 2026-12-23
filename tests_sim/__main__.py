@@ -26,6 +26,19 @@ def fresh_plans(args: argparse.Namespace) -> list[dict[str, Any]]:
     ]
 
 
+def command_gate(args: argparse.Namespace) -> int:
+    """What every push must pass: fixed lives, past bugs, no undeclared difference."""
+    plans = fresh_plans(args)
+    results = run_lives(plans, jobs=args.jobs)
+    broken = report(plans, results, args)
+    release = args.revision or last_release()
+    found = compare(plans, release, results)
+    print(f"\n{len(found)} undeclared differences from {release}")
+    if found:
+        print(explain(found))
+    return 1 if verify(args.jobs) or broken or found else 0
+
+
 def command_run(args: argparse.Namespace) -> int:
     """Random lives; every kind of failure is shortened to its few steps."""
     if args.plan:
@@ -34,12 +47,18 @@ def command_run(args: argparse.Namespace) -> int:
         plans = fresh_plans(args)
     began = time.monotonic()
     results = run_lives(plans, args.revision, jobs=args.jobs)
-    broken = [(plan, result) for plan, result in zip(plans, results, strict=True) if result["failures"]]
-    checks = sum(len(result["snapshots"]) for result in results)
-    print(f"{len(plans)} lives, {checks} checks, {time.monotonic() - began:.0f} s, {len(broken)} broken")
+    print(f"{time.monotonic() - began:.0f} s")
     if args.plan:
         for line in results[0]["trace"]:
             print("  ", *line)
+    return report(plans, results, args)
+
+
+def report(plans: list[dict[str, Any]], results: list[dict[str, Any]], args: argparse.Namespace) -> int:
+    """Print each kind of failure once, shortened when asked."""
+    broken = [(plan, result) for plan, result in zip(plans, results, strict=True) if result["failures"]]
+    checks = sum(len(result["snapshots"]) for result in results)
+    print(f"{len(plans)} lives, {checks} checks, {len(broken)} broken")
     counts = Counter((plan["family"], kind) for plan, result in broken for kind in kinds(result))
     shown = set()
     for plan, result in broken:
@@ -63,11 +82,14 @@ def command_compare(args: argparse.Namespace) -> int:
     if not found:
         print(f"no undeclared difference from {release}")
         return 0
-    print(f"undeclared differences from {release}:\n{describe(found)}")
-    print("\nfirst life of each, for `run --plan FILE`:")
-    for name, cases in found.items():
-        print(f"{name}: {json.dumps(cases[0]['plan'])}")
+    print(f"undeclared differences from {release}:\n{explain(found)}")
     return 1
+
+
+def explain(found: dict[str, list[dict[str, Any]]]) -> str:
+    lines = [describe(found), "", "Fix each, or declare it in tests_sim/intended.json."]
+    lines += ["The first life of each, for `run --plan FILE`:"]
+    return "\n".join(lines + [f"{name}: {json.dumps(cases[0]['plan'])}" for name, cases in found.items()])
 
 
 def command_score(args: argparse.Namespace) -> int:
@@ -88,7 +110,7 @@ def command_card(args: argparse.Namespace) -> int:
 
 
 COMMANDS = {
-    "card": command_card,
+    "gate": command_gate, "card": command_card,
     "run": command_run, "verify": command_verify, "compare": command_compare, "score": command_score,
 }
 
