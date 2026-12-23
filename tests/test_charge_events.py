@@ -167,6 +167,7 @@ def test_error_substate_memory_survives_no_offline_gap_rule() -> None:
     updater._record_success(0.05, {"state": 2})
     updater._record_success(0.05, {"state": 7, "subState": 1})
     updater._record_failure(ValueError("offline"))
+    updater._forget_transitions()
     updater._record_success(0.05, {"state": 7, "subState": 4})
     assert len(_error_events(hass)) == 1
 
@@ -312,7 +313,7 @@ def test_a_poll_gap_forgets_the_pending_session_snapshot() -> None:
 
     updater._emit_transition_events(dict(_CHARGING_POLL))
     updater._emit_transition_events({"state": common_network.DEVICE_STATE_ERROR, "subState": 2})
-    updater._forget_poll_gap_state()
+    updater._forget_transitions()
     updater._emit_transition_events({"state": common_network.DEVICE_STATE_ERROR, "subState": 2})
     updater._emit_transition_events({"state": 5})
 

@@ -442,6 +442,7 @@ async def test_definite_legacy_plug_transition_with_same_canonical_state(monkeyp
     assert updater.snapshot.plugged_in is False
     if outage:
         updater._forget_poll_gap_state()
+        updater._forget_transitions()
     await _poll(updater, session, state=3, pilot=4)
     if outage:
         await updater._init_fw_task

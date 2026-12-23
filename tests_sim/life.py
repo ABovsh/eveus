@@ -662,9 +662,6 @@ class Life:
             name for name, state in self.world.entities().items() if state.state != "unavailable"
         }
         self.charger.missed_reads = 1
-        if self.clock.monotonic() - self.finish_at < 90:
-            # The README says it: a charge that ends in a gap is not announced.
-            self.finish_seen = False
         asked = len(self.charger.requests)
         while len(self.charger.requests) < asked + 2:
             await self.run(5)

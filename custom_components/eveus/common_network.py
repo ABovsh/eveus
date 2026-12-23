@@ -937,20 +937,22 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
     def _forget_poll_gap_state(self) -> None:
         """Drop the state that is only meaningful between consecutive good polls.
 
-        Transitions observed across a gap must stay silent (see
-        ``_emit_transition_events``) and a stale legacy latch must not resurrect
-        "Charging" afterwards. Every interrupted poll clears this — including an
-        auth rejection, which deliberately skips the connectivity accounting but
-        is just as much a gap in the event stream.
+        Every interrupted poll clears this, including an auth rejection, which
+        deliberately skips the connectivity accounting but is just as much a gap.
         """
         if self.is_legacy_firmware and self._legacy_tariff_hold_until is None:
             self._legacy_tariff_hold_until = time.monotonic() + _INIT_RETRY_SECONDS
         self._meter_guard.forget_pending_drops()
-        self._reset_legacy_charging_latch()
         self._legacy_car_present = None  # pragma: no mutate - read only through `is True`, so any falsy reset is the same
-        self._forget_event_state()
         self._forget_state_since()
         self._reve.manual_mode.poll_gap()
+
+    def _forget_transitions(self) -> None:
+        """An outage: a change across it stays silent (see
+        ``_emit_transition_events``), and a stale legacy latch must not
+        resurrect "Charging" afterwards."""
+        self._reset_legacy_charging_latch()
+        self._forget_event_state()
 
     def _forget_event_state(self) -> None:
         """End the sequence of comparable state readings."""
@@ -1533,9 +1535,9 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
     def _emit_transition_events(self, new_data: dict[str, Any]) -> None:
         """Fire bus events for device-state transitions between valid polls.
 
-        Only consecutive successful polls count: `_record_failure` clears the
-        memory, so a change that happened while the charger was unreachable
-        (or while HA was down) never produces an event.
+        A reply lost while the entities are still visible is no gap, or a charge
+        that ends in it would have no event and no Last Session. After a longer
+        outage (or while HA was down) a change never produces an event.
         """
         try:
             state = int(new_data.get("state")) if new_data.get("state") is not None else None
@@ -2083,6 +2085,7 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         # a manual refresh, so a transition that happens meanwhile must not be
         # reconstructed from the pre-401 payload once the charger answers again.
         self._forget_poll_gap_state()
+        self._forget_transitions()
         raise ConfigEntryAuthFailed("Invalid authentication")
 
     async def _async_update_data(self) -> dict[str, Any]:
@@ -2112,6 +2115,8 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
             # Counted only for a poll that asks the charger: one handed the
             # held data or skipped in a backoff read nothing new.
             self.polls_started += 1
+            if not self.visible_within(AVAILABILITY_GRACE_PERIOD):
+                self._forget_transitions()
             socket_write = self._legacy_socket_write
             try:
                 new_data, response_time, unsupported, state_ambiguous = await self._poll_charger()

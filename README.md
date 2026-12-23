@@ -405,8 +405,8 @@ Without the button: open **Settings → Automations & Scenes → Blueprints → 
 Sends a message when a charging session starts and when it finishes. The finish
 message gives the reason, energy, cost and duration, for example
 `Charging finished (complete): 12.35 kWh, 56.20 UAH, 2h 05m.` The text is always
-in English. A session that starts or finishes while the charger is unreachable
-sends no message.
+in English. A session that starts or finishes while the charger is unavailable
+in Home Assistant sends no message; a single lost reply does not matter.
 
 **You need:** a notification route in Home Assistant, such as the mobile app, Telegram or your own script.
 
@@ -529,8 +529,9 @@ automation editor to use them without YAML.
 
 Session values come from the charger's polls; when the car is unplugged
 during a charge, they may miss the last poll interval. Changes while Home
-Assistant or the charger is offline fire no events afterwards, and neither
-does a replug quicker than one poll (up to a minute while the charger is idle).
+Assistant or the charger is offline fire no events afterwards (a reply lost for
+less than a minute does not count), and neither does a replug quicker than one
+poll (up to a minute while the charger is idle).
 
 ```yaml
 automation:
