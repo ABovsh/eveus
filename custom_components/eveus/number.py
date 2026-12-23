@@ -8,6 +8,7 @@ import time
 from typing import Any
 
 import dataclasses
+from datetime import datetime
 
 from homeassistant.components.number import (
     NumberEntity,
@@ -22,6 +23,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.entity import EntityCategory
+from homeassistant.util import dt as dt_util
 from homeassistant.const import (
     UnitOfElectricCurrent,
 )
@@ -300,6 +302,7 @@ class EveusNumberEntity(
         already do this; charger-backed numbers used not to.)
         """
         await super().async_added_to_hass()
+        self._keep_setup_reading(self._read_device_value())
         self._set_display_value(self._resolve_display_value())
 
 
@@ -809,6 +812,8 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         # plugged in zeroes the meter, and this is what it had counted.
         self._cycle_session_energy: float | None = None
         self._clock_restarted = False  # pragma: no mutate - False and None are equally falsy here; the flag is only ever read for truthiness
+        # When this plug-in was last seen with nothing delivered yet.
+        self._untouched_at: datetime | None = None
 
     @property
     def extra_restore_state_data(self) -> _InitialSocStoredData:
@@ -845,12 +850,17 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         # an observed unplug ends the restored cycle, and an active unseeded
         # cycle must use the car's SOC before limit enforcement starts.
         self._maybe_seed_from_external_soc()
+        self._soc_calculator.settle_initial_soc = self._maybe_seed_from_external_soc
+        self.async_on_remove(self._leave_calculator)
         if self._external_soc_entity_id():
             runtime_data = getattr(self._updater.config_entry, "runtime_data", None)
             if runtime_data is not None:
                 self.async_on_remove(
                     runtime_data.soc_limit.listen_for_clock_gap(self._reseed_after_clock_gap)
                 )
+
+    def _leave_calculator(self) -> None:
+        self._soc_calculator.settle_initial_soc = None
 
     def _reseed_after_clock_gap(self) -> None:
         """Read the car when the SOC controller detects a missed replug."""
@@ -860,6 +870,7 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
     def _forget_seed(self) -> None:
         self._session_seeded = False
         self._seed_warned = False
+        self._untouched_at = None
         self._soc_calculator.last_seed = {}
 
     @callback
@@ -930,6 +941,8 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         if state in CONNECTED_STATES:
             self._note_session_clock(self._updater.snapshot.session_time_s)
             self._note_session_energy()
+            if self._cycle_session_energy == 0:
+                self._untouched_at = dt_util.utcnow()
         if self._session_seeded or state not in SESSION_ACTIVE_STATES:
             return
         entity_id = self._external_soc_entity_id()
@@ -1055,6 +1068,13 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         delivered = snapshot.session_energy_kwh
         if delivered is None:
             return f"the charger reported an unusable session energy ({snapshot.raw['sessionEnergy']!r})"
+        if (
+            self._untouched_at is not None
+            and self.hass.states.get(entity_id).last_updated <= self._untouched_at
+        ):
+            # The car last spoke before the charge began: the charger was out of
+            # reach for the start of a scheduled charge while the car slept.
+            return external
         if delivered:
             capacity = self._soc_calculator.battery_capacity
             correction = self._soc_calculator.soc_correction

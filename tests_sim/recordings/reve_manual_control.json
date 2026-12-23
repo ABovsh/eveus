@@ -1,0 +1,14 @@
+{
+  "source": "REVE_PLUS_1.0.5 with controller GRM070A-R3.05.7, watched live on 2026-11-05 without a car",
+  "family": "reve",
+  "version": "REVE_PLUS_1.0.5",
+  "clock": "19:00",
+  "schedule": ["23:00", "07:00"],
+  "steps": [
+    {"see": {"state": 2, "substate": 9, "manual": false}},
+    {"note": "Stop and its release leave manual mode on, even without a car", "write": {"chargingCommand": 2}, "wait": 5,
+     "see": {"stop": true, "manual": true}},
+    {"write": {"chargingCommand": 1}, "wait": 18, "see": {"stop": false, "manual": true}},
+    {"note": "A direct write ends it", "write": {"chargingManualControl": false}, "see": {"manual": false}}
+  ]
+}

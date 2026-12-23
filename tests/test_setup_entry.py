@@ -127,6 +127,9 @@ class _Updater(OutageClock):
         self.baseline_loaded_before_first_refresh = not self.refreshed
         self.baseline_loaded = True
 
+    async def async_save_meters_at_stop(self, _event: object) -> None:
+        return None
+
     async def async_load_reve_limits(self) -> None:
         self.limits_loaded_before_first_refresh = not self.refreshed
 
@@ -165,12 +168,15 @@ class _SafetyManager:
         self.process_calls += 1
 
 
+_BUS = SimpleNamespace(async_listen_once=lambda _event, _listener: lambda: None)
+
+
 def _hass() -> SimpleNamespace:
-    return SimpleNamespace(config_entries=_ConfigEntries())
+    return SimpleNamespace(config_entries=_ConfigEntries(), bus=_BUS)
 
 
 def _hass_with_config_entries(config_entries: object) -> SimpleNamespace:
-    return SimpleNamespace(config_entries=config_entries)
+    return SimpleNamespace(config_entries=config_entries, bus=_BUS)
 
 
 def _data(**overrides: object) -> dict[str, object]:
@@ -182,6 +188,26 @@ def _data(**overrides: object) -> dict[str, object]:
     }
     data.update(overrides)
     return data
+
+
+def test_the_meters_are_saved_when_home_assistant_stops(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Home Assistant stops without unloading its entries; an unloaded entry
+    must not write its older readings over the next one's."""
+    hass, entry = _hass(), _Entry(_data())
+    listening: dict[str, object] = {}
+    stop_listening = object()
+
+    def listen_once(event: str, listener: object) -> object:
+        listening[event] = listener
+        return stop_listening
+
+    hass.bus = SimpleNamespace(async_listen_once=listen_once)
+    monkeypatch.setattr(eveus, "EveusUpdater", _Updater)
+    assert asyncio.run(eveus.async_setup_entry(hass, entry)) is True
+    assert listening == {
+        "homeassistant_stop": entry.runtime_data.updater.async_save_meters_at_stop
+    }
+    assert stop_listening in entry.unloads
 
 
 def test_platforms_list_is_exact() -> None:

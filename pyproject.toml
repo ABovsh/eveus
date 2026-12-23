@@ -28,13 +28,16 @@ target-version = "py312"
 select = ["E9", "F401", "F63", "F7", "F82", "F841"]
 
 [tool.mutmut]
-# mutmut 3 forks per mutant and runs only the tests that reach the mutated
-# function, so one run covers the whole package with the whole suite. Mutate
-# the package directory: a module added to it is mutated with no edit here.
+# Pure calculations only: battery level, cost and tariffs, meters. There a unit
+# test with numbers is the right tool, and a surviving mutant names a missing
+# case. How the parts work together over time is tested by tests_sim/, whose
+# quality number is the share of past bugs it finds, not survivors.
+# The whole package is copied; only these files are changed.
 source_paths = ["custom_components/eveus/"]
-do_not_mutate = [
-    # Pure re-export shim: imports and __all__, no branch for a mutant to hide in.
-    "custom_components/eveus/common.py",
+only_mutate = [
+    "custom_components/eveus/meter_guard.py",
+    "custom_components/eveus/sensor_definitions.py",
+    "custom_components/eveus/utils.py",
 ]
 # Log calls and lines already reviewed and marked `pragma: no mutate` are never
 # asserted on, so a mutant there survives by construction.

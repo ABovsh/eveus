@@ -66,6 +66,12 @@ class MeterGuard:
         self._accepted: dict[str, float] = {}
         self._drops: dict[str, int] = {}
         self._resets: dict[str, float] = {}
+        self._stored: set[str] = set()
+
+    @property
+    def stored(self) -> frozenset[str]:
+        """The meters whose accepted reading still comes from storage."""
+        return frozenset(self._stored)
 
     def baseline(self) -> dict[str, float]:
         """The last accepted reading of each meter seen so far."""
@@ -77,12 +83,14 @@ class MeterGuard:
         staged = MeterGuard()
         staged._accepted = self._accepted.copy()
         staged._drops = self._drops.copy()
+        staged._stored = self._stored.copy()
         previous_resets = self._resets.copy()
         staged._resets = previous_resets.copy()
         yield staged
 
         self._accepted = staged._accepted
         self._drops = staged._drops
+        self._stored = staged._stored
         # Keep commands acknowledged while the poll waited for storage.
         self._resets = staged._resets | {
             key: deadline for key, deadline in self._resets.items()
@@ -99,8 +107,9 @@ class MeterGuard:
             return
         for key, maximum in _METER_MAXIMUMS.items():
             value = _number(saved.get(key), maximum)
-            if value is not None:
-                self._accepted.setdefault(key, value)
+            if value is not None and key not in self._accepted:
+                self._accepted[key] = value
+                self._stored.add(key)
 
     def forget_pending_drops(self) -> None:
         """A missed poll breaks the streak but keeps accepted readings and resets."""
@@ -131,9 +140,15 @@ class MeterGuard:
                 drops = self._drops.get(key, 0) + 1
                 if drops < METER_DROP_CONFIRM_POLLS:
                     self._drops[key] = drops
-                    out[key] = last
+                    # A stored reading can be older than the one Home Assistant
+                    # recorded last: shown again, it would be a dip of its own.
+                    if key in self._stored:
+                        out.pop(key)
+                    else:
+                        out[key] = last
                     continue
             self._accepted[key] = value
+            self._stored.discard(key)
             self._drops.pop(key, None)
             if dropped or value == 0:
                 self._resets.pop(key, None)

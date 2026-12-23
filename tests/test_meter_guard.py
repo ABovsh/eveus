@@ -92,3 +92,23 @@ def test_a_counter_reset_sent_from_home_assistant_is_not_held(monkeypatch: pytes
     charger.main = {**charger.main, "IEM1": 0}
     asyncio.run(updater._async_update_data())
     assert updater.snapshot.get("IEM1") == 0
+
+
+def test_a_stored_reading_is_marked_until_the_charger_gives_its_own() -> None:
+    """Shown in place of a boot zero, it can be older than what the entity
+    published before the restart, so it proves nothing about a reset."""
+    guard = MeterGuard()
+    guard.apply({"IEM2": 7.0})
+    guard.seed({"IEM1": 49.16, "IEM2": 5.0, "IEM1_money": 406.9})
+    assert guard.stored == {"IEM1", "IEM1_money"}
+
+    with guard.stage() as staged:
+        staged.apply({"IEM1": 49.2, "IEM1_money": 0})
+        assert guard.stored == {"IEM1", "IEM1_money"}, "the poll has not committed"
+    assert guard.stored == {"IEM1_money"}
+    guard.forget_pending_drops()
+    assert guard.stored == {"IEM1_money"}, "a missed poll reads nothing"
+
+    for _ in range(METER_DROP_CONFIRM_POLLS):
+        guard.apply({"IEM1_money": 0})
+    assert guard.stored == frozenset()

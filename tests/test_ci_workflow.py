@@ -1,5 +1,5 @@
 """CI workflow contracts: structural invariants only (one mutation job, its
-config in one place, every module mutated or excused, one survivor ratchet).
+config in one place, calculations alone mutated, one survivor ratchet).
 Flags, caps and strings inside the workflow files are not pinned."""
 from __future__ import annotations
 
@@ -14,16 +14,12 @@ import yaml
 
 # --- Mutation-tests workflow contracts -------------------------------------
 #
-# The mutation workflow exists to prove the test suite catches real bugs. It
-# is one mutmut 3 job: the tool forks per mutant and runs only the tests that
-# reach the mutated function, so the twelve hand-curated killer lists and the
-# per-leg baselines that kept mutmut 2 inside its time budget are gone. What
-# is left to keep honest is where the selection lives (pyproject.toml, once),
-# that no package module silently escapes it, and the survivor ratchet.
+# The mutation workflow checks the unit tests of the calculations, in one
+# mutmut 3 job. What is left to keep honest is where the selection lives
+# (pyproject.toml, once) and the survivor ratchet.
 
 _MUTATION_WORKFLOW = Path(".github/workflows/mutation-tests.yaml")
 _MUTATION_BASELINE = Path(".github/mutation-baseline.json")
-_PACKAGE = Path("custom_components/eveus")
 
 
 def test_validate_runs_card_tests_and_uploads_their_coverage() -> None:
@@ -35,6 +31,22 @@ def test_validate_runs_card_tests_and_uploads_their_coverage() -> None:
     uploaded = [step["with"]["path"] for step in steps if "upload-artifact@" in step.get("uses", "")]
     assert any("coverage.xml" in paths and "coverage.lcov" in paths for paths in uploaded)
     assert "sonar.javascript.lcov.reportPaths=coverage.lcov" in Path("sonar-project.properties").read_text()
+
+
+def test_every_push_lives_through_the_simulator() -> None:
+    """The gate runs on each push against the last release, fresh lives at night."""
+    push = yaml.safe_load(Path(".github/workflows/validate.yaml").read_text())["jobs"]["lives"]
+    commands = " ".join(step.get("run", "") for step in push["steps"])
+    assert "tests_sim gate" in commands
+    assert "tests_sim card" in commands
+    checkout = next(step for step in push["steps"] if "checkout@" in step.get("uses", ""))
+    assert checkout["with"]["fetch-depth"] == 0, "the gate needs the release tags"
+    night = yaml.safe_load(Path(".github/workflows/nightly-lives.yaml").read_text())
+    assert "schedule" in night[True]
+    commands = " ".join(step.get("run", "") for step in next(iter(night["jobs"].values()))["steps"])
+    assert "--shrink" in commands
+    assert "--start" in commands
+    assert "--remix" in commands
 
 
 def _mutmut_config() -> dict:
@@ -55,7 +67,7 @@ def test_mutation_workflow_is_a_single_job_without_a_matrix() -> None:
 def test_mutmut_targets_are_config_not_workflow_flags() -> None:
     """The selection lives in `[tool.mutmut]`, and every path in it exists."""
     config = _mutmut_config()
-    for path in config["source_paths"] + config.get("do_not_mutate", []):
+    for path in config["source_paths"] + config["only_mutate"]:
         assert Path(path).exists(), f"[tool.mutmut] names a missing path: {path}"
     for arg in config["pytest_add_cli_args"]:
         if arg.startswith("--ignore="):
@@ -63,20 +75,13 @@ def test_mutmut_targets_are_config_not_workflow_flags() -> None:
             assert Path(target).is_file(), f"ignored test file is gone: {target}"
 
 
-def test_every_package_module_is_mutated_or_excused() -> None:
-    """A new module is mutated by default; leaving one out needs a config entry.
-
-    `source_paths` names the package directory, so a module added to it is
-    picked up with no edit. The only way to escape is `do_not_mutate`, which
-    is where a reason gets written down.
-    """
+def test_only_calculations_are_mutated() -> None:
+    """Behaviour over time belongs to tests_sim/; mutants there cost hours and
+    were killed by tests that pin lines, not by tests that find regressions."""
     config = _mutmut_config()
-    assert config["source_paths"] == [f"{_PACKAGE}/"], (
-        "mutate the whole package directory, not a hand-kept list of files"
-    )
-    on_disk = {f"{_PACKAGE}/{p.name}" for p in _PACKAGE.glob("*.py")}
-    excused = set(config.get("do_not_mutate", []))
-    assert excused <= on_disk, f"stale do_not_mutate entries: {sorted(excused - on_disk)}"
+    assert sorted(Path(path).name for path in config["only_mutate"]) == [
+        "meter_guard.py", "sensor_definitions.py", "utils.py",
+    ]
 
 
 def test_mutation_baseline_is_one_survivor_ratchet() -> None:

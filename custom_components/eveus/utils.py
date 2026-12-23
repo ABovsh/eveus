@@ -559,7 +559,7 @@ def calculate_remaining_time(
 _MINUTES_PER_DAY = 1440
 
 
-def _in_window(minute: float, start: int, stop: int) -> bool:
+def in_window(minute: float, start: int, stop: int) -> bool:
     """Whether a minute of day falls in [start, stop), wrapping past midnight."""
     if start < stop:
         return start <= minute < stop
@@ -592,12 +592,12 @@ def price_energy_over_tariffs(
         return None
     if len(spans) == 2:
         (a_start, a_stop), (b_start, b_stop) = spans
-        if _in_window(a_start, b_start, b_stop) or _in_window(b_start, a_start, a_stop):
+        if in_window(a_start, b_start, b_stop) or in_window(b_start, a_start, a_stop):
             return None
 
     def index_at(minute: float) -> int:
         for index, (start, stop) in windows.items():
-            if _in_window(minute % _MINUTES_PER_DAY, start, stop):
+            if in_window(minute % _MINUTES_PER_DAY, start, stop):
                 return index
         return 0
 
@@ -632,6 +632,59 @@ def price_energy_over_tariffs(
 
 
 
+def _schedules_usable(schedules: tuple[tuple[int, int, float], ...]) -> bool:
+    """Whether the windows can be modelled: there is one, each has a length, a
+    power and minutes of the day, and none overlap (which one's current
+    applies then is unknown)."""
+    if not schedules:
+        return False
+    for start, stop, power in schedules:
+        if start == stop or power <= 0:
+            return False
+        if not (0 <= start < _MINUTES_PER_DAY and 0 <= stop < _MINUTES_PER_DAY):
+            return False
+    for i, (a_start, a_stop, _a) in enumerate(schedules):
+        for b_start, b_stop, _b in schedules[i + 1:]:
+            if in_window(a_start, b_start, b_stop) or in_window(b_start, a_start, a_stop):
+                return False
+    return True
+
+
+def minutes_to_draw_in_schedules(
+    energy_kwh: float,
+    minute_of_day: float,
+    schedules: tuple[tuple[int, int, float], ...],
+) -> float | None:
+    """Minutes until ``energy_kwh`` is drawn only inside the schedule windows.
+
+    ``schedules`` are (start, stop, power in W) as in
+    :func:`price_energy_in_schedules`; ``None`` when they cannot be modelled.
+    """
+    if not _schedules_usable(schedules):
+        return None
+    day_energy = sum(
+        (stop - start) % _MINUTES_PER_DAY * power for start, stop, power in schedules
+    ) / 60000
+    days, left = divmod(energy_kwh, day_energy)
+    if days and left <= 0:
+        # Whole days exactly: the last of them ends inside its own window.
+        days, left = days - 1, day_energy
+    # From yesterday's, for a window that crossed midnight and is still open, to
+    # tomorrow's: from any minute they hold a whole day's energy.
+    spans = sorted(
+        (day * _MINUTES_PER_DAY + start, (stop - start) % _MINUTES_PER_DAY, power)
+        for day in (-1, 0, 1)
+        for start, stop, power in schedules
+    )
+    for opens, length, power in spans:
+        begin = max(opens, minute_of_day)
+        drawn = max(0.0, opens + length - begin) * power / 60000
+        if left <= drawn:
+            return days * _MINUTES_PER_DAY + begin - minute_of_day + left * 60000 / power
+        left -= drawn
+    return None
+
+
 def price_energy_in_schedules(
     energy_kwh: float,
     minute_of_day: float,
@@ -652,18 +705,10 @@ def price_energy_in_schedules(
     overlapping schedules (which one's current applies is unknown), or tariff
     windows that :func:`price_energy_over_tariffs` would not trust either.
     """
-    if not schedules or any(start == stop or power <= 0 for start, stop, power in schedules):
+    if not _schedules_usable(schedules):
         return None
-    if any(
-        not 0 <= edge < _MINUTES_PER_DAY
-        for span in (*windows.values(), *((start, stop) for start, stop, _p in schedules))
-        for edge in span
-    ):
+    if any(not 0 <= edge < _MINUTES_PER_DAY for span in windows.values() for edge in span):
         return None
-    for i, (a_start, a_stop, _a) in enumerate(schedules):
-        for b_start, b_stop, _b in schedules[i + 1:]:
-            if _in_window(a_start, b_start, b_stop) or _in_window(b_start, a_start, a_stop):
-                return None
     # The tariff model, checked as for a running charge: an hour at a power
     # high enough to finish there is priced only if the windows are trusted.
     if price_energy_over_tariffs(1.0, 60000.0, minute_of_day, active_index, rates, windows) is None:
@@ -671,13 +716,13 @@ def price_energy_in_schedules(
 
     def rate_at(minute: float) -> float:
         for index, (start, stop) in windows.items():
-            if _in_window(minute % _MINUTES_PER_DAY, start, stop):
+            if in_window(minute % _MINUTES_PER_DAY, start, stop):
                 return rates[index]
         return rates[0]
 
     def power_at(minute: float) -> float:
         for start, stop, power in schedules:
-            if _in_window(minute % _MINUTES_PER_DAY, start, stop):
+            if in_window(minute % _MINUTES_PER_DAY, start, stop):
                 return power
         return 0.0
 
@@ -704,8 +749,7 @@ def price_energy_in_schedules(
         drawn = minutes * power / 60000
         day_energy += drawn
         day_cost += drawn * rate
-    days = int(energy_kwh // day_energy)
-    left = energy_kwh - days * day_energy
+    days, left = divmod(energy_kwh, day_energy)
     cost = days * day_cost
     for minutes, power, rate in segments(minute_of_day, minute_of_day + 2 * _MINUTES_PER_DAY):
         if left <= 0:

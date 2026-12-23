@@ -1,0 +1,2 @@
+playwright>=1.60
+font-roboto==0.0.1

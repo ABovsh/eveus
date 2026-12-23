@@ -155,7 +155,7 @@ def test_waiter_survives_the_write_it_waits_on_being_cancelled():
 def test_tariff_pricing_work_is_bounded_for_small_positive_power(monkeypatch, power):
     from custom_components.eveus import utils
 
-    real_in_window = utils._in_window
+    real_in_window = utils.in_window
     checks = 0
 
     def bounded_in_window(*args):
@@ -164,7 +164,7 @@ def test_tariff_pricing_work_is_bounded_for_small_positive_power(monkeypatch, po
         assert checks <= 12, "tariff pricing walks an unbounded number of days"
         return real_in_window(*args)
 
-    monkeypatch.setattr(utils, "_in_window", bounded_in_window)
+    monkeypatch.setattr(utils, "in_window", bounded_in_window)
     # Half of each day costs 2, the other half 4. At 1 W the last
     # partial day uses 12 cheap hours and 4 expensive hours.
     expected = 299.992 if power == 1.0 else 300.0

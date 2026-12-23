@@ -529,7 +529,7 @@ test('status is one full-width row with state and note; OCPP/One/Stop live in th
 test('actions say their state in words; a stopped charger offers resume',()=>{
   const a=setupStatus({sections:['actions'],state:'Standby',stop:'on',one:'on'}).html();
   assert.match(a,/act-btn status-one_charge on[^]*>On</);
-  assert.match(a,/act-btn status-stop_charging on[^]*>Stopped<[^]*Tap to resume/);
+  assert.match(a,/act-btn status-stop_charging on[^]*>Stopped<[^]*Resume/);
   assert.match(a,/status-connect_to_ocpp[^]*>Off</);
   assert.match(setupStatus({sections:['actions']}).html(),/status-stop_charging[^]*>Stop<[^]*Tap to stop/);
 });
@@ -618,7 +618,7 @@ test('no alert strip when healthy, or when the status row already shows the aler
 });
 
 // ---------- Meter, Battery SOC, SOC settings, Adaptive charging ----------
-function setupAll({sections, mode, over={}, charging=true, locale, language, hide, fold, size}={}) {
+function setupAll({sections, mode, over={}, charging=true, locale, language, hide, fold, size, look}={}) {
   const registry = {}, timers = new Map(); let timer = 0;
   class HTMLElement extends EventTarget {
     attachShadow() { return this.shadowRoot = {innerHTML:'', addEventListener(){}, querySelector(){return null;}, querySelectorAll(){return [];}}; }
@@ -626,7 +626,7 @@ function setupAll({sections, mode, over={}, charging=true, locale, language, hid
   const sandbox = {HTMLElement, CustomEvent, console, Date, setTimeout(fn){timers.set(++timer, fn);return timer;}, clearTimeout(id){timers.delete(id);},
     customElements:{define:(k,v)=>registry[k]=v}, window:{customCards:[]}};
   runCard(sandbox);
-  const card = new registry['eveus-card'](); card.setConfig({sections, ...(mode ? {mode} : {}), ...(language ? {language} : {}), ...(hide ? {hide} : {}), ...(fold === undefined ? {} : {fold}), ...(size ? {size} : {})});
+  const card = new registry['eveus-card'](); card.setConfig({sections, ...(mode ? {mode} : {}), ...(language ? {language} : {}), ...(hide ? {hide} : {}), ...(fold === undefined ? {} : {fold}), ...(size ? {size} : {}), ...(look ? {look} : {})});
   const st = (s,attributes={})=>({state:String(s),attributes});
   const base = {
     state:['sensor.state', charging ? 'Charging' : 'Connected'],
@@ -1653,7 +1653,7 @@ test('Stop says what a tap does when nothing is charging',()=>{
   const idle=setupStatus({state:'Connected',sections:['actions']});
   assert.match(idle.html(),/status-stop_charging idle[^]*>Tap to block</);
   assert.match(setupStatus({state:'Charging',sections:['actions']}).html(),/>Tap to stop</);
-  assert.match(setupStatus({state:'Connected',sections:['actions'],stop:'on'}).html(),/>Tap to resume</);
+  assert.match(setupStatus({state:'Connected',sections:['actions'],stop:'on'}).html(),/>Resume</);
 });
 test('taps give haptic feedback in the companion app',async()=>{
   const registry={},events=[];
@@ -2776,10 +2776,11 @@ test('REVE 1.0.3, manual mode off: no notice', () => {
 // A shrinking state lost a sub-pixel share of every overflow, and the ellipsis turned that
 // into "Заряджан…" beside a long "since yesterday" (measured live at 390 px, 2026-10-30).
 test('the status state does not shrink; only a state wider than the row beside the icon ends in an ellipsis',()=>{
-  const rules=[...source.matchAll(/\.status-state\{([^}]*)\}/g)].map((m)=>m[1]);
+  const css=['MODULAR_STYLE','SURFACE_STYLE'].map((name)=>source.match(new RegExp(`const ${name} = \`([^\`]*)\``))[1]).join('');
+  const rules=[...css.matchAll(/\.status-state\{([^}]*)\}/g)].map((m)=>m[1]);
   const last=(prop)=>rules.map((r)=>r.match(new RegExp(`(?:^|;)${prop}:([^;]+)`))?.[1]).filter(Boolean).at(-1);
   assert.equal(last('flex-shrink'),'0');
-  assert.equal(last('max-width'),'calc(100% - 31px)','31 px = the icon badge and its gap');
+  assert.match(css,/& \.status-state\{[^}]*max-width:calc\(100% - 47px\)/,'47 px = the icon badge and its gap');
 });
 
 // ---- Status row: a note that does not fit beside the state takes its own line ----
@@ -2819,10 +2820,26 @@ test('a status row without a note keeps one line',()=>{
   assert.ok(!classes.has('status-wrap'));
 });
 
+// "Заряджання завершено вчора 17:17" ran 16 px past a 360 px card and lost its minutes.
+test('without a note, a time that does not fit beside the state moves under it',()=>{
+  const x=setupStatus({sections:['status']});
+  const classes=new Set(), measured=[], width={text:329,box:313};
+  const main={get scrollWidth(){measured.push(classes.has('status-wrap'));return width.text;},get clientWidth(){return width.box;}};
+  const row={classList:{add:(c)=>classes.add(c),remove:(c)=>classes.delete(c)},querySelector:(q)=>q==='.status-main'?main:null};
+  x.card.shadowRoot={innerHTML:'',querySelectorAll:()=>[],querySelector:(q)=>q==='.sl.status'?row:null};
+  x.card._fitLimitValues();
+  assert.ok(classes.has('status-wrap'));
+  width.box=343;
+  x.card._fitLimitValues();
+  assert.ok(!classes.has('status-wrap'),'a wider card brings it back');
+  assert.ok(measured.length&&measured.every((wrapped)=>!wrapped),'measured on one line');
+  assert.match(source,/\.status-wrap \.status-main:not\(:has\(\.status-note\)\)>\.status-since\{grid-column:2/);
+});
+
 test('two-line status: the note spans the row under the state, without the divider; narrow cards no longer squeeze it beside',()=>{
   assert.match(source,/\.sl\.status\.status-wrap \.status-main\{[^}]*flex-wrap:wrap/);
-  assert.match(source,/\.sl\.status\.status-wrap \.status-note\{flex-basis:100%;padding-left:31px;white-space:normal/);
-  assert.match(source,/\.sl\.status\.status-wrap \.status-note::before\{display:none\}/);
+  assert.match(source,/\.sl\.status\.status-wrap \.status-note\{flex-basis:100%;white-space:normal/);
+  assert.doesNotMatch(source,/\.status-note::before/);
   const narrow=source.match(/@container \(max-width:340px\)\{\n[^]*?\n\}/)[0];
   assert.doesNotMatch(narrow,/\.status-note\{/);
 });
@@ -3802,13 +3819,15 @@ test('idea 2: a stopped car at its Target SOC keeps the battery and says how to 
   assert.ok(!sectionLabels(stopped({soc_percent:['sensor.soc',80], limit_disable_all:['switch.dis','on']})).includes('Battery charge'), 'limits suspended');
   assert.match(setupAll({sections:['advanced_info'], locale:'uk', over:{soc_percent:['sensor.soc',80]}}).html(), /Утримуйте для зміни/);
 });
-test('idea 5: the slider says Set to while the meter keeps Current; the tick sits under the 22 px thumb centre', () => {
+test('idea 5: the slider is always labelled Current, whatever the charger state; the tick sits under the 22 px thumb centre', () => {
   const {card} = setup();
   const h = card.shadowRoot.innerHTML;
-  assert.match(h, /class="label">Set to</);
+  assert.match(h, /class="label">Current</);
   const [, pct, px] = h.match(/class="mk" style="left:calc\(([\d.]+)% \+ ([-\d.]+)px\)"/);
   assert.ok(Math.abs(Number(px) - (11 - 22 * Number(pct) / 100)) < 1e-9, `${pct}% + ${px}px`);
-  assert.match(setupAll({sections:['current'], locale:'uk', over:{charging_current:['number.cc',16,{min:6,max:16,step:1}]}}).html(), /class="label">Задано</);
+  for (const state of [16,'unavailable'])
+    assert.match(setupAll({sections:['current'], locale:'uk', over:{charging_current:['number.cc',state,{min:6,max:16,step:1}]}}).html(), /class="label">Струм</, String(state));
+  assert.doesNotMatch(source, /Set to'|Задано/);
 });
 test('idea 6: a finish after midnight says Tomorrow, later days the date, today only the time', () => {
   const at = (finish, language) => atNow(() => {
@@ -3868,4 +3887,57 @@ test('R-11: a firmware fault turns the safety shield to alert even with normal r
   const h = x.card.shadowRoot.innerHTML;
   assert.match(h, /<section class="sl safety safety-bad"[^>]*>\s*<ha-icon icon="mdi:shield-alert"/);
   assert.doesNotMatch(h, /<section class="sl safety safety-good"|<ha-icon icon="mdi:shield-check"/);
+});
+test('one look: no option, no marker, no switch in the editor; a card saved with one still loads',()=>{
+  const plain=setupAll({sections:ALL_SECTIONS}).html();
+  for(const look of ['modern','classic'])assert.equal(setupAll({sections:ALL_SECTIONS,look}).html(),plain);
+  assert.match(plain,/<ha-card data-state="charging">/);
+  assert.doesNotMatch(source,/data-look|LOOKS|MODERN_|lookHelp/);
+  const {Card,editor}=setupEditor({sections:['status']});
+  assert.ok(!('look' in Card.getStubConfig()));
+  assert.ok(!editor._schema().some((f)=>f.name==='look'));
+});
+test('one look: every surface rule starts at the card and outranks the base sheet',()=>{
+  const css=source.match(/const SURFACE_STYLE = `([^`]*)`/)[1].replace(/\/\*[\s\S]*?\*\//g,'').replace(/@keyframes [\w-]+\{(?:[^{}]*\{[^{}]*\})*\}/g,'');
+  const split=(list)=>{let depth=0,part='';const out=[];for(const c of list){if(c==='(')depth++;if(c===')')depth--;if(c===','&&!depth){out.push(part);part='';}else part+=c;}return [...out,part];};
+  const selectors=[...css.matchAll(/([^{}]+)\{/g)].map((m)=>m[1].trim()).filter((s)=>!s.startsWith('@'));
+  assert.ok(selectors.length>20);
+  for(const selector of selectors) for(const part of split(selector)) assert.match(part.trim(),/^&/,part);
+});
+test('current slider: the fill starts at the lowest current, ends at the highest and follows the finger',()=>{
+  const at=(value,min=7,max=16)=>{
+    const x=setup(max);
+    x.states['number.amps']={state:String(value),attributes:{min,max,step:1}};x.card.hass={...x.hass};
+    return Number(x.card.shadowRoot.innerHTML.match(/--n:([\d.]+)/)[1]);
+  };
+  assert.equal(at(7),0);assert.equal(at(16),1);assert.ok(Math.abs(at(10)-1/3)<1e-9);assert.equal(at('unavailable'),0);
+  const {card}=setup(16),set={},rail={style:{setProperty:(k,v)=>{set[k]=v;}}};
+  card._onSlide({target:{dataset:{slide:'current'},value:'11',parentElement:rail}},false);
+  assert.deepEqual({...set},{'--n':'0.5'});
+});
+test('current slider: no knob, only a line in the fill',()=>{
+  const css=source.match(/const SURFACE_STYLE = `([^`]*)`/)[1];
+  for(const thumb of ['-webkit-slider-thumb','-moz-range-thumb'])assert.match(css,new RegExp(`& \\.sl\\.current input::${thumb}\\{[^}]*opacity:0`));
+  assert.doesNotMatch(source,/amp-scale|--marks|--lit/);
+  const radius=(part)=>css.match(new RegExp(`\\.rw::${part}\\{[^}]*border-radius:([^;}]+)`))[1];
+  assert.equal(radius('after'),'11px','both ends of the fill are rounded alike');assert.equal(radius('before'),radius('after'));
+});
+test('battery tiles: the hold dot stays in the tile padding, clear of a full-width caption',()=>{
+  const css=source.match(/const SURFACE_STYLE = `([^`]*)`/)[1];
+  const pad=Number(css.match(/\.panel\.soc \.soc-tile\{[^}]*padding:0 (\d+)px/)[1]);
+  const right=Number(css.match(/& \.soc-tile\[data-hold\]::before\{right:(\d+)px\}/)?.[1] ?? 5), dot=4;
+  assert.ok(pad-right-dot>=2,`${pad-right-dot} px between the caption and the dot`);
+});
+test('schedule times grow back on a wider card, beside rate rows that have no size of their own',()=>{
+  let box=90;
+  const x=setupStatus({sections:['status']});
+  const row=(dataset)=>({dataset,style:{},querySelector:()=>null,
+    get scrollWidth(){return Math.round(parseFloat(this.style.fontSize)*6.4);},get clientWidth(){return box;}});
+  const schedule=row({fit:'17'}), rate=row({}), all=[schedule,rate];
+  x.card.shadowRoot={innerHTML:'',querySelector:()=>null,
+    querySelectorAll:(q)=>q==='.sched-window'?all:q==='[data-fit]'?[schedule]:[]};
+  x.card._fitLimitValues();
+  assert.deepEqual(all.map((el)=>el.style.fontSize),['14px','14px'],'one size for the table');
+  box=200; x.card._fitLimitValues();
+  assert.deepEqual(all.map((el)=>el.style.fontSize),['17px','17px']);
 });

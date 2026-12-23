@@ -14,6 +14,7 @@ import copy
 import logging
 from datetime import datetime, timezone
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from homeassistant.helpers.restore_state import RestoredExtraData
@@ -263,3 +264,65 @@ def test_last_reset_restores_from_the_state_attribute_when_no_extra_data_exists(
     )
 
     assert entity.last_reset == window
+
+
+@pytest.mark.parametrize(("key", "field"), [("counter_a_cost", "IEM1_money"), ("counter_b_cost", "IEM2_money")])
+def test_a_stored_meter_shown_after_a_restart_is_not_a_reset(key, field) -> None:
+    """The guard's saved reading can be a quarter hour behind the cost the
+    sensor published last. Showing it against a boot zero opened a new window,
+    and the long-term statistics counted the whole counter once more."""
+    window = datetime(2026, 9, 1, tzinfo=timezone.utc)
+    entity = _set_up_sensors({})[f"eveus_{key}"]
+    entity.async_get_last_extra_data = AsyncMock(return_value=None)
+    asyncio.run(entity._async_restore_state(
+        SimpleNamespace(state="411.05", attributes={"last_reset": window.isoformat()})
+    ))
+
+    def read(value: float, *stored: str) -> None:
+        entity._updater.stored_meters = frozenset(stored)
+        entity._updater.data = {"state": 4, field: value}
+        entity._handle_coordinator_update()
+
+    read(406.9, field)
+    assert entity.last_reset == window
+    read(411.1)
+    assert entity.last_reset == window
+    read(0.0)
+    assert entity.last_reset > window
+
+
+@pytest.mark.parametrize("updates", [1, 2])
+def test_a_counter_cleared_while_home_assistant_was_down_counts_only_its_new_cost(updates) -> None:
+    """Once the drop is confirmed, the stored cost must not reach the
+    statistics as the first value of the new window."""
+    window = datetime(2026, 9, 1, tzinfo=timezone.utc)
+    entity = _set_up_sensors({})["eveus_counter_a_cost"]
+    entity.async_get_last_extra_data = AsyncMock(return_value=None)
+    asyncio.run(entity._async_restore_state(
+        SimpleNamespace(state="411.05", attributes={"last_reset": window.isoformat()})
+    ))
+    rows: list = []
+    entity.async_write_ha_state = lambda: rows.append((entity.native_value, entity.last_reset))
+    entity._updater.stored_meters = frozenset({"IEM1_money"})
+    entity._updater.data = {"state": 4, "IEM1_money": 406.9}
+    for _ in range(updates):
+        entity._handle_coordinator_update()
+    entity._updater.stored_meters = frozenset()
+    entity._updater.data = {"state": 4, "IEM1_money": 5.0}
+    entity._handle_coordinator_update()
+
+    assert rows[-1][0] == 5.0
+    assert rows[-1][1] > window
+    assert [value for value, opened in rows if opened != window] == [5.0]
+
+
+def test_a_stored_meter_without_a_saved_window_opens_one() -> None:
+    entity = _cost_sensor(None)
+    entity._updater.stored_meters = frozenset({"sessionMoney"})
+    _read(entity, 406.9)
+    opened = entity.last_reset
+    entity._updater.stored_meters = frozenset()
+    _read(entity, 411.0)
+
+    assert opened is not None
+    assert entity.last_reset == opened

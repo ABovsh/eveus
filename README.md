@@ -1,7 +1,7 @@
 # Eveus EV Charger for Home Assistant
 
 [![HACS Default](https://img.shields.io/badge/HACS-Default-41BDF5.svg?style=for-the-badge)](https://github.com/hacs/default)
-![Version](https://img.shields.io/badge/version-4.34.1-blue?style=for-the-badge)
+![Version](https://img.shields.io/badge/version-4.35.0-blue?style=for-the-badge)
 ![Home Assistant](https://img.shields.io/badge/Home%20Assistant-2025.1%2B-41BDF5?style=for-the-badge&logo=home-assistant)
 [![Chargers](https://img.shields.io/badge/chargers-gen%201%E2%80%933%20%C2%B7%20Eveus%20%2B%20REVE%20firmware-41BDF5?style=for-the-badge)](#supported-chargers)
 [![Downloads](https://img.shields.io/github/downloads/ABovsh/eveus/total?style=for-the-badge&color=41BDF5&label=downloads)](https://github.com/ABovsh/eveus/releases)
@@ -17,8 +17,8 @@ of this together with energy, charging cost and safety readings: voltage,
 temperature, grounding and leakage current.
 
 <p align="center">
-  <img alt="Eveus card — Advanced mode" src="docs/images/card-advanced-en-4.33.0.jpg" width="49%">
-  <img alt="Eveus card editor — sections to tick and reorder" src="docs/images/card-editor-en-4.33.0.jpg" width="49%">
+  <img alt="Eveus card — Advanced mode" src="docs/images/card-advanced-en-4.35.0.jpg" width="49%">
+  <img alt="Eveus card editor — sections to tick and reorder" src="docs/images/card-editor-en-4.35.0.jpg" width="49%">
 </p>
 
 **Contents:** [Install](#installation) · [Setup](#setup) · [First charge](#first-charge) ·
@@ -167,7 +167,7 @@ browser or reset the app's frontend cache.
 | **Battery SOC** | Estimated SOC and where the session started; while charging, time left and finish time (with **Tomorrow** or the date when it is a later day); energy and cost to target, and before the charge the price per kWh; **Advanced mode only** |
 | **SOC settings** | **Initial**, **Target**, **Capacity** and **Loss**; **Advanced mode only** |
 | **Meter** | Voltage, power and current; with nothing flowing, a slim voltage row |
-| **Current slider** | The charging current you set, labelled **Set to** (the Meter shows the actual current) |
+| **Current slider** | The charging current you set (the Meter shows the actual current) |
 | **Adaptive charging** | Adaptive Mode, its voltage threshold and current cap |
 | **Session** | Session energy, cost and time, and on REVE its voltage range and highest box temperature; with the car unplugged, the last session |
 | **Limits** | Energy, time, cost and SOC limits, **Disable all** (not on REVE); folded, which limits are on |
@@ -268,7 +268,9 @@ with charging power. **Energy to Target SOC** includes charging losses, and
 **Cost to Target SOC** follows the charger's tariff windows. Before the
 charge starts, with a schedule on, it prices the energy in the schedule windows,
 where the charger will draw it: at 19:00 a charge that Schedule 1 runs from
-23:00 is priced at the night rate.
+23:00 is priced at the night rate. During a charge inside a schedule, all three
+count only the schedule windows: if the window closes before the target, the
+finish time falls in the next one.
 
 With a car plugged in, **SOC Percent**, **SOC Energy** and the estimates need
 the charger's session energy. If the charger does not report it, for example on
@@ -307,7 +309,7 @@ provided by another integration.
 2. It must be a `sensor` with device class `battery`, unit `%` and a value from 0 to 100; others are not listed.
 3. Without a sensor, set **Initial SOC** by hand before charging.
 
-- The sensor is read once per plug-in, when charging starts. If it is unavailable then, the integration retries and counts the energy already delivered. On REVE it also waits while only `/main` answers: the session energy shown then is the last one read, not a new measurement.
+- The sensor is read once per plug-in, when charging starts. If it is unavailable then, the integration retries and counts the energy already delivered. A reading the car sent before a charge whose start the integration missed (the charger was offline) counts as the level at that start. On REVE it also waits while only `/main` answers: the session energy shown then is the last one read, not a new measurement.
 - A value you enter by hand while the car is plugged in wins until the next plug-in, including after a reload or when an unavailable car sensor recovers.
 - A value entered before the car is plugged in is used only if the car sensor gives no reading at the plug-in. The car's last reading counts even if the car sent it before the plug-in.
 - After you pull the connector out and plug it in again, a new initial value is needed.
@@ -403,8 +405,8 @@ Without the button: open **Settings → Automations & Scenes → Blueprints → 
 Sends a message when a charging session starts and when it finishes. The finish
 message gives the reason, energy, cost and duration, for example
 `Charging finished (complete): 12.35 kWh, 56.20 UAH, 2h 05m.` The text is always
-in English. A session that starts or finishes while the charger is unreachable
-sends no message.
+in English. A session that starts or finishes while the charger is unavailable
+in Home Assistant sends no message; a single lost reply does not matter.
 
 **You need:** a notification route in Home Assistant, such as the mobile app, Telegram or your own script.
 
@@ -527,8 +529,9 @@ automation editor to use them without YAML.
 
 Session values come from the charger's polls; when the car is unplugged
 during a charge, they may miss the last poll interval. Changes while Home
-Assistant or the charger is offline fire no events afterwards, and neither
-does a replug quicker than one poll (up to a minute while the charger is idle).
+Assistant or the charger is offline fire no events afterwards (a reply lost for
+less than a minute does not count), and neither does a replug quicker than one
+poll (up to a minute while the charger is idle).
 
 ```yaml
 automation:
@@ -644,7 +647,7 @@ The **Manual Mode** sensor shows the mode the charger reports, and the card show
 - Changing a schedule's weekdays requires Home Assistant control permission for its enable switch. The card lists the schedules and tariffs only to users who may read both schedule switches.
 - REVE takes only the whole list of schedules and has no conditional write. A schedule, Stop or One Charge change made in the charger's app in the same second as one from Home Assistant can be lost; check the app after changing both at once.
 - **Primary Rate Cost** is REVE's base price; **Rate 2** and **Rate 3** are its first two rates. **Active Rate Cost** is the price in effect now, as the charger reports it. Its `rate_name` attribute is the rate's name in the app. The third and fourth rates have no entities of their own, but **Active Rate Cost** shows their price while they are in effect.
-- **Cost to Target SOC** follows the hours of the first two rates and of the schedules, not their days of the week. Before the charge starts, if a schedule runs on some days only, or a third or later schedule is enabled, it uses the price in effect now.
+- **Cost to Target SOC** follows the hours of the first two rates and of the schedules, not their days of the week. If a schedule runs on some days only, or a third or later schedule is enabled, it uses the price in effect now before the charge starts, and during a charge it, **Time to Target SOC** and **Charging Finish Time** assume the charge runs on without a break.
 - **REVE API** (diagnostic) shows whether REVE's interface answers; it turns off after two failed reads in a row, or after the first one if it has not answered since Home Assistant started. The interface sometimes stops answering for a few minutes. Meanwhile readings come from the older `/main` page, schedules and tariffs keep their last values, and changing a setting fails with "REVE interface is not answering".
 - **REVE Cloud** (diagnostic, disabled by default) shows whether the charger is connected to its cloud server. Its history helps diagnose connection problems. It is unavailable while readings come from `/main`.
 - During such an outage the session readings are the last ones read, for up to five minutes, and then left out; after an unplug and replug they are left out at once. Readings held this way never fill **Initial SOC** from the car or trigger the SOC limit.
@@ -862,7 +865,7 @@ Advanced mode provides four `number` entities for SOC settings.
 | Entity ID | Type | What it gives you |
 | --- | --- | --- |
 | `select.eveus_ev_charger_adaptive_mode` | Select | Adaptive mode: Off / Voltage / Auto / Power |
-| `sensor.eveus_ev_charger_adaptive_charging` | Sensor | Active adaptive mode (Off / Voltage / Auto / Power) |
+| `sensor.eveus_ev_charger_adaptive_charging` | Sensor | Active adaptive mode (Off / Voltage / Auto / Power; Auto 2 on firmware 1.x) |
 | `sensor.eveus_ev_charger_adaptive_current_limit` | A | Current cap selected by adaptive mode |
 | `number.eveus_ev_charger_undervoltage_threshold` | V | **Undervoltage threshold** — Voltage-mode trigger (210–220 V) |
 | `switch.eveus_ev_charger_schedule_1_enabled` | Switch | Enable or disable schedule slot 1 |

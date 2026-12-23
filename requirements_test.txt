@@ -2,6 +2,8 @@ pytest>=8.0.0
 pytest-cov>=5.0.0
 pytest-asyncio>=0.23.0
 pytest-homeassistant-custom-component>=0.13.108
+# The package above patches habluetooth.util.recover_adapter, which 10.0 removed.
+habluetooth<10
 ruff>=0.8.0
 voluptuous>=0.13.1
 voluptuous-serialize>=2.6.0

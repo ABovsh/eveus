@@ -68,6 +68,7 @@ def test_a_charge_of_many_days_repeats_the_windows() -> None:
         (1, NIGHT_RATE, ((1380, 420, KW),)),                        # charger disagrees with the clock
         (0, {1: (0, 120), 2: (60, 180)}, ((1380, 420, KW),)),       # rate windows overlap
         (0, {1: (600, 600)}, ((1380, 420, KW),)),                   # zero-length rate window
+        (0, {1: (1440, 60)}, ((1380, 420, KW),)),                   # a rate window past the end of the day
     ],
 )
 def test_untrusted_models_return_none(active, windows, schedules) -> None:

@@ -372,6 +372,16 @@ class OptimisticControlMixin(Generic[T]):
         # 0 <= age still rejects a stamp from a different clock base.
         return 0 <= current_time - self._last_successful_read < CONTROL_GRACE_PERIOD
 
+    def _keep_setup_reading(self, device_value: T | None) -> None:
+        """Hold what setup just read, not the value restored from the last run.
+
+        The setting may have changed while Home Assistant was away, and the next
+        poll may fail: the control would then go back to the old value.
+        """
+        if device_value is not None:
+            self._last_device_value = device_value
+            self._last_successful_read = time.monotonic()
+
     def _resolve_held_value(self, device_value: T | None) -> T | None:
         """The one display precedence every control shares.
 

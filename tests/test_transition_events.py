@@ -138,6 +138,7 @@ def test_transition_across_offline_gap_is_silent() -> None:
     updater = _updater(hass)
     _poll(updater, {"state": 4})
     updater._record_failure(ValueError("boom"))
+    updater._forget_transitions()
     _poll(updater, {"state": 2})
     assert not _fired(hass, EVENT_CHARGING_FINISHED)
     assert not _fired(hass, EVENT_CAR_DISCONNECTED)
@@ -181,7 +182,8 @@ def _ok(states: list) -> st.SearchStrategy:
 # Mostly valid polls: too many gaps or invalid states hide the transition
 # chains (charge -> end -> another change) where duplicate events live.
 _poll_step = st.one_of(
-    _ok(_VALID_STATES), _ok(_VALID_STATES), _ok([99, None]), st.just(("fail",))
+    _ok(_VALID_STATES), _ok(_VALID_STATES), _ok([99, None]),
+    st.sampled_from([("fail", "outage"), ("fail", "one reply")]),
 )
 
 
@@ -190,7 +192,7 @@ _poll_step = st.one_of(
 # Pinned chains the generator must never be trusted to find by chance.
 @example([("ok", 4, 0), ("ok", 5, 0), ("ok", 6, 0)])  # a second change after a finish
 @example([("ok", 4, 0), ("ok", 99, 0), ("ok", 2, 0)])  # an unknown state mid-charge
-@example([("ok", 2, 0), ("fail",), ("ok", 4, 0), ("fail",), ("ok", 2, 0)])  # gaps
+@example([("ok", 2, 0), ("fail", "outage"), ("ok", 4, 0), ("fail", "outage"), ("ok", 2, 0)])  # gaps
 def test_generated_poll_sequences_keep_the_event_contract(steps) -> None:
     hass = _Hass()
     updater = _updater(hass)
@@ -204,6 +206,9 @@ def test_generated_poll_sequences_keep_the_event_contract(steps) -> None:
         before = len(fired)
         if step[0] == "fail":
             updater._record_failure(TimeoutError())
+            if step[1] == "one reply":
+                continue
+            updater._forget_transitions()
             assert len(fired) == before, "a failed poll fired an event"
             previous_valid, unfinished_charge = None, False
             continue

@@ -286,6 +286,7 @@ class BaseSwitchEntity(
     async def async_added_to_hass(self) -> None:
         """Resolve the initial state after restore/coordinator data is available."""
         await super().async_added_to_hass()
+        self._keep_setup_reading(self._read_device_value())
         self._attr_is_on = self._resolve_state()
 
     def _resolve_state(self) -> bool | None:

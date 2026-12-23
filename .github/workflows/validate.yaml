@@ -70,7 +70,7 @@ jobs:
         run: "python -m compileall custom_components/eveus"
 
       - name: Lint
-        run: "python -m ruff check custom_components/eveus tests tests_ha"
+        run: "python -m ruff check custom_components/eveus tests tests_ha tests_sim"
 
       - name: Run tests
         run: "python -m pytest -q --cov --cov-report=xml --cov-fail-under=90"
@@ -105,6 +105,48 @@ jobs:
             coverage.xml
             coverage.lcov
           retention-days: 1
+
+  lives:
+    # Whole charger lives in virtual time: tests_sim/README.md.
+    name: Simulated lives
+    runs-on: "ubuntu-latest"
+    timeout-minutes: 30
+    steps:
+      - uses: "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1" # v7.0.1
+        with:
+          # The same lives also run on the last release and on past ones.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0" # v7.1.0
+        with:
+          python-version: "3.13"
+          cache: "pip"
+          cache-dependency-path: "requirements*.txt"
+
+      - name: Install dependencies
+        run: "python -m pip install -r requirements_test.txt -r requirements_sim.txt"
+
+      - name: Simulated chargers behave like the recorded ones
+        run: "python -m pytest -q -o addopts='' tests_sim"
+
+      - name: Lives, past bugs and differences from the last release
+        run: "python -m tests_sim gate --lives 100"
+
+      - name: The card in a browser
+        env:
+          CARD_BROWSER: "chrome"
+        run: "python -m tests_sim card --lives 5 --output card-problems"
+
+      - name: Keep pictures of card problems
+        if: failure()
+        uses: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9" # v7.0.2
+        with:
+          name: card-problems
+          path: card-problems
+          if-no-files-found: ignore
+          retention-days: 7
 
   sonar:
     name: SonarCloud
