@@ -13,5 +13,10 @@
     "since": "v4.34.1",
     "entities": ["adaptive_charging", "adaptive_mode"],
     "reason": "Auto 2 of 1.x firmware is shown by name"
+  },
+  {
+    "since": "v4.34.1",
+    "entities": ["last_session_min_voltage", "last_session_max_voltage", "last_session_max_box_temperature"],
+    "reason": "A REVE charge that ended with an unplug during a fault now shows its own record"
   }
 ]
