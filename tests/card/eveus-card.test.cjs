@@ -529,7 +529,7 @@ test('status is one full-width row with state and note; OCPP/One/Stop live in th
 test('actions say their state in words; a stopped charger offers resume',()=>{
   const a=setupStatus({sections:['actions'],state:'Standby',stop:'on',one:'on'}).html();
   assert.match(a,/act-btn status-one_charge on[^]*>On</);
-  assert.match(a,/act-btn status-stop_charging on[^]*>Stopped<[^]*Tap to resume/);
+  assert.match(a,/act-btn status-stop_charging on[^]*>Stopped<[^]*Resume/);
   assert.match(a,/status-connect_to_ocpp[^]*>Off</);
   assert.match(setupStatus({sections:['actions']}).html(),/status-stop_charging[^]*>Stop<[^]*Tap to stop/);
 });
@@ -1653,7 +1653,7 @@ test('Stop says what a tap does when nothing is charging',()=>{
   const idle=setupStatus({state:'Connected',sections:['actions']});
   assert.match(idle.html(),/status-stop_charging idle[^]*>Tap to block</);
   assert.match(setupStatus({state:'Charging',sections:['actions']}).html(),/>Tap to stop</);
-  assert.match(setupStatus({state:'Connected',sections:['actions'],stop:'on'}).html(),/>Tap to resume</);
+  assert.match(setupStatus({state:'Connected',sections:['actions'],stop:'on'}).html(),/>Resume</);
 });
 test('taps give haptic feedback in the companion app',async()=>{
   const registry={},events=[];

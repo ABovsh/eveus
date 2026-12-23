@@ -29,6 +29,7 @@ from homeassistant.util.unit_conversion import ElectricPotentialConverter, Tempe
 
 from .common_base import EveusSensorBase
 from .const import (
+    DEVICE_STATE_ERROR,
     EVENT_CAR_DISCONNECTED,
     MAX_VALID_TEMPERATURE_C,
     MAX_VOLTAGE_V,
@@ -224,7 +225,7 @@ class _ReveLastSessionRecordSensor(_LastSessionSensorBase):
         self._last_read_failed = False
         # The station's stop time of the session this sensor shows.
         self._shown_stop_at: int | None = None
-        # A failed poll since the last healthy one: an unplug in that gap
+        # A failed poll or a fault since the last healthy poll: an unplug in that gap
         # fires no event, so the first healthy poll reads the record once.
         self._after_gap = False  # pragma: no mutate - False and None are equally falsy; only `if self._after_gap` reads it
         super().__init__(updater, device_number)
@@ -260,7 +261,8 @@ class _ReveLastSessionRecordSensor(_LastSessionSensorBase):
     @callback
     def _handle_coordinator_update(self) -> None:
         super()._handle_coordinator_update()
-        if not self._updater.last_update_success:
+        # A fault hides the plug like a failed poll does.
+        if not self._updater.last_update_success or self._updater.snapshot.known_state == DEVICE_STATE_ERROR:
             self._after_gap = True
             return
         if self._after_gap:

@@ -15,6 +15,8 @@
 - **Counter A and B Cost could be added to the long-term statistics again.** It took a Home Assistant restart during a charge while the charger was starting too. This no longer looks like a reset.
 - **The SOC limit could turn itself off if you turned it on right after turning off “Limit: disable all”.** A late reading from the charger no longer switches it off.
 - **Card, REVE: schedule times could stay at a small size.** Beside tariff rows, one fit in a narrow or unfinished layout kept them small until the section was redrawn.
+- **Card: labels no longer lose their last letters on a phone.** “Tap to resume” is now “Resume”, a unit steps aside when its label needs the room, and the Ukrainian “Адаптивне заряджання” takes two lines on a narrow card.
+- **REVE: Last Session voltage and box temperature stayed from an older charge if the car was unplugged during a charger fault.** They are read again once the fault clears.
 
 ## 4.34.1 - 2026-12-17
 

@@ -163,7 +163,7 @@ const I18N = {
     offline: 'Offline', stopped: 'Stopped', error: 'Error', stateTitle: 'Charger state',
     ago: (m) => m < 60 ? `${m}m ago` : m < 1440 ? `${Math.floor(m / 60)}h ago` : `${Math.floor(m / 1440)}d ago`,
     ocpp: 'OCPP', ocppTitle: 'Connect to OCPP', one: 'One charge', oneTitle: 'One charge: ignore limits for this session',
-    stop: 'Stop', stopTitle: 'Stop charging', sure: 'Sure?', tapAgain: 'Tap again', tapResume: 'Tap to resume', tapStop: 'Tap to stop', on: 'On', off: 'Off',
+    stop: 'Stop', stopTitle: 'Stop charging', sure: 'Sure?', tapAgain: 'Tap again', tapResume: 'Resume', tapStop: 'Tap to stop', on: 'On', off: 'Off',
     battery: 'Battery', est: 'est.', inBattery: 'in battery', toTarget: 'To target', target: 'Target', finish: 'Finish',
     finishTitle: 'Estimated finish time', reached: 'Target reached', toGo: 'to go',
     batteryTitle: 'Estimated state of charge: session start → now. Hold or Alt+Enter: set Initial SOC',
@@ -2469,8 +2469,8 @@ class EveusCard extends HTMLElement {
     const sessionRows = [...this.shadowRoot.querySelectorAll('.session-row')];
     for (const row of sessionRows) row.parentElement?.classList.remove('session-wrap');
     for (const el of this.shadowRoot.querySelectorAll('[data-fit]')) {
-      // A word beside the numbers ("to go") leaves when even the smallest size has no room for it.
-      const note = el.querySelector('.tile-note');
+      // A word beside the numbers ("to go") or a unit beside the label leaves when even the smallest size has no room for it.
+      const note = el.querySelector('.tile-note') ?? el.querySelector('.tile-unit');
       if (note) note.hidden = false;
       fit(el);
       if (note && overflows(el)) {
@@ -2920,7 +2920,7 @@ ha-icon.fold-chev{--mdc-icon-size:18px;flex:none;padding:0;margin-left:auto;back
 .limits-head>.fold-title,.panel-title.fold-title{flex:1;gap:5px;font-size:14px;font-weight:600;white-space:nowrap}
 .fold-chev-btn{flex:none;display:flex;align-items:center;justify-content:center;width:28px;height:28px;margin:0;padding:0;border:0;border-radius:8px;background:transparent;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 /* Narrow cards: a folded row keeps its icon and summary (like Time and Safety drop their labels). */
-@container (max-width:350px){.sl.fold .fold-btn>.label{display:none}.fold-chev-btn{width:18px}ha-icon.fold-chev{--mdc-icon-size:16px}.panel-head .adaptive-mode{padding:0 4px;font-size:12.5px}.panel-title.fold-title{gap:4px}}
+@container (max-width:350px){.sl.fold .fold-btn>.label{display:none}.fold-chev-btn{width:18px}ha-icon.fold-chev{--mdc-icon-size:16px}.panel-head .adaptive-mode{padding:0 4px;font-size:12.5px}.panel-title.fold-title{gap:4px}.panel-title.fold-title b{white-space:normal;line-height:1.1}}
 .limits-head>.fold-title>ha-icon:first-child{--mdc-icon-size:16px;box-sizing:content-box;color:var(--h)}
 .limits-head>.fold-title b,.panel-title.fold-title b{font-weight:600}
 .sl.fold-schedules{--h:#7c83fd}
