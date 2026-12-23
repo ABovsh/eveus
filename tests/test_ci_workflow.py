@@ -37,13 +37,16 @@ def test_every_push_lives_through_the_simulator() -> None:
     """The gate runs on each push against the last release, fresh lives at night."""
     push = yaml.safe_load(Path(".github/workflows/validate.yaml").read_text())["jobs"]["lives"]
     commands = " ".join(step.get("run", "") for step in push["steps"])
-    assert "tests_sim gate" in commands and "tests_sim card" in commands
+    assert "tests_sim gate" in commands
+    assert "tests_sim card" in commands
     checkout = next(step for step in push["steps"] if "checkout@" in step.get("uses", ""))
     assert checkout["with"]["fetch-depth"] == 0, "the gate needs the release tags"
     night = yaml.safe_load(Path(".github/workflows/nightly-lives.yaml").read_text())
     assert "schedule" in night[True]
     commands = " ".join(step.get("run", "") for step in next(iter(night["jobs"].values()))["steps"])
-    assert "--shrink" in commands and "--start" in commands
+    assert "--shrink" in commands
+    assert "--start" in commands
+    assert "--remix" in commands
 
 
 def _mutmut_config() -> dict:
