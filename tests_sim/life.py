@@ -16,7 +16,7 @@ from datetime import datetime
 from itertools import pairwise
 from typing import Any
 
-from .chargers import CHARGING, COMPLETE, CONNECTED, ERROR, FAMILIES, STANDBY, Charger
+from .chargers import BLINK, CHARGING, COMPLETE, CONNECTED, ERROR, FAMILIES, STANDBY, Charger
 from .world import CAR_SENSOR, HOST, Clock, World, run_world
 
 # A charger that has been well for this long must be shown exactly as it is.
@@ -149,6 +149,7 @@ class Life:
         now = self.clock.monotonic()
         if self.visible:
             self.dark_from = now
+            self.watch_old_reading()
         else:
             self.trouble = now
         self.watch_finish(now)
@@ -176,6 +177,7 @@ class Life:
 
     def watch_limit_stop(self) -> None:
         soc = round(self.charger.soc, 2)
+        self.watch_swapped_car()
         self.say("the SOC limit stopped the charge at", soc)
         if not self.limit_on:
             self.fail("stopped with the SOC limit off", soc)
@@ -258,7 +260,15 @@ class Life:
             self.soc_known = False
             self.unseen_cost += cost
 
-    dark_from = seen_seconds = 0.0
+    def watch_old_reading(self) -> None:
+        """A car that rarely reports, plugged in unseen: nobody can tell whether
+        its reading is from before the charge or from now."""
+        seen_plug, self.seen_plug = self.seen_plug, True
+        if self.plan["car"] == "rare" and not seen_plug and self.charger.energy > 0.5:
+            self.soc_known = False
+
+    seen_plug = faulted = False
+    dark_from = seen_seconds = plugged_at = 0.0
     last_seen: tuple[float, float, float] | None = None
     unseen_start: dict[str, float] | None = None
 
@@ -292,6 +302,8 @@ class Life:
             self.unseen_start = self.charger.sessions[-1]
         self.charger.plug(soc)
         self.new_plug_in()
+        self.seen_plug = self.faulted = False
+        self.plugged_at = self.clock.monotonic()
         if self.world.car_reading is not None:
             self.world.car_reading = float(soc)
         self.soc_known = self.world.car_reading is not None
@@ -328,6 +340,7 @@ class Life:
         self.world.publish_car()
 
     async def do_fault(self, code: int) -> None:
+        self.faulted = True
         self.charger.app_command("fault", code)
 
     async def do_app(self, name: str, value: Any) -> None:
@@ -467,6 +480,9 @@ class Life:
         self.observe()
         if crash and self.clock.monotonic() - self.last_store_change < SAVED:
             await self.run(SAVED)
+        if crash and self.clock.monotonic() - self.plugged_at < SAVED:
+            # Home Assistant loses what the car's sensor said at the plug-in.
+            self.seen_plug = False
         self.note_trouble("Home Assistant crashes" if crash else "Home Assistant stops")
         await self.world.stop(crash=crash)
 
@@ -532,6 +548,8 @@ class Life:
         if charger.family == "legacy" and (charger.stop or charger.state == COMPLETE):
             names = ("Standby", "Connected", "Charge Complete", "Paused")
         self.show(entities, "state", names)
+        if charger.fault:
+            return
         self.show(entities, "session_active", charger.charging)
         if not (charger.family == "legacy" and charger.stop):
             self.show(entities, "car_connected", charger.plugged)
@@ -549,7 +567,7 @@ class Life:
         if not charger.plugged:
             return "Cable Not Connected"
         if charger.stop:
-            return None if charger.full else REASONS[1]
+            return None if charger.full or not charger.car_ready else REASONS[1]
         if charger.substate == 0:
             return "Charge Complete" if charger.state == COMPLETE else "Waiting for Car"
         if charger.full or charger.family == "reve" and charger.limit:
@@ -561,13 +579,13 @@ class Life:
         if charger.plugged:
             self.show(entities, "session_energy", charger.energy, 0.35)
             self.show(entities, "session_cost", charger.cost, 1.7)
-        elif self.finish_seen and charger.sessions[-1]["energy"] > 0.2:
+        elif self.finish_seen and not self.faulted and charger.sessions[-1]["energy"] > 0.2:
             last = charger.sessions[-1]
             self.show(entities, "last_session_energy", last["energy"], 0.13)
             self.show(entities, "last_session_cost", last["cost"], 0.7)
             self.show(entities, "last_session_duration", last["seconds"], 95)
         records = getattr(charger, "records", None)
-        if records:
+        if records and charger.sessions[-1]["seconds"] > BLINK:
             self.show(entities, "last_session_min_voltage", records[-1]["minVoltageA"], 0.01)
             self.show(entities, "last_session_max_voltage", records[-1]["maxVoltageA"], 0.01)
 
@@ -606,20 +624,25 @@ class Life:
             return
         self.show(entities, "soc_percent", charger.soc, 1.6)
         if charger.soc < self.target - 3 and not self.may_be_cut_short():
-            truth = self.forecast()
-            if truth is None:
+            # A charge that only just fits a window ends today or tomorrow: a
+            # percent decides, so the truth is a range.
+            truths = [self.forecast(self.target + step) for step in (-1, 0, 1)]
+            if None in truths:
                 return
-            seconds, cost = truth
+            soonest, seconds, latest = (when for when, _cost in truths)
+            cheapest, cost, dearest = (money for _when, money in truths)
             finish = entities.get("charging_finish_time")
             if finish is None or finish.state in ("unknown", "unavailable"):
                 self.fail("no finish time", finish and finish.state)
             else:
                 shown = datetime.fromisoformat(finish.state).timestamp() - self.clock.time()
-                if abs(shown - seconds) > max(900, 0.08 * seconds):
+                spare = max(900, 0.08 * seconds)
+                if not soonest - spare < shown < latest + spare:
                     self.fail("wrong charging_finish_time", round(shown), round(seconds))
             # Documented: the forecast knows only the first two rates of REVE.
             if not (charger.night_rate and charger.night_rate[3:] > (1,)):
-                self.show(entities, "cost_to_target_soc", cost, max(3.0, 0.08 * cost))
+                spare = max(3.0, 0.08 * cost, cost - cheapest, dearest - cost)
+                self.show(entities, "cost_to_target_soc", cost, spare)
 
     def may_be_cut_short(self) -> bool:
         charger = self.charger
@@ -629,14 +652,14 @@ class Life:
             or getattr(charger, "manual", False)
         )
 
-    def forecast(self) -> tuple[float, float] | None:
+    def forecast(self, target: float) -> tuple[float, float] | None:
         """Let a copy of the charger run on alone until the target."""
         clock = Clock(self.clock.start)
         clock.offset = begin = self.clock.offset
         twin = copy.copy(self.charger)
         twin.clock, twin.transitions = clock, []
         cost = twin.cost
-        while twin.soc < self.target:
+        while twin.soc < min(target, 99.9):
             clock.offset += 60
             twin.tick()
             if clock.offset - begin > 5 * 86400:

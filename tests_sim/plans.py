@@ -136,8 +136,10 @@ class Author:
         """Something breaks for a while, and life goes on meanwhile."""
         rng = self.rng
         self.faults -= 1
-        kinds = ["net", "power", "down", "down", "crash", "reload", "lose", "ignore", "slow", "damage", "car"]
-        kind = rng.choice(kinds + ["graphql"] * 3 * (self.family == "reve"))
+        kinds = ["net", "power", "down", "down", "crash", "reload", "lose", "slow", "damage", "car", "error", "car_waits"]
+        # A 1.33 charger is known to ignore commands, a REVE one is not.
+        kinds += ["graphql"] * 3 if self.family == "reve" else ["ignore"]
+        kind = rng.choice(kinds)
         if kind == "reload":
             self.add("reload")
         elif kind == "lose":
@@ -158,6 +160,8 @@ class Author:
                 "power": (["power", False], ["power", True], LONG),
                 "down": (["ha_down"], ["ha_up"], (20, 60, 900, 9000)),
                 "crash": (["ha_down", True], ["ha_up"], (20, 60, 900, 9000)),
+                "error": (["fault", 6], ["fault", 0], (300, 900)),
+                "car_waits": (["car_ready", False], ["car_ready", True], (300, 4000)),
                 "slow": (["latency", 3.0], ["latency", 0.1], (300,)),
                 "graphql": (["graphql", False], ["graphql", True], LONG),
                 "damage": (
