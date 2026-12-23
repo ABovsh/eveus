@@ -120,6 +120,8 @@ class Charger:
         # Faults on the way to Home Assistant.
         self.power = self.net = True
         self.latency = 0.1
+        # How much longer a full status takes to arrive than a short yes.
+        self.read_delay = 0.0
         self.lost_replies = self.ignored_writes = self.missed_reads = 0
         self.took_no_notice = False
         self.damage: tuple[str, float] | None = None
@@ -303,7 +305,7 @@ class Charger:
         if write and self.lost_replies:
             self.lost_replies -= 1
             await self._silence(limit)
-        await asyncio.sleep(self.latency / 2)
+        await asyncio.sleep(self.latency / 2 + (0.0 if write else self.read_delay))
         if not (self.power and self.net):
             await self._silence(limit)
         return reply
@@ -679,6 +681,12 @@ class Reve(Charger):
             # A limit written before the first start is accepted, then dropped.
             self.started = True
             self.limits = dict.fromkeys(self.limits)
+
+    def plug(self, soc: float) -> None:
+        super().plug(soc)
+        # Not recorded: a Stop given before the car came. Taken as documented,
+        # that any Stop means manual mode while a car is there.
+        self.manual = self.manual or self.command != 1
 
     def on_unplug(self) -> None:
         """The unplug clears Stop, One Charge, manual mode and the limits."""

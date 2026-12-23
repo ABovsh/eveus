@@ -43,6 +43,16 @@ ALWAYS_SHOWN = (
 )
 OUTAGE_LOGS = ("Error fetching", "did not answer during setup", "Timeout fetching")
 
+# The controls that can stop a charge.
+STOPS = {"stop_charging", "one_charge", "limit_soc_enabled"}
+
+
+def is_stop(key: str, value: Any) -> bool:
+    """Whether a write to the charger tells it to stop, on any firmware."""
+    return (key, value) in (("evseEnabled", 1), ("chargingCommand", 2)) or (
+        key == "limitsStatus" and bool(int(value) & 512)
+    )
+
 
 def number(text: Any) -> float | None:
     try:
@@ -160,17 +170,17 @@ class Life:
 
     # -- rules that hold at every moment
 
-    def watch_writes(self, *, by_person: bool) -> None:
+    def watch_writes(self, *, by_person: bool, commands: list | tuple = ()) -> None:
         """Only the SOC limit may act without a person, and only for a reason."""
         writes = self.charger.writes[self.seen_writes:]
         self.seen_writes = len(self.charger.writes)
         if by_person:
-            return
+            if STOPS.intersection(name for name, _value in commands):
+                return
+            # The limit may have stopped the charge while they were on their way.
+            writes = [write for write in writes if is_stop(*write[1:])]
         for _when, key, value in writes:
-            stop = (key, value) in (("evseEnabled", 1), ("chargingCommand", 2)) or (
-                key == "limitsStatus" and int(value) & 512
-            )
-            if stop:
+            if is_stop(key, value):
                 self.watch_limit_stop()
             else:
                 self.fail("uninvited command", key, value)
@@ -212,6 +222,8 @@ class Life:
         changes = self.world.changes[self.seen_changes:]
         self.seen_changes = len(self.world.changes)
         for _when, entity_id, state in changes:
+            if entity_id.endswith(tuple(self.plan.get("follow", ()))):
+                self.say("shows", entity_id.split("_charger_", 1)[-1], state and state.state)
             if entity_id.endswith("_soc_percent"):
                 self.watch_battery(state and number(state.state))
             kind = state and state.attributes.get("state_class")
@@ -277,6 +289,9 @@ class Life:
     def watch_old_reading(self) -> None:
         """A car that rarely reports, plugged in unseen: nobody can tell whether
         its reading is from before the charge or from now."""
+        if self.charger.family == "legacy" and self.charger.stop:
+            # A Stop hides the car on 1.x.
+            return
         seen_plug, self.seen_plug = self.seen_plug, True
         if self.plan["car"] == "rare" and not seen_plug and self.charger.soc > self.start_soc + 0.5:
             self.soc_known = False
@@ -339,7 +354,7 @@ class Life:
         self.soc_known = False
 
     def new_plug_in(self) -> None:
-        self.shown_soc = 0.0
+        self.shown_soc, self.typed_soc = 0.0, None
         self.stopped_at, self.resumed = None, False
         # What the charger itself forgets with the car.
         self.wanted.pop("one_charge", None)
@@ -358,6 +373,10 @@ class Life:
             return
         self.world.car_reading = round(self.charger.soc, 1) if works else None
         self.world.publish_car()
+        if works and self.charger.plugged and self.plan["car"] == "live" and self.typed_soc is None:
+            # What it says now is as good as what it said at the plug-in.
+            self.soc_known = True
+            self.note_trouble("the car's sensor is back")
 
     async def do_fault(self, code: int) -> None:
         self.faulted = True
@@ -404,8 +423,7 @@ class Life:
         if not self.world.loaded:
             return
         if not self.charger.obeys_stop:
-            stops = ("stop_charging", "one_charge", "limit_soc_enabled")
-            commands = [command for command in commands if command[0] not in stops]
+            commands = [command for command in commands if command[0] not in STOPS]
         self.watch_writes(by_person=False)
         calls = []
         for name, value in commands:
@@ -413,7 +431,7 @@ class Life:
             await asyncio.sleep(0.05)
         answers = await asyncio.gather(*calls)
         self.charger.tick()
-        self.watch_writes(by_person=True)
+        self.watch_writes(by_person=True, commands=commands)
         for (name, value), refusal in zip(commands, answers, strict=True):
             self.say("HA", name, value, refusal and refusal[:90])
             self.asked(name, value, refusal)
@@ -433,6 +451,9 @@ class Life:
         elif name == "initial_soc":
             self.shown_soc = 0.0
             self.soc_known = abs(value - self.start_soc) < 0.5
+            # Typed before Home Assistant saw the car, it gives way to the plug-in.
+            seen = self.settled(90) and self.clock.monotonic() - self.plugged_at > 120
+            self.typed_soc = float(value) if self.charger.plugged and seen else None
         elif name == "limit_soc_enabled":
             if bool(value) != self.limit_on:
                 self.stopped_at, self.resumed = None, False
@@ -489,6 +510,9 @@ class Life:
         self.charger.latency = seconds
         self.note_trouble("latency", seconds)
 
+    async def do_slow_reads(self, seconds: float) -> None:
+        self.charger.read_delay = seconds
+
     async def do_lose_replies(self, count: int) -> None:
         self.charger.lost_replies = count
         self.note_trouble("lost replies", count)
@@ -512,12 +536,36 @@ class Life:
         self.charger.missed_reads = 0
         self.note_trouble("one missed reply")
 
-    async def do_type_soc(self) -> None:
+    async def do_last_poll_corrupt(self) -> None:
+        """The charge ends, and the reply that says so carries impossible numbers."""
+        if not (self.charger.charging and self.settled(90)):
+            return
+        await self.do_app("stop", True)
+        self.charger.damage = ("absurd", 1.0)
+        asked = len(self.charger.requests)
+        while len(self.charger.requests) == asked:
+            await self.run(1)
+        await self.run(3)
+        self.charger.damage = None
+        self.note_trouble("the last poll was corrupt")
+        # Home Assistant did see this charge end, and must keep what it knew.
+        self.finish_seen = True
+
+    async def do_mid_poll(self) -> None:
+        """Wait until Home Assistant is in the middle of asking the charger."""
+        asked = len(self.charger.requests)
+        end = self.clock.monotonic() + 90
+        while len(self.charger.requests) == asked and self.clock.monotonic() < end:
+            await self.run(0.2)
+        self.say("a poll is under way")
+
+    async def do_type_soc(self, off_by: float = 0.0) -> None:
         """Someone reads the battery off the car's own screen and types it in."""
         if self.charger.plugged and self.world.loaded:
-            await self.do_ha("initial_soc", round(self.start_soc, 1))
+            await self.do_ha("initial_soc", round(self.start_soc + off_by, 1))
 
     start_soc = 0.0
+    typed_soc: float | None = None
     typed_limit: float | None = None
 
     async def do_ignore_writes(self, count: int) -> None:
@@ -686,6 +734,9 @@ class Life:
 
     def check_battery(self, entities: dict) -> None:
         charger = self.charger
+        if self.typed_soc is not None:
+            # A person knows better than the car's sensor, until the next plug-in.
+            self.show(entities, "initial_soc", self.typed_soc, 0.06)
         if not (self.soc_known and charger.charging and charger.energy > 0.2):
             return
         self.show(entities, "soc_percent", charger.soc, 1.6)

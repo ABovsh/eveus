@@ -45,6 +45,7 @@ class Author:
         car = rng.choices(["live", "rare", "none"], [6, 2, 2])[0]
         version = rng.choice(VERSIONS[self.family])
         self.add("latency", rng.choice([0.1, 0.1, 0.8, 1.5]))
+        self.add("slow_reads", rng.choice([0, 0, 3.0]))
         self.add("ha", "limit_soc_enabled", True)
         self.faults = rng.choice([0, 1, 2, 2])
         for _ in range(rng.randint(8, 16)):
@@ -86,7 +87,7 @@ class Author:
         rng = self.rng
         choice = rng.choice(
             ["stop", "release", "release", "target", "one", "limit", "all", "current", "energy", "many",
-             "reset"]
+             "reset", "mid_poll"]
         )
         if choice in ("stop", "release"):
             self.add("ha", "stop_charging", choice == "stop")
@@ -101,6 +102,8 @@ class Author:
             self.wait(5, 200)
             self.add("ha", "limit_disable_all", False)
             self.add("ha", "limit_soc_enabled", True)
+        elif choice == "mid_poll":
+            self.changes_of_mind()
         elif choice == "reset":
             self.add("ha", rng.choice(["reset_counter_a", "reset_counter_b"]))
             if rng.random() < 0.4:
@@ -119,6 +122,23 @@ class Author:
                 ["charging_current", rng.choice([8, 10, 16])],
             ][: rng.randint(2, 3)])
         self.wait(5, 200, 1800)
+
+    def changes_of_mind(self) -> None:
+        """Commands that land while Home Assistant is reading older settings."""
+        first, *rest = self.rng.choice([
+            [["one_charge", True], ["stop_charging", True], ["one_charge", False]],
+            [["stop_charging", True], ["stop_charging", False]],
+            [["limit_energy", 7], ["limit_energy_enabled", False], ["limit_energy_enabled", True]],
+        ][: 2 if self.family == "legacy" else 3])
+        if rest[1:]:
+            self.add("ha", *first)
+            self.wait(100)
+            first, *rest = rest
+        self.add("mid_poll")
+        self.add("ha", *first)
+        self.wait(3)
+        for command in rest:
+            self.add("ha", *command)
 
     def at_charger(self) -> None:
         """Someone uses the charger or its own app."""
@@ -152,7 +172,7 @@ class Author:
         """Something breaks for a while, and life goes on meanwhile."""
         rng = self.rng
         self.faults -= 1
-        kinds = ["net", "power", "down", "down", "crash", "reload", "lose", "slow", "damage", "car", "error", "car_waits", "miss"]
+        kinds = ["net", "power", "down", "down", "crash", "reload", "lose", "slow", "damage", "car", "error", "car_waits", "miss", "last"]
         # A 1.33 charger is known to ignore commands, a REVE one is not.
         kinds += ["graphql"] * 3 if self.family == "reve" else ["ignore"]
         kind = rng.choice(kinds)
@@ -162,6 +182,8 @@ class Author:
             self.add("lose_replies", 1)
             self.add("ha", "stop_charging", rng.random() < 0.5)
             self.add("lose_replies", 0)
+        elif kind == "last":
+            self.add("last_poll_corrupt")
         elif kind == "miss":
             self.add("miss_a_poll")
         elif kind == "ignore":
@@ -172,7 +194,7 @@ class Author:
             self.add("car_sensor", False)
             self.meanwhile(rng.choice(LONG))
             if self.plugged and rng.random() < 0.6:
-                self.add("type_soc")
+                self.add("type_soc", rng.choice([0, 0, 6]))
                 self.wait(100, 1800)
             self.add("car_sensor", True)
         else:
