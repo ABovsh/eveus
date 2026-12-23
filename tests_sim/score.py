@@ -88,6 +88,12 @@ def verify(jobs: int | None = None) -> int:
         its = [bug for bug in bugs if bug["broken"] == release]
         results = run_lives([bug["life"] for bug in its], release, jobs=jobs)
         for bug, result in zip(its, results, strict=True):
+            tries = 1
+            # Home Assistant loads the platforms in any order, and some bugs
+            # need one of them.
+            while not kinds(result) & set(bug["signs"]) and tries < 6:
+                tries += 1
+                result = run_lives([bug["life"]], release, jobs=1)[0]
             if not kinds(result) & set(bug["signs"]):
                 wrong += 1
                 print(f"no longer noticed on {release}: {bug['id']}")

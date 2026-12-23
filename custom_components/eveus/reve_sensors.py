@@ -237,7 +237,13 @@ class _ReveLastSessionRecordSensor(_LastSessionSensorBase):
             self.hass.bus.async_listen(EVENT_CAR_DISCONNECTED, self._handle_finished_event)
         )
         self._owed = None
+        # A fault setup already found hides the plug from this first read too.
+        self._after_gap = self._plug_hidden()
         self._start_reads(_AT_START_DELAYS, None)
+
+    def _plug_hidden(self) -> bool:
+        """A fault hides the plug like a failed poll does."""
+        return not self._updater.last_update_success or self._updater.snapshot.known_state == DEVICE_STATE_ERROR
 
     async def _async_restore_state(self, state) -> None:
         await super()._async_restore_state(state)
@@ -261,8 +267,7 @@ class _ReveLastSessionRecordSensor(_LastSessionSensorBase):
     @callback
     def _handle_coordinator_update(self) -> None:
         super()._handle_coordinator_update()
-        # A fault hides the plug like a failed poll does.
-        if not self._updater.last_update_success or self._updater.snapshot.known_state == DEVICE_STATE_ERROR:
+        if self._plug_hidden():
             self._after_gap = True
             return
         if self._after_gap:

@@ -342,8 +342,7 @@ class Life:
     def note_blind_swap(self) -> None:
         """A swap just before Home Assistant went blind is as hidden as one during it."""
         if self.last_seen is None and self.quick_swap and self.clock.monotonic() - self.plugged_at < 40:
-            last = self.charger.sessions[-1]
-            self.last_seen = (self.unplugged_at, last["seconds"], last["cost"])
+            self.last_seen = (self.unplugged_at, self.left_after, self.charger.sessions[-1]["cost"])
 
     def watch_swapped_car(self) -> None:
         """Accept the one swap Home Assistant cannot notice.
@@ -442,6 +441,7 @@ class Life:
         self.charger.tick()
         self.session_ends()
         self.say("unplug", round(self.charger.energy, 2))
+        self.left_after = self.charger.seconds
         self.charger.unplug()
         self.unplugged_at = self.clock.monotonic()
         if self.unplugged_at - self.stop_to_announce < 90:
@@ -736,6 +736,7 @@ class Life:
     start_soc = 0.0
     typed_soc: float | None = None
     typed_early = limit_shown = False
+    left_after = 0.0
     limit_stop_at = last_reset = numbers_of = float("-inf")
     typed_limit: float | None = None
 
