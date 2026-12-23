@@ -49,6 +49,9 @@ noticed by the rules, and `verify` replays it on the release that had it. One
 without is a known gap. `score` counts how many the random lives find with no
 hint. Raise these two numbers, not coverage or killed mutants.
 
+A run of 100 lives meets under a third of the pairs of trouble and event, the
+nightly 600 meet all of them. So a rare bug may pass a push and fail at night.
+
 ## When a user reports a bug
 
 1. Run the lives on the release that has it. If they find it, the shortened life

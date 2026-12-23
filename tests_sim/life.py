@@ -143,11 +143,16 @@ class Life:
 
     @property
     def visible(self) -> bool:
+        return self.readable and not self.charger.zero_meters
+
+    @property
+    def readable(self) -> bool:
+        """A charger that boots with zero meters already tells of its session."""
         charger = self.charger
         return (
             self.world.loaded and charger.power and charger.net and charger.damage is None
             and getattr(charger, "graphql", True) and charger.latency < 2
-            and not charger.zero_meters and not charger.lost_replies
+            and not charger.lost_replies
             and not charger.ignored_writes and not charger.init_silent
         )
 
@@ -275,7 +280,10 @@ class Life:
         if self.settled(90):
             self.watch_swapped_car()
             if self.charger.plugged:
-                self.seen_cost, self.seen_seconds = self.charger.cost, self.charger.seconds
+                self.seen_cost = self.charger.cost
+                if not self.charger.fault:
+                    # The session clock is not compared while a fault hides the plug.
+                    self.seen_seconds = self.charger.seconds
 
     def watch_flash(self, name: str, shown: str) -> None:
         """What is wrong for a moment can still start an automation."""
@@ -300,6 +308,9 @@ class Life:
             self.shown_controls[name] = shown
         if name == "stop_charging" and shown == "on" and charger.charging and getattr(charger, "graphql", True) and (
             self.clock.monotonic() - self.stop_touched > 300
+        ) and not (
+            # The SOC limit had stopped the last car, which was swapped unseen a moment later.
+            0 < self.limit_stop_at <= self.unplugged_at and self.clock.monotonic() - self.trouble < 120
         ):
             self.fail("Stop Charging flashed on")
         if name == "limit_energy" and number(shown) and self.typed_limit:
@@ -345,13 +356,14 @@ class Life:
         lately = self.clock.monotonic() - max(self.plugged_at, self.started_at, typed) < 240
         if shown is None or lately or not (self.soc_known and self.charger.plugged):
             return
-        if shown < self.shown_soc - 1.5:
+        # Falling to the true level is a correction, as after a car swapped in a second.
+        if shown < min(self.shown_soc, self.charger.soc) - 1.5:
             self.fail("the battery level fell", shown, self.shown_soc)
         # Only what was right can be lost; the last car's level may still show.
         self.shown_soc = shown if near(shown, self.charger.soc, 3) else 0.0
 
-    were_off = crashed = mode_unknown = False
-    cut_at = float("-inf")
+    were_off = crashed = mode_unknown = started_dark = False
+    cut_at = power_cut_at = float("-inf")
     shown_soc = started_at = stop_to_announce = stop_seconds = down_at = 0.0
 
     def session_ends(self) -> None:
@@ -362,15 +374,19 @@ class Life:
         if self.crashed and self.world.hass is None:
             # The clock Home Assistant remembers is that of its last save.
             seconds = max(0.0, seconds - SAVED)
+        gap_from = self.trouble if self.readable else self.dark_from
         if (self.charger.fault or not self.settled(90)) and self.last_seen is None:
             # A fault hides the plug: what comes and goes meanwhile is not seen.
-            gap_from = self.trouble if self.visible else self.dark_from
             self.last_seen = (gap_from, seconds, seen_cost)
         elif self.last_seen is not None:
-            self.last_seen = (self.last_seen[0], min(self.last_seen[1], seconds), self.last_seen[2])
+            # A charger that answered in between began a new gap.
+            since = gap_from if self.readable else self.last_seen[0]
+            self.last_seen = (since, min(self.last_seen[1], seconds), self.last_seen[2])
 
     def note_blind_swap(self) -> None:
         """A swap just before Home Assistant went blind is as hidden as one during it."""
+        if self.unseen_start is None and self.charger.sessions and self.clock.monotonic() - self.plugged_at < 40:
+            self.unseen_start = self.charger.sessions[-1]
         if self.last_seen is None and self.quick_swap and self.clock.monotonic() - self.plugged_at < 40:
             self.last_seen = (self.unplugged_at, self.left_after, self.charger.sessions[-1]["cost"])
 
@@ -424,10 +440,10 @@ class Life:
         charger = self.charger
         dark = self.world.loaded and not (charger.power and charger.net)
         if not dark:
-            self.dark_since, self.dark_checked = None, False
+            self.dark_since, self.dark_checked, self.started_dark = None, False, False
             return
         self.dark_since = self.dark_since or now
-        if self.dark_since - self.started_at < 60 and 280 <= now - self.dark_since < 300:
+        if self.started_dark and 280 <= now - self.dark_since < 300:
             # Silent since the start, there is no reading a quick retry could save.
             polls = self.polls_since(now - 240)
             if polls > 4:
@@ -692,6 +708,7 @@ class Life:
                     # What went into the battery unseen is lost with the counters.
                     self.soc_known = False
             charger.power_off()
+            self.power_cut_at = self.clock.monotonic()
             self.wanted.pop("one_charge", None)
             if self.clock.monotonic() - self.stop_to_announce < 90:
                 # It went dark before a poll could show that the Stop worked.
@@ -878,12 +895,17 @@ class Life:
         self.note_blind_swap()
         if crash and self.clock.monotonic() - self.last_store_change < SAVED:
             await self.run(SAVED)
-        if crash and self.clock.monotonic() - self.last_reset < 90:
-            # With the reset not yet seen, the energy since the last save is lost.
-            self.lost_energy += min(self.charger.energy, 6.0)
+        if self.clock.monotonic() - self.last_reset < (90 if crash else 10):
+            # A reset not yet seen is hidden once the counter has passed its old reading.
+            self.lost_energy += 6.0
         if self.clock.monotonic() - self.plugged_at < (SAVED if crash else 90):
             # Home Assistant loses what the car's sensor said at the plug-in.
             self.seen_plug = False
+        if crash and self.last_seen is None and self.clock.monotonic() - self.unplugged_at < SAVED:
+            if self.charger.sessions:
+                # It saw the last car leave but had not saved that.
+                left = max(0.0, self.left_after - SAVED)
+                self.last_seen = (self.unplugged_at, left, self.charger.sessions[-1]["cost"])
         if crash:
             # Values shown since the last save go with it; a first charge entirely.
             self.sessions_shown.clear()
@@ -902,6 +924,7 @@ class Life:
             await self.run(max(0.0, RESTART - (self.clock.monotonic() - self.down_at)))
             self.note_trouble("Home Assistant starts")
             self.started_at = self.clock.monotonic()
+            self.started_dark = not (self.charger.power and self.charger.net)
             await self.world.start()
 
     async def do_reload(self) -> None:
@@ -914,6 +937,9 @@ class Life:
             self.numbers_of = float("-inf")
             if self.clock.monotonic() - self.finish_at < 90:
                 self.finish_seen = False
+            if self.clock.monotonic() - self.power_cut_at < 600:
+                # What the battery held before a power cut may take a second to come back.
+                self.shown_soc = 0.0
             await self.world.reload()
 
     # -- the full comparison with the charger
