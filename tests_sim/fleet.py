@@ -90,6 +90,11 @@ class Fleet:
                 if not line:
                     raise RuntimeError(f"the simulator died on {json.dumps(plans[index])}")
                 results[index] = json.loads(line)
+                if any(failure["kind"] == "crashed" for failure in results[index]["failures"]):
+                    # What a broken-off Home Assistant leaves behind must not reach the next life.
+                    process.kill()
+                    process.communicate()
+                    process = self._start()
                 if enough and enough(results[index]):
                     found.set()
             self._idle.append(process)

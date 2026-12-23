@@ -28,8 +28,8 @@ SLOW_SETTLE = 700.0
 SAVED = 960.0
 # The shortest time between its stop and its next start.
 RESTART = 15.0
-# Real seconds that a few virtual ones may take.
-STUCK = 40
+# Seconds of processor time that a few virtual ones may take.
+STUCK = 40.0
 CHUNK = 20.0
 STATE_NAMES = {
     STANDBY: ("Standby",), CONNECTED: ("Connected",), CHARGING: ("Charging",),
@@ -160,7 +160,7 @@ class Life:
         end = self.clock.monotonic() + seconds
         while self.clock.monotonic() < end - 1e-6:
             # Seconds that take no time here; an endless loop would never end.
-            signal.alarm(STUCK)
+            signal.setitimer(signal.ITIMER_PROF, STUCK)
             await self.world.sleep(min(CHUNK, end - self.clock.monotonic()))
             self.car_moves()
             self.observe()
@@ -224,6 +224,9 @@ class Life:
         for _when, old, _new in self.charger.transitions[self.seen_transitions:]:
             if old == CHARGING:
                 self.finish_at, self.finish_seen = now, self.settled(90)
+                if self.charger.blinked or self.charger.sessions and self.charger.sessions[-1]["blinked"]:
+                    # This one was too short to see, so the end before it counts.
+                    self.finish_seen = self.finish_seen and self.numbers_of == self.plugged_at
         self.seen_transitions = len(self.charger.transitions)
         if not self.visible and now - self.finish_at < 90:
             self.finish_seen = False
@@ -621,6 +624,11 @@ class Life:
         if self.charger.took_no_notice and name in STOPS:
             # Older REVE does not tell its mode; it is inferred from the yes.
             self.mode_unknown = not getattr(self.charger, "has_manual_control", True)
+        if name == "limit_energy" and refusal and self.typed_limit and self.same(
+            self.charger.controls().get(name), value
+        ):
+            # The charger took it all the same, and Home Assistant saw it later.
+            self.typed_limit = value
         if refusal or self.charger.took_no_notice:
             self.wanted.pop(name, None)
             self.just_set.pop(name, None)
@@ -680,6 +688,9 @@ class Life:
             charger.tick()
             if charger.plugged:
                 self.session_ends()
+                if self.world.car_reading is None and self.clock.monotonic() - self.dark_from > 60:
+                    # What went into the battery unseen is lost with the counters.
+                    self.soc_known = False
             charger.power_off()
             self.wanted.pop("one_charge", None)
             if self.clock.monotonic() - self.stop_to_announce < 90:
@@ -1288,7 +1299,7 @@ def _stuck(*_args: Any) -> None:
 def run_life(plan: dict[str, Any]) -> dict[str, Any]:
     """Live one plan through. The result is plain JSON."""
     random.seed(0)
-    signal.signal(signal.SIGALRM, _stuck)
+    signal.signal(signal.SIGPROF, _stuck)
     lives: list[Life] = []
     options = {key: plan[key] for key in ("version", "capacity", "pauses") if plan.get(key)}
 
@@ -1309,7 +1320,9 @@ def run_life(plan: dict[str, Any]) -> dict[str, Any]:
     except Exception as err:  # noqa: BLE001 - a crash of the integration is a finding
         error = repr(err)
     finally:
-        signal.alarm(0)
+        signal.setitimer(signal.ITIMER_PROF, 0)
+    if not lives:
+        raise RuntimeError(f"Home Assistant did not start: {error}")
     life = lives[0]
     if error:
         life.fail("crashed", error[:400])

@@ -280,6 +280,7 @@ STATES = {
     ],
     "counter reset": [["ha", "reset_counter_a"], ["ha", "reset_counter_b"], ["plug", 40], ["wait", 1200]],
     "level typed in": [["car_sensor", False], ["plug", 40], ["wait", 200], ["type_soc", 6], ["wait", 300]],
+    "level read off the car": [["car_sensor", False], ["plug", 40], ["wait", 200], ["type_soc"], ["wait", 900]],
     "waiting for a schedule": [["app", "schedule", [60, 480]], ["plug", 40], ["wait", 900]],
     "stopped at the target long ago": [["plug", 84], ["until_stop"], ["wait", 900]],
     "a SOC limit on, all others off": [
@@ -297,6 +298,7 @@ TROUBLES: dict[str, tuple[list, tuple[float, ...], list]] = {
     "none": ([], (20, 300, 1500), []),
     "a poll is due": ([["before_poll"]], (0, 3), []),
     "a poll is under way": ([["mid_poll"]], (0, 3), []),
+    "a slow poll is under way": ([["slow_reads", 3.0], ["mid_poll"]], (0, 1), [["wait", 3], ["slow_reads", 0]]),
     "a reply is lost": ([], (0, 5), [["miss_a_poll"]]),
     "no network": ([["net", False]], (60, 400, 4000), [["net", True]]),
     "no power": ([["power", False]], (60, 400, 4000), [["power", True]]),
@@ -304,7 +306,9 @@ TROUBLES: dict[str, tuple[list, tuple[float, ...], list]] = {
     "boots again and again": (ZEROS * 3, (20,), ZEROS),
     "restart": ([["ha_down"]], (0, 60, 900, 4000), [["ha_up"]]),
     "crash": ([["ha_down", True]], (0, 60, 900, 4000), [["ha_up"]]),
-    "power cut in the house": ([["power", False], ["ha_down", True]], (60, 900), [["ha_up"], ["power", True]]),
+    "power cut in the house": (
+        [["power", False], ["ha_down", True]], (60, 900), [["ha_up"], ["zero_meters", 2], ["power", True]],
+    ),
     "restart into no network": ([["ha_down", True]], (60, 900), [["ha_up"], ["net", False], ["wait", 200], ["net", True]]),
     "reload": ([["reload"]], (0, 5, 100), []),
     "part of the charger is silent": ([["graphql", False]], (60, 400, 900), [["graphql", True]]),
@@ -346,6 +350,20 @@ EVENTS: dict[str, list] = {
     "current": [["ha", "charging_current", 10]],
     "a limit is typed": [["ha", "limit_energy", 7]],
     "a limit is switched on": [["ha", "limit_energy", 9], ["ha", "limit_energy_enabled", True]],
+    "a limit is changed, off and on": [
+        ["ha", "limit_energy", 7], ["wait", 3], ["ha", "limit_energy_enabled", False], ["ha", "limit_energy_enabled", True],
+    ],
+    "one charge, stop, one charge off": [
+        ["ha", "one_charge", True], ["wait", 100], ["ha", "stop_charging", True], ["wait", 3], ["ha", "one_charge", False],
+    ],
+    "one charge ended at the charger, stop, resume": [
+        ["ha", "one_charge", True], ["wait", 100], ["app", "one", False], ["ha", "stop_charging", True], ["wait", 100],
+        ["ha", "stop_charging", False],
+    ],
+    "a schedule at the charger, then many orders": [
+        ["app", "schedule", [60, 480]],
+        *[["ha", "stop_charging", True], ["wait", 100], ["ha", "stop_charging", False], ["wait", 100]] * 4, ["check"],
+    ],
     "a limit is switched off": [["ha", "limit_energy_enabled", False], ["ha", "limit_energy", 10]],
     "a higher target": [["ha", "target_soc", 90]],
     "a lower target": [["ha", "target_soc", 60]],
@@ -389,6 +407,10 @@ def scene_life(number: int, family: str) -> dict[str, Any]:
         away = any(step[0] in ("ha_down", "net", "power") for step in begin)
         when = "before" if ordered and away else rng.choice(["before", "during", "during", "during", "after"])
         last = rng.choice(lasts)
+        if rng.random() < 0.25:
+            # Troubles seldom come alone.
+            more, _lasts, over = TROUBLES[rng.choice(list(TROUBLES))]
+            begin, end = [*begin, *more], [*over, *end]
         steps += STATES[rng.choice(list(STATES))]
         steps += [["check"]] * rng.randint(0, 1)
         steps += happens if when == "before" else []
