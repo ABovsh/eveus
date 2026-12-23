@@ -262,6 +262,12 @@ class World:
         handler(self.hass, connection, {"id": 1, "type": f"eveus/{what}"})
         return answers[0]
 
+    def show_in(self, name: str, unit: str) -> None:
+        """Choose another unit for a sensor in its Home Assistant settings."""
+        entity_registry.async_get(self.hass).async_update_entity_options(
+            self.entities()[name].entity_id, "sensor", {"unit_of_measurement": unit}
+        )
+
     def value(self, name: str) -> str | None:
         state = self.entities().get(name)
         return None if state is None else state.state

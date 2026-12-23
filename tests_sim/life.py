@@ -105,7 +105,13 @@ class Life:
         self.dark_since: float | None = None
         self.dark_checked = False
         self.last_store_change = self.clock.monotonic()
-        self.seen_writes = self.seen_changes = 0
+        self.seen_writes = self.seen_changes = self.seen_events = 0
+        # A number just set here: its value, when, and whether it was shown.
+        self.just_set: dict[str, tuple[float, float, bool]] = {}
+        self.sessions_shown: set[str] = set()
+        self.stop_touched = 0.0
+        # Whether the person's last word was that One Charge is on.
+        self.one_on = False
         self.missing: set[str] | None = None
         # Whether Home Assistant was watching when the last charge ended.
         self.finish_at, self.finish_seen, self.seen_transitions = 0.0, False, 0
@@ -167,6 +173,7 @@ class Life:
         self.watch_overcharge()
         self.watch_statistics()
         self.watch_darkness(now)
+        self.watch_events()
 
     # -- rules that hold at every moment
 
@@ -196,6 +203,7 @@ class Life:
         elif self.stopped_at is not None and self.resumed and self.target <= self.stopped_at:
             self.fail("stopped again after a resume", soc, self.target)
         self.stopped_at, self.resumed = self.target, False
+        self.stop_to_announce = self.stop_touched = self.clock.monotonic()
         self.wanted.pop("stop_charging", None)
         self.wanted.pop("one_charge", None)
 
@@ -226,6 +234,8 @@ class Life:
                 self.say("shows", entity_id.split("_charger_", 1)[-1], state and state.state)
             if entity_id.endswith("_soc_percent"):
                 self.watch_battery(state and number(state.state))
+            if state:
+                self.watch_flash(entity_id.split("_charger_", 1)[-1], state.state)
             kind = state and state.attributes.get("state_class")
             value = state and number(state.state)
             if kind not in ("total", "total_increasing") or value is None:
@@ -241,6 +251,38 @@ class Life:
             if self.charger.plugged:
                 self.seen_cost, self.seen_seconds = self.charger.cost, self.charger.seconds
 
+    def watch_flash(self, name: str, shown: str) -> None:
+        """What is wrong for a moment can still start an automation."""
+        charger = self.charger
+        if name in self.just_set:
+            value, when, seen = self.just_set[name]
+            if near(shown, value, 0.06):
+                self.just_set[name] = (value, when, True)
+            elif seen and number(shown) is not None and self.clock.monotonic() - when < 90 and self.same(
+                charger.controls().get(name), value
+            ):
+                self.fail(f"{name} jumped back", shown, value)
+        if name == "stop_charging" and shown == "on" and charger.charging and (
+            self.clock.monotonic() - self.stop_touched > 300
+        ):
+            self.fail("Stop Charging flashed on")
+        if name == "limit_energy" and number(shown) == 0 and self.typed_limit:
+            self.fail("a kept limit showed 0", self.typed_limit)
+        if name.startswith("last_session_") and shown not in ("unavailable", "unknown"):
+            self.sessions_shown.add(name)
+        if name in self.sessions_shown and shown == "unknown" and not name.endswith(("voltage", "temperature")):
+            self.fail("the last session was forgotten", name)
+
+    def watch_events(self) -> None:
+        """No charge or stop may be announced that the charger knows nothing of."""
+        events = self.world.events[self.seen_events:]
+        self.seen_events = len(self.world.events)
+        for when, name, _data in events:
+            if name == "charging_started" and not self.charger.charging and not any(
+                CHARGING in change[1:] and when - change[0] < 600 for change in self.charger.transitions
+            ):
+                self.fail("announced a charge that never was")
+
     def watch_battery(self, shown: float | None) -> None:
         """A battery being charged does not lose what it had."""
         lately = self.clock.monotonic() - max(self.plugged_at, self.started_at) < 120
@@ -251,7 +293,7 @@ class Life:
         # Only what was right can be lost; the last car's level may still show.
         self.shown_soc = shown if near(shown, self.charger.soc, 3) else 0.0
 
-    shown_soc = started_at = 0.0
+    shown_soc = started_at = stop_to_announce = 0.0
 
     def session_ends(self) -> None:
         seen_cost, self.seen_cost = self.seen_cost, 0.0
@@ -318,6 +360,11 @@ class Life:
         ]
         if shown:
             self.fail("shown while the charger is silent", sorted(shown))
+        asked = [when for when, _path in charger.requests if when > now - 480]
+        # REVE is asked at two addresses, one after the other.
+        polls = [later for earlier, later in pairwise([0.0, *asked]) if later - earlier > 20]
+        if len(polls) > 10:
+            self.fail("a silent charger asked too often", len(polls))
 
     # -- the steps
 
@@ -350,11 +397,13 @@ class Life:
         self.say("unplug", round(self.charger.energy, 2))
         self.charger.unplug()
         self.unplugged_at = self.clock.monotonic()
+        self.one_on = False
         self.new_plug_in()
         self.soc_known = False
 
     def new_plug_in(self) -> None:
         self.shown_soc, self.typed_soc = 0.0, None
+        self.stop_touched = self.clock.monotonic()
         self.stopped_at, self.resumed = None, False
         # What the charger itself forgets with the car.
         self.wanted.pop("one_charge", None)
@@ -400,7 +449,10 @@ class Life:
             self.slow_until = self.clock.monotonic() + SLOW_SETTLE
         if name == "stop" and not value:
             self.resumed = True
+        self.just_set.pop({"current": "charging_current"}.get(name), None)
         if name in ("stop", "one"):
+            self.stop_touched = self.clock.monotonic()
+            self.one_on = name == "one" and bool(value)
             self.wanted.pop("stop_charging", None)
             self.wanted.pop("one_charge", None)
         self.wanted.pop({"current": "charging_current", "schedule": "schedule_1_enabled"}.get(name), None)
@@ -427,6 +479,10 @@ class Life:
         self.watch_writes(by_person=False)
         calls = []
         for name, value in commands:
+            if name in ("charging_current", "limit_energy"):
+                self.just_set[name] = (value, self.clock.monotonic(), False)
+            if name in STOPS:
+                self.stop_touched = self.clock.monotonic()
             calls.append(asyncio.ensure_future(self.world.call(name, value)))
             await asyncio.sleep(0.05)
         answers = await asyncio.gather(*calls)
@@ -439,6 +495,12 @@ class Life:
     def asked(self, name: str, value: Any, refusal: str | None) -> None:
         if name.startswith(("reset_counter", "force_refresh")):
             return
+        if name == "one_charge" and not refusal:
+            self.one_on = bool(value)
+        if self.charger.family == "reve" and name == "stop_charging" and not value and (
+            self.charger.one and not self.one_on
+        ):
+            self.fail("One Charge came back with the release of a Stop")
         if name == "stop_charging" and not value:
             # Even a release whose reply was lost may have reached the charger.
             self.resumed = True
@@ -475,6 +537,11 @@ class Life:
             self.wanted[name] = value
             return
         self.last_store_change = self.clock.monotonic()
+
+    async def do_show_in_hours(self) -> None:
+        """Someone prefers hours in the settings of Last Session Duration."""
+        if self.world.loaded:
+            self.world.show_in("last_session_duration", "h")
 
     async def do_net(self, works: bool) -> None:
         self.charger.tick()
@@ -551,6 +618,20 @@ class Life:
         # Home Assistant did see this charge end, and must keep what it knew.
         self.finish_seen = True
 
+    async def do_until_stop(self) -> None:
+        """Wait for the SOC limit to stop the charge; what follows comes seconds later."""
+        stopped = self.stop_to_announce
+        for _ in range(300):
+            if self.stop_to_announce != stopped or not self.charger.charging:
+                break
+            await self.run(CHUNK)
+
+    async def do_look(self) -> None:
+        """A look at the controls soon after a command, before the next poll."""
+        await self.run(20)
+        if self.world.loaded and self.charger.power and self.charger.net:
+            self.check_controls(self.world.entities())
+
     async def do_mid_poll(self) -> None:
         """Wait until Home Assistant is in the middle of asking the charger."""
         asked = len(self.charger.requests)
@@ -590,6 +671,9 @@ class Life:
         if crash and self.clock.monotonic() - self.plugged_at < SAVED:
             # Home Assistant loses what the car's sensor said at the plug-in.
             self.seen_plug = False
+        if crash:
+            # Values shown since the last save go with it; a first charge entirely.
+            self.sessions_shown.clear()
         self.shown_soc = 0.0
         self.note_trouble("Home Assistant crashes" if crash else "Home Assistant stops")
         await self.world.stop(crash=crash)
@@ -642,6 +726,8 @@ class Life:
         if state is None:
             return
         shown = state.state
+        if state.attributes.get("unit_of_measurement") == "h":
+            shown = (number(shown) or 0.0) * 3600
         if tolerance is not None:
             right = near(shown, truth, tolerance)
         elif isinstance(truth, bool):
@@ -725,6 +811,8 @@ class Life:
     def same(truth: Any, value: Any) -> bool:
         if isinstance(truth, bool):
             return truth == bool(value)
+        if isinstance(truth, str):
+            return truth == value
         return near(value, truth, 0.06)
 
     def check_readings(self, entities: dict) -> None:
@@ -821,6 +909,12 @@ class Life:
     def check_events(self) -> None:
         """Between two undisturbed checks every change of state is announced once."""
         now = self.clock.monotonic()
+        if self.stop_to_announce > self.started_at and not any(
+            name == "soc_limit_reached" and when > self.stop_to_announce - 60
+            for when, name, _data in self.world.events
+        ):
+            self.fail("SOC stop not announced")
+        self.stop_to_announce = 0.0
         mark = (now, len(self.charger.transitions), len(self.world.events))
         before, self.event_mark = self.event_mark, mark
         if before is None or self.trouble > before[0] or self.charger.family == "legacy":

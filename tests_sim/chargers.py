@@ -770,6 +770,10 @@ class Reve(Charger):
             "energyLimitS": int(self.limits["energyLimit"] is not None),
             "timeLimitS": int(self.limits["timeLimit"] is not None),
             "moneyLimitS": int(self.limits["costLimit"] is not None),
+            # Recorded only with every limit off, when all three read 0.
+            "energyLimit": (self.limits["energyLimit"] or 0) / 1000,
+            "timeLimit": self.limits["timeLimit"] or 0,
+            "moneyLimit": self.limits["costLimit"] or 0,
         }
 
     def is_write(self, path: str, data: Any) -> bool:
