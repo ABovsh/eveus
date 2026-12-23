@@ -583,8 +583,14 @@ async def test_a_restart_holds_a_zero_boot_reading_against_the_saved_meters(
     _mock_charger(aioclient_mock, HOST_A, json={**REAL_MAIN, "totalEnergy": 0, "IEM1": 0})
     await _setup(hass, entry)
 
-    assert hass.states.get("sensor.eveus_ev_charger_total_energy").state == "5440.86"
-    assert hass.states.get("sensor.eveus_ev_charger_counter_a_energy").state == "49.16"
+    # Neither the zero nor the stored value, which can be older than recorded.
+    assert hass.states.get("sensor.eveus_ev_charger_total_energy").state == "unavailable"
+    aioclient_mock.clear_requests()
+    _mock_charger(aioclient_mock, HOST_A, json={**REAL_MAIN, "totalEnergy": 5440.9, "IEM1": 49.2})
+    await entry.runtime_data.updater.async_refresh()
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.eveus_ev_charger_total_energy").state == "5440.9"
+    assert hass.states.get("sensor.eveus_ev_charger_counter_a_energy").state == "49.2"
 
 
 async def test_unloading_saves_the_accepted_meters_for_the_next_start(
@@ -647,7 +653,8 @@ async def test_a_stored_cost_older_than_the_last_state_keeps_the_statistics_wind
     mock_restore_cache(hass, [State(entity_id, "411.05", {"last_reset": window})])
     _mock_charger(aioclient_mock, HOST_A, json={**REAL_MAIN, "IEM1_money": 0})
     await _setup(hass, entry)
-    assert hass.states.get(entity_id).attributes["last_reset"] == window
+    # Shown, it would be a dip below the restored cost.
+    assert hass.states.get(entity_id).state == "unavailable"
 
     aioclient_mock.clear_requests()
     _mock_charger(aioclient_mock, HOST_A, json={**REAL_MAIN, "IEM1_money": 411.1})

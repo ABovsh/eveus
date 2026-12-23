@@ -8088,7 +8088,7 @@
         }),
       ),
       'number.eveus_ev_charger_charging_current': tuple(
-        'unknown',
+        '16.0',
         dict({
           'device_class': 'current',
           'friendly_name': 'Eveus EV Charger Charging Current',
@@ -8101,7 +8101,7 @@
         }),
       ),
       'number.eveus_ev_charger_limit_cost': tuple(
-        'unknown',
+        '592.0',
         dict({
           'friendly_name': 'Eveus EV Charger Limit: Cost',
           'icon': 'mdi:cash',
@@ -8113,7 +8113,7 @@
         }),
       ),
       'number.eveus_ev_charger_limit_energy': tuple(
-        'unknown',
+        '56.904',
         dict({
           'device_class': 'energy',
           'friendly_name': 'Eveus EV Charger Limit: Energy',
@@ -8126,7 +8126,7 @@
         }),
       ),
       'number.eveus_ev_charger_limit_time': tuple(
-        'unknown',
+        '378.0',
         dict({
           'device_class': 'duration',
           'friendly_name': 'Eveus EV Charger Limit: Time',
@@ -8139,7 +8139,7 @@
         }),
       ),
       'number.eveus_ev_charger_schedule_1_current_limit': tuple(
-        'unknown',
+        '16.0',
         dict({
           'device_class': 'current',
           'friendly_name': 'Eveus EV Charger Schedule 1 Current limit',
@@ -8152,7 +8152,7 @@
         }),
       ),
       'number.eveus_ev_charger_schedule_1_energy_limit': tuple(
-        'unknown',
+        '76.371',
         dict({
           'device_class': 'energy',
           'friendly_name': 'Eveus EV Charger Schedule 1 Energy limit',
@@ -8165,7 +8165,7 @@
         }),
       ),
       'number.eveus_ev_charger_schedule_2_current_limit': tuple(
-        'unknown',
+        '16.0',
         dict({
           'device_class': 'current',
           'friendly_name': 'Eveus EV Charger Schedule 2 Current limit',
@@ -8178,7 +8178,7 @@
         }),
       ),
       'number.eveus_ev_charger_schedule_2_energy_limit': tuple(
-        'unknown',
+        '0.0',
         dict({
           'device_class': 'energy',
           'friendly_name': 'Eveus EV Charger Schedule 2 Energy limit',
@@ -8191,7 +8191,7 @@
         }),
       ),
       'number.eveus_ev_charger_undervoltage_threshold': tuple(
-        'unknown',
+        '210.0',
         dict({
           'device_class': 'voltage',
           'friendly_name': 'Eveus EV Charger Undervoltage threshold',
@@ -8204,7 +8204,7 @@
         }),
       ),
       'select.eveus_ev_charger_adaptive_mode': tuple(
-        'unknown',
+        'Voltage',
         dict({
           'friendly_name': 'Eveus EV Charger Adaptive Mode',
           'icon': 'mdi:auto-mode',
@@ -8217,7 +8217,7 @@
         }),
       ),
       'select.eveus_ev_charger_minimum_voltage': tuple(
-        'unknown',
+        '200',
         dict({
           'friendly_name': 'Eveus EV Charger Minimum voltage',
           'icon': 'mdi:sine-wave',
@@ -8234,7 +8234,7 @@
         }),
       ),
       'select.eveus_ev_charger_time_zone': tuple(
-        'unknown',
+        '+3',
         dict({
           'friendly_name': 'Eveus EV Charger Time Zone',
           'icon': 'mdi:map-clock-outline',
@@ -8698,7 +8698,7 @@
         }),
       ),
       'switch.eveus_ev_charger_connect_to_ocpp': tuple(
-        'unknown',
+        'off',
         dict({
           'friendly_name': 'Eveus EV Charger Connect to OCPP',
           'icon': 'mdi:cloud-sync',
@@ -8712,119 +8712,119 @@
         }),
       ),
       'switch.eveus_ev_charger_ground_protection': tuple(
-        'unknown',
+        'on',
         dict({
           'friendly_name': 'Eveus EV Charger Ground Protection',
           'icon': 'mdi:shield-check',
         }),
       ),
       'switch.eveus_ev_charger_limit_cost_enabled': tuple(
-        'unknown',
+        'off',
         dict({
           'friendly_name': 'Eveus EV Charger Limit: Cost enabled',
           'icon': 'mdi:cash',
         }),
       ),
       'switch.eveus_ev_charger_limit_disable_all': tuple(
-        'unknown',
+        'off',
         dict({
           'friendly_name': 'Eveus EV Charger Limit: disable all',
           'icon': 'mdi:cancel',
         }),
       ),
       'switch.eveus_ev_charger_limit_energy_enabled': tuple(
-        'unknown',
+        'off',
         dict({
           'friendly_name': 'Eveus EV Charger Limit: Energy enabled',
           'icon': 'mdi:lightning-bolt',
         }),
       ),
       'switch.eveus_ev_charger_limit_time_enabled': tuple(
-        'unknown',
+        'off',
         dict({
           'friendly_name': 'Eveus EV Charger Limit: Time enabled',
           'icon': 'mdi:timer-sand',
         }),
       ),
       'switch.eveus_ev_charger_one_charge': tuple(
-        'unknown',
+        'off',
         dict({
           'friendly_name': 'Eveus EV Charger One Charge',
           'icon': 'mdi:lightning-bolt',
         }),
       ),
       'switch.eveus_ev_charger_schedule_1_current_limit_enabled': tuple(
-        'unknown',
+        'off',
         dict({
           'friendly_name': 'Eveus EV Charger Schedule 1 Current limit enabled',
           'icon': 'mdi:current-ac',
         }),
       ),
       'switch.eveus_ev_charger_schedule_1_enabled': tuple(
-        'unknown',
+        'on',
         dict({
           'friendly_name': 'Eveus EV Charger Schedule 1 Enabled',
           'icon': 'mdi:calendar-clock',
         }),
       ),
       'switch.eveus_ev_charger_schedule_1_energy_limit_enabled': tuple(
-        'unknown',
+        'off',
         dict({
           'friendly_name': 'Eveus EV Charger Schedule 1 Energy limit enabled',
           'icon': 'mdi:lightning-bolt',
         }),
       ),
       'switch.eveus_ev_charger_schedule_2_current_limit_enabled': tuple(
-        'unknown',
+        'off',
         dict({
           'friendly_name': 'Eveus EV Charger Schedule 2 Current limit enabled',
           'icon': 'mdi:current-ac',
         }),
       ),
       'switch.eveus_ev_charger_schedule_2_enabled': tuple(
-        'unknown',
+        'off',
         dict({
           'friendly_name': 'Eveus EV Charger Schedule 2 Enabled',
           'icon': 'mdi:calendar-clock',
         }),
       ),
       'switch.eveus_ev_charger_schedule_2_energy_limit_enabled': tuple(
-        'unknown',
+        'off',
         dict({
           'friendly_name': 'Eveus EV Charger Schedule 2 Energy limit enabled',
           'icon': 'mdi:lightning-bolt',
         }),
       ),
       'switch.eveus_ev_charger_stop_charging': tuple(
-        'unknown',
+        'off',
         dict({
           'friendly_name': 'Eveus EV Charger Stop Charging',
           'icon': 'mdi:ev-station',
         }),
       ),
       'time.eveus_ev_charger_schedule_1_start': tuple(
-        'unknown',
+        '23:00:00',
         dict({
           'friendly_name': 'Eveus EV Charger Schedule 1 Start',
           'icon': 'mdi:clock-start',
         }),
       ),
       'time.eveus_ev_charger_schedule_1_stop': tuple(
-        'unknown',
+        '07:00:00',
         dict({
           'friendly_name': 'Eveus EV Charger Schedule 1 Stop',
           'icon': 'mdi:clock-end',
         }),
       ),
       'time.eveus_ev_charger_schedule_2_start': tuple(
-        'unknown',
+        '09:00:00',
         dict({
           'friendly_name': 'Eveus EV Charger Schedule 2 Start',
           'icon': 'mdi:clock-start',
         }),
       ),
       'time.eveus_ev_charger_schedule_2_stop': tuple(
-        'unknown',
+        '18:00:00',
         dict({
           'friendly_name': 'Eveus EV Charger Schedule 2 Stop',
           'icon': 'mdi:clock-end',
@@ -8885,7 +8885,7 @@
         }),
       ),
       'number.eveus_ev_charger_charging_current': tuple(
-        'unknown',
+        '16.0',
         dict({
           'device_class': 'current',
           'friendly_name': 'Eveus EV Charger Charging Current',
@@ -8898,7 +8898,7 @@
         }),
       ),
       'number.eveus_ev_charger_limit_cost': tuple(
-        'unknown',
+        '592.0',
         dict({
           'friendly_name': 'Eveus EV Charger Limit: Cost',
           'icon': 'mdi:cash',
@@ -8910,7 +8910,7 @@
         }),
       ),
       'number.eveus_ev_charger_limit_energy': tuple(
-        'unknown',
+        '56.904',
         dict({
           'device_class': 'energy',
           'friendly_name': 'Eveus EV Charger Limit: Energy',
@@ -8923,7 +8923,7 @@
         }),
       ),
       'number.eveus_ev_charger_limit_time': tuple(
-        'unknown',
+        '378.0',
         dict({
           'device_class': 'duration',
           'friendly_name': 'Eveus EV Charger Limit: Time',
@@ -8936,7 +8936,7 @@
         }),
       ),
       'number.eveus_ev_charger_schedule_1_current_limit': tuple(
-        'unknown',
+        '16.0',
         dict({
           'device_class': 'current',
           'friendly_name': 'Eveus EV Charger Schedule 1 Current limit',
@@ -8949,7 +8949,7 @@
         }),
       ),
       'number.eveus_ev_charger_schedule_1_energy_limit': tuple(
-        'unknown',
+        '76.371',
         dict({
           'device_class': 'energy',
           'friendly_name': 'Eveus EV Charger Schedule 1 Energy limit',
@@ -8962,7 +8962,7 @@
         }),
       ),
       'number.eveus_ev_charger_schedule_2_current_limit': tuple(
-        'unknown',
+        '16.0',
         dict({
           'device_class': 'current',
           'friendly_name': 'Eveus EV Charger Schedule 2 Current limit',
@@ -8975,7 +8975,7 @@
         }),
       ),
       'number.eveus_ev_charger_schedule_2_energy_limit': tuple(
-        'unknown',
+        '0.0',
         dict({
           'device_class': 'energy',
           'friendly_name': 'Eveus EV Charger Schedule 2 Energy limit',
@@ -8988,7 +8988,7 @@
         }),
       ),
       'number.eveus_ev_charger_undervoltage_threshold': tuple(
-        'unknown',
+        '210.0',
         dict({
           'device_class': 'voltage',
           'friendly_name': 'Eveus EV Charger Undervoltage threshold',
@@ -9001,7 +9001,7 @@
         }),
       ),
       'select.eveus_ev_charger_adaptive_mode': tuple(
-        'unknown',
+        'Voltage',
         dict({
           'friendly_name': 'Eveus EV Charger Adaptive Mode',
           'icon': 'mdi:auto-mode',
@@ -9014,7 +9014,7 @@
         }),
       ),
       'select.eveus_ev_charger_minimum_voltage': tuple(
-        'unknown',
+        '200',
         dict({
           'friendly_name': 'Eveus EV Charger Minimum voltage',
           'icon': 'mdi:sine-wave',
@@ -9031,7 +9031,7 @@
         }),
       ),
       'select.eveus_ev_charger_time_zone': tuple(
-        'unknown',
+        '+3',
         dict({
           'friendly_name': 'Eveus EV Charger Time Zone',
           'icon': 'mdi:map-clock-outline',
@@ -9495,7 +9495,7 @@
         }),
       ),
       'switch.eveus_ev_charger_connect_to_ocpp': tuple(
-        'unknown',
+        'off',
         dict({
           'friendly_name': 'Eveus EV Charger Connect to OCPP',
           'icon': 'mdi:cloud-sync',
@@ -9509,119 +9509,119 @@
         }),
       ),
       'switch.eveus_ev_charger_ground_protection': tuple(
-        'unknown',
+        'on',
         dict({
           'friendly_name': 'Eveus EV Charger Ground Protection',
           'icon': 'mdi:shield-check',
         }),
       ),
       'switch.eveus_ev_charger_limit_cost_enabled': tuple(
-        'unknown',
+        'off',
         dict({
           'friendly_name': 'Eveus EV Charger Limit: Cost enabled',
           'icon': 'mdi:cash',
         }),
       ),
       'switch.eveus_ev_charger_limit_disable_all': tuple(
-        'unknown',
+        'off',
         dict({
           'friendly_name': 'Eveus EV Charger Limit: disable all',
           'icon': 'mdi:cancel',
         }),
       ),
       'switch.eveus_ev_charger_limit_energy_enabled': tuple(
-        'unknown',
+        'off',
         dict({
           'friendly_name': 'Eveus EV Charger Limit: Energy enabled',
           'icon': 'mdi:lightning-bolt',
         }),
       ),
       'switch.eveus_ev_charger_limit_time_enabled': tuple(
-        'unknown',
+        'off',
         dict({
           'friendly_name': 'Eveus EV Charger Limit: Time enabled',
           'icon': 'mdi:timer-sand',
         }),
       ),
       'switch.eveus_ev_charger_one_charge': tuple(
-        'unknown',
+        'off',
         dict({
           'friendly_name': 'Eveus EV Charger One Charge',
           'icon': 'mdi:lightning-bolt',
         }),
       ),
       'switch.eveus_ev_charger_schedule_1_current_limit_enabled': tuple(
-        'unknown',
+        'off',
         dict({
           'friendly_name': 'Eveus EV Charger Schedule 1 Current limit enabled',
           'icon': 'mdi:current-ac',
         }),
       ),
       'switch.eveus_ev_charger_schedule_1_enabled': tuple(
-        'unknown',
+        'on',
         dict({
           'friendly_name': 'Eveus EV Charger Schedule 1 Enabled',
           'icon': 'mdi:calendar-clock',
         }),
       ),
       'switch.eveus_ev_charger_schedule_1_energy_limit_enabled': tuple(
-        'unknown',
+        'off',
         dict({
           'friendly_name': 'Eveus EV Charger Schedule 1 Energy limit enabled',
           'icon': 'mdi:lightning-bolt',
         }),
       ),
       'switch.eveus_ev_charger_schedule_2_current_limit_enabled': tuple(
-        'unknown',
+        'off',
         dict({
           'friendly_name': 'Eveus EV Charger Schedule 2 Current limit enabled',
           'icon': 'mdi:current-ac',
         }),
       ),
       'switch.eveus_ev_charger_schedule_2_enabled': tuple(
-        'unknown',
+        'off',
         dict({
           'friendly_name': 'Eveus EV Charger Schedule 2 Enabled',
           'icon': 'mdi:calendar-clock',
         }),
       ),
       'switch.eveus_ev_charger_schedule_2_energy_limit_enabled': tuple(
-        'unknown',
+        'off',
         dict({
           'friendly_name': 'Eveus EV Charger Schedule 2 Energy limit enabled',
           'icon': 'mdi:lightning-bolt',
         }),
       ),
       'switch.eveus_ev_charger_stop_charging': tuple(
-        'unknown',
+        'off',
         dict({
           'friendly_name': 'Eveus EV Charger Stop Charging',
           'icon': 'mdi:ev-station',
         }),
       ),
       'time.eveus_ev_charger_schedule_1_start': tuple(
-        'unknown',
+        '23:00:00',
         dict({
           'friendly_name': 'Eveus EV Charger Schedule 1 Start',
           'icon': 'mdi:clock-start',
         }),
       ),
       'time.eveus_ev_charger_schedule_1_stop': tuple(
-        'unknown',
+        '07:00:00',
         dict({
           'friendly_name': 'Eveus EV Charger Schedule 1 Stop',
           'icon': 'mdi:clock-end',
         }),
       ),
       'time.eveus_ev_charger_schedule_2_start': tuple(
-        'unknown',
+        '09:00:00',
         dict({
           'friendly_name': 'Eveus EV Charger Schedule 2 Start',
           'icon': 'mdi:clock-start',
         }),
       ),
       'time.eveus_ev_charger_schedule_2_stop': tuple(
-        'unknown',
+        '18:00:00',
         dict({
           'friendly_name': 'Eveus EV Charger Schedule 2 Stop',
           'icon': 'mdi:clock-end',
@@ -9682,7 +9682,7 @@
         }),
       ),
       'number.eveus_ev_charger_charging_current': tuple(
-        'unknown',
+        '16.0',
         dict({
           'device_class': 'current',
           'friendly_name': 'Eveus EV Charger Charging Current',
@@ -9695,7 +9695,7 @@
         }),
       ),
       'number.eveus_ev_charger_limit_cost': tuple(
-        'unknown',
+        '592.0',
         dict({
           'friendly_name': 'Eveus EV Charger Limit: Cost',
           'icon': 'mdi:cash',
@@ -9707,7 +9707,7 @@
         }),
       ),
       'number.eveus_ev_charger_limit_energy': tuple(
-        'unknown',
+        '56.904',
         dict({
           'device_class': 'energy',
           'friendly_name': 'Eveus EV Charger Limit: Energy',
@@ -9720,7 +9720,7 @@
         }),
       ),
       'number.eveus_ev_charger_limit_time': tuple(
-        'unknown',
+        '378.0',
         dict({
           'device_class': 'duration',
           'friendly_name': 'Eveus EV Charger Limit: Time',
@@ -9733,7 +9733,7 @@
         }),
       ),
       'number.eveus_ev_charger_schedule_1_current_limit': tuple(
-        'unknown',
+        '16.0',
         dict({
           'device_class': 'current',
           'friendly_name': 'Eveus EV Charger Schedule 1 Current limit',
@@ -9746,7 +9746,7 @@
         }),
       ),
       'number.eveus_ev_charger_schedule_1_energy_limit': tuple(
-        'unknown',
+        '76.371',
         dict({
           'device_class': 'energy',
           'friendly_name': 'Eveus EV Charger Schedule 1 Energy limit',
@@ -9759,7 +9759,7 @@
         }),
       ),
       'number.eveus_ev_charger_schedule_2_current_limit': tuple(
-        'unknown',
+        '16.0',
         dict({
           'device_class': 'current',
           'friendly_name': 'Eveus EV Charger Schedule 2 Current limit',
@@ -9772,7 +9772,7 @@
         }),
       ),
       'number.eveus_ev_charger_schedule_2_energy_limit': tuple(
-        'unknown',
+        '0.0',
         dict({
           'device_class': 'energy',
           'friendly_name': 'Eveus EV Charger Schedule 2 Energy limit',
@@ -9785,7 +9785,7 @@
         }),
       ),
       'number.eveus_ev_charger_undervoltage_threshold': tuple(
-        'unknown',
+        '210.0',
         dict({
           'device_class': 'voltage',
           'friendly_name': 'Eveus EV Charger Undervoltage threshold',
@@ -9798,7 +9798,7 @@
         }),
       ),
       'select.eveus_ev_charger_adaptive_mode': tuple(
-        'unknown',
+        'Voltage',
         dict({
           'friendly_name': 'Eveus EV Charger Adaptive Mode',
           'icon': 'mdi:auto-mode',
@@ -9811,7 +9811,7 @@
         }),
       ),
       'select.eveus_ev_charger_minimum_voltage': tuple(
-        'unknown',
+        '200',
         dict({
           'friendly_name': 'Eveus EV Charger Minimum voltage',
           'icon': 'mdi:sine-wave',
@@ -9828,7 +9828,7 @@
         }),
       ),
       'select.eveus_ev_charger_time_zone': tuple(
-        'unknown',
+        '+3',
         dict({
           'friendly_name': 'Eveus EV Charger Time Zone',
           'icon': 'mdi:map-clock-outline',
@@ -10292,7 +10292,7 @@
         }),
       ),
       'switch.eveus_ev_charger_connect_to_ocpp': tuple(
-        'unknown',
+        'off',
         dict({
           'friendly_name': 'Eveus EV Charger Connect to OCPP',
           'icon': 'mdi:cloud-sync',
@@ -10306,119 +10306,119 @@
         }),
       ),
       'switch.eveus_ev_charger_ground_protection': tuple(
-        'unknown',
+        'on',
         dict({
           'friendly_name': 'Eveus EV Charger Ground Protection',
           'icon': 'mdi:shield-check',
         }),
       ),
       'switch.eveus_ev_charger_limit_cost_enabled': tuple(
-        'unknown',
+        'off',
         dict({
           'friendly_name': 'Eveus EV Charger Limit: Cost enabled',
           'icon': 'mdi:cash',
         }),
       ),
       'switch.eveus_ev_charger_limit_disable_all': tuple(
-        'unknown',
+        'off',
         dict({
           'friendly_name': 'Eveus EV Charger Limit: disable all',
           'icon': 'mdi:cancel',
         }),
       ),
       'switch.eveus_ev_charger_limit_energy_enabled': tuple(
-        'unknown',
+        'off',
         dict({
           'friendly_name': 'Eveus EV Charger Limit: Energy enabled',
           'icon': 'mdi:lightning-bolt',
         }),
       ),
       'switch.eveus_ev_charger_limit_time_enabled': tuple(
-        'unknown',
+        'off',
         dict({
           'friendly_name': 'Eveus EV Charger Limit: Time enabled',
           'icon': 'mdi:timer-sand',
         }),
       ),
       'switch.eveus_ev_charger_one_charge': tuple(
-        'unknown',
+        'off',
         dict({
           'friendly_name': 'Eveus EV Charger One Charge',
           'icon': 'mdi:lightning-bolt',
         }),
       ),
       'switch.eveus_ev_charger_schedule_1_current_limit_enabled': tuple(
-        'unknown',
+        'off',
         dict({
           'friendly_name': 'Eveus EV Charger Schedule 1 Current limit enabled',
           'icon': 'mdi:current-ac',
         }),
       ),
       'switch.eveus_ev_charger_schedule_1_enabled': tuple(
-        'unknown',
+        'on',
         dict({
           'friendly_name': 'Eveus EV Charger Schedule 1 Enabled',
           'icon': 'mdi:calendar-clock',
         }),
       ),
       'switch.eveus_ev_charger_schedule_1_energy_limit_enabled': tuple(
-        'unknown',
+        'off',
         dict({
           'friendly_name': 'Eveus EV Charger Schedule 1 Energy limit enabled',
           'icon': 'mdi:lightning-bolt',
         }),
       ),
       'switch.eveus_ev_charger_schedule_2_current_limit_enabled': tuple(
-        'unknown',
+        'off',
         dict({
           'friendly_name': 'Eveus EV Charger Schedule 2 Current limit enabled',
           'icon': 'mdi:current-ac',
         }),
       ),
       'switch.eveus_ev_charger_schedule_2_enabled': tuple(
-        'unknown',
+        'off',
         dict({
           'friendly_name': 'Eveus EV Charger Schedule 2 Enabled',
           'icon': 'mdi:calendar-clock',
         }),
       ),
       'switch.eveus_ev_charger_schedule_2_energy_limit_enabled': tuple(
-        'unknown',
+        'off',
         dict({
           'friendly_name': 'Eveus EV Charger Schedule 2 Energy limit enabled',
           'icon': 'mdi:lightning-bolt',
         }),
       ),
       'switch.eveus_ev_charger_stop_charging': tuple(
-        'unknown',
+        'off',
         dict({
           'friendly_name': 'Eveus EV Charger Stop Charging',
           'icon': 'mdi:ev-station',
         }),
       ),
       'time.eveus_ev_charger_schedule_1_start': tuple(
-        'unknown',
+        '23:00:00',
         dict({
           'friendly_name': 'Eveus EV Charger Schedule 1 Start',
           'icon': 'mdi:clock-start',
         }),
       ),
       'time.eveus_ev_charger_schedule_1_stop': tuple(
-        'unknown',
+        '07:00:00',
         dict({
           'friendly_name': 'Eveus EV Charger Schedule 1 Stop',
           'icon': 'mdi:clock-end',
         }),
       ),
       'time.eveus_ev_charger_schedule_2_start': tuple(
-        'unknown',
+        '09:00:00',
         dict({
           'friendly_name': 'Eveus EV Charger Schedule 2 Start',
           'icon': 'mdi:clock-start',
         }),
       ),
       'time.eveus_ev_charger_schedule_2_stop': tuple(
-        'unknown',
+        '18:00:00',
         dict({
           'friendly_name': 'Eveus EV Charger Schedule 2 Stop',
           'icon': 'mdi:clock-end',
