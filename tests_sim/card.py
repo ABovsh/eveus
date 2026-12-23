@@ -23,14 +23,14 @@ SECTIONS = [
     "status", "actions", "advanced_info", "advanced_controls", "basic_info", "current",
     "adaptive", "session", "limits", "schedules", "time", "history", "safety",
 ]
-# Every phone and column width people use, both languages, folded or open.
+# The widths a phone or a dashboard column gives a card, in both languages.
 LAYOUTS = [
-    {"width": width, "language": language, "fold": fold}
-    for width, language, fold in zip(
-        (320, 360, 390, 480, 340, 412), itertools.cycle(("uk", "en")),
-        itertools.cycle((False, False, True)), strict=False,
-    )
+    {"width": width, "language": language, "fold": False}
+    for width, language in itertools.product((396, 344, 360, 480, 320, 376, 412), ("uk", "en"))
 ]
+LAYOUTS += [{**layout, "fold": True} for layout in LAYOUTS]
+# One settled state in this many is shown in every layout.
+EVERY = 6
 NONSENSE = re.compile(r"NaN|undefined|null|Infinity|\[object")
 
 
@@ -120,6 +120,21 @@ def check_cards(
         page.evaluate("window.ready()")
         page.add_script_tag(content=(integration_at(revision) / CARD).read_text(encoding="utf-8"))
 
+        def show(plan: dict[str, Any], frame: dict[str, Any], layout: dict[str, Any], *, fresh: bool):
+            nonlocal shown
+            shown += 1
+            where = (
+                f"{plan['family']} seed {plan.get('seed')} step {frame['step']} "
+                f"{layout['width']} px {layout['language']}"
+            )
+            seen = look(page, frame, layout, fresh=fresh)
+            for problem in problems(seen, frame):
+                report(problem, where)
+            if errors:
+                report(f"script error: {errors[0][:200]}", where)
+                errors.clear()
+            return seen, where
+
         def report(kind: str, where: str) -> None:
             if kind not in found and pictures:
                 folder = Path(pictures)
@@ -131,23 +146,16 @@ def check_cards(
         for number, (plan, result) in enumerate(zip(plans, results, strict=True)):
             layout = LAYOUTS[number % len(LAYOUTS)]
             for index, frame in enumerate(result["frames"]):
-                where = (
-                    f"{plan['family']} seed {plan.get('seed')} step {frame['step']} "
-                    f"{layout['width']} px {layout['language']}"
-                )
-                seen = look(page, frame, layout, fresh=index == 0)
-                shown += 1
-                for problem in problems(seen, frame):
-                    report(problem, where)
-                if errors:
-                    report(f"script error: {errors[0][:200]}", where)
-                    errors.clear()
+                seen, where = show(plan, frame, layout, fresh=index == 0)
             # A card opened now must look like the one that lived through it all.
             again = look(page, frame, layout, fresh=True)
             for old, new in zip(seen["text"].split("\n"), again["text"].split("\n"), strict=False):
                 if old != new:
                     report("a card opened now differs", f"{where}: {old!r}, new {new!r}")
                     break
+            for frame in [frame for frame in result["frames"] if frame["truth"]["settled"]][::EVERY]:
+                for other in LAYOUTS:
+                    show(plan, frame, other, fresh=True)
         browser.close()
     print(f"{len(plans)} lives, {shown} cards, {len(found)} kinds of problems")
     for kind, places in sorted(found.items(), key=lambda item: -len(item[1])):

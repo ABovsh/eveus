@@ -70,6 +70,19 @@ const name = (element) => {
 
 const visible = (element) => element.checkVisibility({opacityProperty: true, visibilityProperty: true});
 
+// The part of a box left after every clipping element around it.
+const clipped = (box, holder, root) => {
+  let {left, right, top, bottom} = box;
+  for (let around = holder; around && around !== root; around = around.parentElement) {
+    const style = getComputedStyle(around);
+    if (style.overflowX === 'visible' || style.display === 'inline') continue;
+    const edge = around.getBoundingClientRect();
+    left = Math.max(left, edge.left); right = Math.min(right, edge.right);
+    top = Math.max(top, edge.top); bottom = Math.min(bottom, edge.bottom);
+  }
+  return {left, right, top, bottom, height: bottom - top};
+};
+
 // Boxes of the texts a person reads, each with the element that holds it.
 const texts = (root) => {
   const found = [];
@@ -98,12 +111,14 @@ const look = () => {
     }
   }
   const overlaps = new Set();
-  for (const [index, one] of words.entries()) {
-    for (const other of words.slice(index + 1)) {
+  const seen = words.map(({holder, box}) => ({holder, box: clipped(box, holder, root)}));
+  for (const [index, one] of seen.entries()) {
+    for (const other of seen.slice(index + 1)) {
+      if (one.holder === other.holder) continue;
       const wide = Math.min(one.box.right, other.box.right) - Math.max(one.box.left, other.box.left);
       const high = Math.min(one.box.bottom, other.box.bottom) - Math.max(one.box.top, other.box.top);
       // Line boxes are taller than their letters, so a small vertical touch is no overlap.
-      if (wide > 2 && high > 0.4 * Math.min(one.box.height, other.box.height)) {
+      if (wide > 2 && high > 0 && high > 0.4 * Math.min(one.box.height, other.box.height)) {
         overlaps.add(`${name(one.holder)} and ${name(other.holder)}`);
       }
     }
