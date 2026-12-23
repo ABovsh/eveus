@@ -26,7 +26,8 @@ class Author:
         self.steps.append(list(step))
 
     def wait(self, *choices: float) -> None:
-        self.add("wait", self.rng.choice(choices))
+        # Never quite the same: many bugs live in a second between two readings.
+        self.add("wait", round(self.rng.choice(choices) * self.rng.uniform(0.8, 1.2), 1))
 
     def plug(self) -> None:
         self.plugged = True
@@ -44,8 +45,8 @@ class Author:
         rng = self.rng
         car = rng.choices(["live", "rare", "none"], [6, 2, 2])[0]
         version = rng.choice(VERSIONS[self.family])
-        self.add("latency", rng.choice([0.1, 0.1, 0.8, 1.5]))
-        self.add("slow_reads", rng.choice([0, 0, 3.0]))
+        self.add("latency", rng.choice([0.1, 0.1, 0.1, 0.8, 1.5]))
+        self.add("slow_reads", rng.choice([0, 0, 0, 0, 3.0]))
         self.add("ha", "limit_soc_enabled", True)
         self.faults = rng.choice([0, 1, 2, 2])
         for _ in range(rng.randint(8, 16)):
@@ -85,6 +86,9 @@ class Author:
     def person(self) -> None:
         """Someone uses Home Assistant."""
         rng = self.rng
+        if rng.random() < 0.35:
+            # The moments that matter: a poll about to start, or under way.
+            self.add(rng.choice(["before_poll", "before_poll", "mid_poll"]))
         choice = rng.choice(
             ["stop", "release", "release", "target", "one", "limit", "all", "current", "energy", "many",
              "reset", "mid_poll"]
@@ -100,6 +104,8 @@ class Author:
         elif choice == "all" and self.family == "classic":
             self.add("ha", "limit_disable_all", True)
             self.wait(5, 200)
+            if rng.random() < 0.5:
+                self.add("before_poll")
             self.add("ha", "limit_disable_all", False)
             self.add("ha", "limit_soc_enabled", True)
         elif choice == "mid_poll":

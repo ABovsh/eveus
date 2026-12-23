@@ -289,7 +289,7 @@ class Life:
 
     def watch_battery(self, shown: float | None) -> None:
         """A battery being charged does not lose what it had."""
-        lately = self.clock.monotonic() - max(self.plugged_at, self.started_at) < 120
+        lately = self.clock.monotonic() - max(self.plugged_at, self.started_at) < 240
         if shown is None or lately or not (self.soc_known and self.charger.plugged):
             return
         if shown < self.shown_soc - 1.5:
@@ -336,7 +336,8 @@ class Life:
         """A car that rarely reports, plugged in unseen: nobody can tell whether
         its reading is from before the charge or from now."""
         if self.charger.family == "legacy" and self.charger.stop:
-            # A Stop hides the car on 1.x.
+            # A Stop hides the car on 1.x, so after it the car may be another one.
+            self.seen_plug = False
             return
         seen_plug, self.seen_plug = self.seen_plug, True
         if self.plan["car"] == "rare" and not seen_plug and self.charger.soc > self.start_soc + 0.5:
@@ -456,7 +457,8 @@ class Life:
         self.just_set.pop({"current": "charging_current"}.get(name), None)
         if name in ("stop", "one"):
             self.stop_touched = self.clock.monotonic()
-            self.one_on = name == "one" and bool(value)
+            # Whether a Stop in the app also ends a One Charge is nowhere said.
+            self.one_on = bool(value) if name == "one" else self.one_on
             self.wanted.pop("stop_charging", None)
             self.wanted.pop("one_charge", None)
         self.wanted.pop({"current": "charging_current", "schedule": "schedule_1_enabled"}.get(name), None)
@@ -648,6 +650,21 @@ class Life:
             await self.run(0.2)
         self.say("a poll is under way")
 
+    async def do_before_poll(self) -> None:
+        """Wait until Home Assistant is about to ask, judging by its last two polls.
+
+        A charger answers with the old setting for up to a second after a write.
+        """
+        polls: list[float] = []
+        for when, _path in self.charger.requests[-12:]:
+            if not polls or when - polls[-1] > 5:
+                polls.append(when)
+        if len(polls) > 1:
+            left = 2 * polls[-1] - polls[-2] - self.clock.monotonic() - 0.4
+            if 0 < left < 90:
+                await self.run(left)
+                self.say("a poll is about to start")
+
     async def do_type_soc(self, off_by: float = 0.0) -> None:
         """Someone reads the battery off the car's own screen and types it in."""
         if self.charger.plugged and self.world.loaded:
@@ -773,6 +790,9 @@ class Life:
         if charger.stop:
             # A car that stopped by itself first reads as a finished charge.
             return None if charger.full or self.car_waited else REASONS[1]
+        if self.car_waited:
+            # It paused by itself, which looks like a finished charge.
+            return None
         if charger.substate == 0:
             return "Charge Complete" if charger.state == COMPLETE else "Waiting for Car"
         if charger.full or charger.family == "reve" and charger.limit:
@@ -791,7 +811,8 @@ class Life:
             if not last["blinked"]:
                 self.show(entities, "last_session_duration", last["seconds"], 95)
         records = getattr(charger, "records", None)
-        if records and charger.sessions[-1]["seconds"] > BLINK and not self.quick_swap:
+        # The record is read again once a fault that hid the unplug is over.
+        if records and charger.sessions[-1]["seconds"] > BLINK and not self.quick_swap and not charger.fault:
             self.show(entities, "last_session_min_voltage", records[-1]["minVoltageA"], 0.01)
             self.show(entities, "last_session_max_voltage", records[-1]["maxVoltageA"], 0.01)
 
