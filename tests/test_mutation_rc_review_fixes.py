@@ -238,6 +238,7 @@ def test_a_window_restart_reports_a_change_when_last_reset_moves(
         sensor_definitions.OptimizedEveusSensor, "_update_native_value", lambda self: base_changed
     )
     monkeypatch.setattr(sensor_definitions.dt_util, "utcnow", lambda: now)
+    sensor._updater.meter_reset_at = lambda key: None
     sensor._note_meter_clock = lambda clock, at: True
     sensor._attr_native_value = 5.0
     sensor._attr_last_reset = now if same_instant else datetime(2026, 11, 1, tzinfo=timezone.utc)

@@ -491,14 +491,23 @@ class MonetaryCostSensor(OptimizedEveusSensor):
                 self._attr_last_reset is None
                 or self._clock_restarted
                 or (self._prev_cost_value is not None and value < self._prev_cost_value)
+                or (self._prev_cost_value is None and self._unseen_meter_reset() is not None)
             )
             self._clock_restarted = False
             if window_restart:
-                now = dt_util.utcnow()
-                changed = changed or self._attr_last_reset != now
-                self._attr_last_reset = now
+                opened = self._unseen_meter_reset() or dt_util.utcnow()
+                changed = changed or self._attr_last_reset != opened
+                self._attr_last_reset = opened
             self._prev_cost_value = value
         return changed
+
+    def _unseen_meter_reset(self) -> datetime | None:
+        """The counter's last reset, when it came after this window opened."""
+        known = getattr(self._updater, "meter_reset_at", None)
+        resets = [at for key in self._firmware_source_keys if known and (at := known(key))]
+        at = max(resets, default=None)
+        opened = self._attr_last_reset
+        return at if at is not None and (opened is None or at > opened) else None
 
     @property
     def extra_restore_state_data(self) -> _CostWindowData:
@@ -553,6 +562,12 @@ class MonetaryCostSensor(OptimizedEveusSensor):
             and -MAX_COST_VALUE <= value <= MAX_COST_VALUE
         ):
             self._prev_cost_value = float(value)
+        # A crash loses the window opened by a reset in the last quarter hour,
+        # but the charger's meters keep its moment. Reopen that very window: any
+        # other moment adds what the counter holds to the statistics once more.
+        reset_at = self._unseen_meter_reset()
+        if reset_at is not None:
+            self._attr_last_reset, self._prev_cost_value = reset_at, None
 
 
 def create_sensor(

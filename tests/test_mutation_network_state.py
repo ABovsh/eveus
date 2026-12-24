@@ -262,6 +262,9 @@ def test_schedule_on_reads_the_other_schedules_as_last_read(schedules, expected)
 # ---------------------------------------------------------------------------
 
 
+_RESET = {"reset_at": {"totalEnergy": "2026-12-24T10:00:00+00:00"}}
+
+
 def _meter_updater(saved: dict, *, fail: bool = False) -> tuple[EveusUpdater, Mock]:
     updater = _plain()
     store = Mock(async_save=AsyncMock(side_effect=OSError("disk") if fail else None))
@@ -274,14 +277,14 @@ async def test_without_a_store_a_reset_is_not_written():
     updater = _plain()
     updater._meter_store = None
 
-    assert await updater._persist_meter_reset({"totalEnergy": 1.0}) is False
+    assert await updater._persist_meter_reset({"totalEnergy": 1.0} | _RESET) is False
 
 
 async def test_a_reset_is_not_written_while_shutting_down():
     updater, store = _meter_updater({"totalEnergy": 10.0})
     updater._shutting_down = True
 
-    assert await updater._persist_meter_reset({"totalEnergy": 1.0}) is False
+    assert await updater._persist_meter_reset({"totalEnergy": 1.0} | _RESET) is False
     store.async_save.assert_not_called()
 
 
@@ -294,7 +297,7 @@ async def test_a_meter_that_did_not_drop_is_not_a_reset():
 
 async def test_a_dropped_meter_is_written_and_becomes_the_saved_reading():
     updater, store = _meter_updater({"totalEnergy": 10.0})
-    baseline = {"totalEnergy": 1.0}
+    baseline = {"totalEnergy": 1.0} | _RESET
 
     assert await updater._persist_meter_reset(baseline) is True
 
@@ -305,7 +308,7 @@ async def test_a_dropped_meter_is_written_and_becomes_the_saved_reading():
 async def test_a_reset_that_could_not_be_written_is_reported_and_not_remembered():
     updater, _ = _meter_updater({"totalEnergy": 10.0}, fail=True)
 
-    assert await updater._persist_meter_reset({"totalEnergy": 1.0}) is False
+    assert await updater._persist_meter_reset({"totalEnergy": 1.0} | _RESET) is False
     assert updater._meter_saved == {"totalEnergy": 10.0}
 
 

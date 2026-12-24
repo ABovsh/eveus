@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### 🐛 Fixed
+
+- **REVE: the SOC limit could let a car charge past Target SOC after a power cut.** It took a stop in the first minutes after the plug-in, then a power cut and a Home Assistant restart within a few minutes.
+- **Counter A and B cost since a reset could be added to the long-term statistics twice.** It took a Home Assistant crash within a quarter of an hour of the reset being seen.
+
 ## 4.35.0 - 2026-12-23
 
 ### 🔧 Changed

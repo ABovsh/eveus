@@ -503,6 +503,23 @@ def test_c1_the_session_clock_must_keep_up_with_the_gap(_wall, gap, advance, fel
     assert ctrl._clock_fell_behind(600.0 + advance) is fell_behind
 
 
+@pytest.mark.parametrize(
+    ("gap", "advance", "fell_behind"),
+    [
+        (60, 0, False),
+        (61, 0, True),
+        (1000, 920, False),  # 1000 s less 30 s and 5 % of the gap
+        (1000, 919, True),
+    ],
+)
+def test_c1_after_a_restart_a_short_gap_already_tells(_wall, gap, advance, fell_behind):
+    """The stored clock is that of the Stop, so the counters alone can miss a new session."""
+    ctrl = _clock_ctrl(_wall)
+    ctrl._session_time_monotonic = None  # as restored from storage
+    _wall[0] += gap
+    assert ctrl._clock_fell_behind(600.0 + advance) is fell_behind
+
+
 def test_c1_only_the_clock_advance_counts_not_its_reading(_wall):
     ctrl = _clock_ctrl(_wall, pending=5000.0)
     _wall[0] += 3000

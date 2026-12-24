@@ -76,6 +76,7 @@ from .meter_guard import (
     METER_SAVE_INTERVAL_SECONDS,
     METER_STORE_VERSION,
     MeterGuard,
+    RESET_AT,
     meter_store_key,
 )
 from .snapshot import EveusSnapshot
@@ -504,10 +505,10 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         self._meter_guard = MeterGuard()
         # Where its last accepted readings are kept, and what was last saved.
         self._meter_store: Store | None = None
-        self._meter_saved: dict[str, float] = {}
+        self._meter_saved: dict[str, Any] = {}
         # A reset being written right now: the shutdown flush saves it, not
         # the guard's older count, which would land on disk after it.
-        self._meter_reset_saving: dict[str, float] | None = None
+        self._meter_reset_saving: dict[str, Any] | None = None
         self._meter_saved_at: float | None = None
         self._reve = ReveApi(self)
         self._reve.on_limit_values_changed = self._save_reve_limits
@@ -676,12 +677,16 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
             _LOGGER.debug("Could not load the meter readings: %s", type(err).__name__)
             return
         self._meter_guard.seed(saved)
-        self._meter_saved = self._meter_guard.baseline()
+        self._meter_saved = self._meter_guard.record()
 
     @property
     def stored_meters(self) -> frozenset[str]:
         """The meters shown from storage: the charger's own reading is not in."""
         return self._meter_guard.stored
+
+    def meter_reset_at(self, key: str) -> datetime | None:
+        """When the meter was last reset, also when that was before a restart."""
+        return self._meter_guard.reset_at(key)
 
     async def async_load_reve_limits(self) -> None:
         """Take the REVE limit values kept by a previous run, before the first
@@ -767,30 +772,28 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
             self._limits_save_pending = False
         return True
 
-    async def _persist_meter_reset(self, baseline: dict[str, float]) -> bool:
+    async def _persist_meter_reset(self, record: dict[str, Any]) -> bool:
         """Write an accepted reset to storage now, before this poll publishes it.
 
-        A meter lower than its saved reading is a reset (from Home Assistant
-        or confirmed over three polls). Left to the quarter-hour throttle, an
-        abrupt restart would seed the guard with the pre-reset reading and hold
-        the fresh zero against it, resurrecting the old count for the
-        statistics. Resets are rare, so this costs a write per reset.
+        Left to the quarter-hour throttle, an abrupt restart would seed the
+        guard with the pre-reset reading and hold the fresh zero against it,
+        resurrecting the old count for the statistics, and would forget the
+        moment of the reset. Resets are rare, so this costs a write per reset.
         """
         store = self._meter_store
         if store is None or self._shutting_down:
             return False
-        saved = self._meter_saved
-        if not any(key in saved and value < saved[key] for key, value in baseline.items()):
+        if record.get(RESET_AT) == self._meter_saved.get(RESET_AT):
             return False
-        self._meter_reset_saving = baseline
+        self._meter_reset_saving = record
         try:
-            await store.async_save(baseline)
+            await store.async_save(record)
         except Exception as err:  # noqa: BLE001 - a poll must not fail on storage
             _LOGGER.debug("Could not save the meter readings: %s", type(err).__name__)
             return False
         finally:
             self._meter_reset_saving = None
-        self._meter_saved, self._meter_saved_at = baseline, time.monotonic()
+        self._meter_saved, self._meter_saved_at = record, time.monotonic()
         return True
 
     def _save_meter_baseline(self) -> None:
@@ -798,10 +801,10 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         after ``METER_SAVE_INTERVAL_SECONDS``, so a charge writes a file every
         quarter hour, not a row's worth every poll."""
         store = self._meter_store
-        baseline = self._meter_guard.baseline()
+        record = self._meter_guard.record()
         # Once unloading, only _flush_meter_baseline writes: a delayed save
         # from a poll still finishing could land after the entry was removed.
-        if store is None or self._shutting_down or baseline == self._meter_saved:
+        if store is None or self._shutting_down or record == self._meter_saved:
             return
         now = time.monotonic()
         if (
@@ -809,8 +812,8 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
             and now - self._meter_saved_at < METER_SAVE_INTERVAL_SECONDS
         ):
             return
-        self._meter_saved, self._meter_saved_at = baseline, now
-        store.async_delay_save(lambda: baseline, 1)
+        self._meter_saved, self._meter_saved_at = record, now
+        store.async_delay_save(lambda: record, 1)
 
     async def async_save_meters_at_stop(self, _event: Event) -> None:
         """Write the accepted readings: Home Assistant stops without unloading."""
@@ -824,15 +827,15 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         replaces that pending save and finishes before the removal runs.
         """
         store = self._meter_store
-        baseline = self._meter_reset_saving or self._meter_guard.baseline()
-        if store is None or not baseline:
+        record = self._meter_reset_saving or self._meter_guard.record()
+        if store is None or not record:
             return
         try:
-            await store.async_save(baseline)
+            await store.async_save(record)
         except Exception as err:  # noqa: BLE001 - unloading must not fail on storage
             _LOGGER.debug("Could not save the meter readings: %s", type(err).__name__)
             return
-        self._meter_saved, self._meter_saved_at = baseline, time.monotonic()
+        self._meter_saved, self._meter_saved_at = record, time.monotonic()
 
     def reve_restore_manual_mode(self, on_for: float | None = None) -> None:
         """Migrate a previous entity restore value to the config entry store."""
@@ -2355,7 +2358,7 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
                             new_data[key] = self.data[key]
                         else:
                             new_data.pop(key, None)
-            reset_saved = await self._persist_meter_reset(meters.baseline())
+            reset_saved = await self._persist_meter_reset(meters.record())
             # A reset already on disk is kept in the guard too, or the
             # shutdown save would write the old count back over it.
             if self._poll_stopping and not reset_saved:

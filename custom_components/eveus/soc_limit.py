@@ -45,6 +45,12 @@ _SESSION_RESET_EPS_KWH = 0.5
 _CLOCK_CHECK_GAP_S = 300.0
 _CLOCK_SLACK_S = 120.0
 _CLOCK_SLACK_RATIO = 0.05
+# After a restart the counters are compared with those of the Stop, not of the
+# last poll: a charge stopped in its first minute leaves a clock so low that a
+# power cut's new session is past it at the first poll. Polls missed one by one
+# need no patience here, so a much shorter gap already tells.
+_RESTORED_CHECK_GAP_S = 60.0
+_RESTORED_SLACK_S = 30.0
 # After an accepted "Disable limits" write the charger can answer with the old
 # flag for a moment, as it does with other settings. As long as the switch
 # itself waits out such a reading (``_reconcile_with_device``).
@@ -53,11 +59,12 @@ MASTER_SETTLE_SECONDS: Final = 16.0
 
 def session_clock_fell_behind(
     clock: float | None, previous: float | None, elapsed: float,
+    *, gap: float = _CLOCK_CHECK_GAP_S, slack: float = _CLOCK_SLACK_S,
 ) -> bool:
     """Whether a measured REVE session clock fell behind across a polling gap."""
-    if clock is None or previous is None or elapsed <= _CLOCK_CHECK_GAP_S:
+    if clock is None or previous is None or elapsed <= gap:
         return False
-    slack = _CLOCK_SLACK_S + _CLOCK_SLACK_RATIO * elapsed
+    slack += _CLOCK_SLACK_RATIO * elapsed
     return clock - previous < elapsed - slack
 
 
@@ -534,7 +541,10 @@ class SocLimitController:
         if self._session_time_monotonic is not None:
             elapsed = time.monotonic() - self._session_time_monotonic
         elif self._session_time_at is not None:
-            elapsed = _wall_clock() - self._session_time_at
+            return session_clock_fell_behind(
+                session_time, self._pending_session_time, _wall_clock() - self._session_time_at,
+                gap=_RESTORED_CHECK_GAP_S, slack=_RESTORED_SLACK_S,
+            )
         else:
             return False
         return session_clock_fell_behind(session_time, self._pending_session_time, elapsed)
