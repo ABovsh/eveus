@@ -296,6 +296,8 @@ CONF_INITIAL_SOC: Final[str] = "initial_soc"
 CONF_TARGET_SOC: Final[str] = "target_soc"
 CONF_BATTERY_CAPACITY: Final[str] = "battery_capacity"
 CONF_SOC_CORRECTION: Final[str] = "soc_correction"
+# The live SOC inputs, kept in the entry on every change (never by a flow).
+CONF_SOC_SAVED: Final[str] = "soc_saved"
 
 # Optional entity_id of an external car SOC sensor. When set, Initial SOC is
 # seeded from it once per plug-in cycle; everything downstream keeps using the

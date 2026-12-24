@@ -421,13 +421,15 @@ def test_a_restored_soc_input_repairs_a_stale_config_entry(monkeypatch) -> None:
 
     _run_added_to_hass(n_cap, 90, monkeypatch)
 
-    assert updater.config_entry.data == {"battery_capacity": 90, "initial_soc": 76}
+    assert updater.config_entry.data == {
+        "battery_capacity": 90, "initial_soc": 76, "soc_saved": {"battery_capacity": 90},
+    }
 
 
 def test_a_soc_input_that_already_matches_writes_no_config_entry(monkeypatch) -> None:
     """No churn: an unchanged value must not rewrite the entry on every restart."""
     updater = _updater()
-    updater.config_entry.data = {"battery_capacity": 50}
+    updater.config_entry.data = {"battery_capacity": 50, "soc_saved": {"battery_capacity": 50}}
     calc = CachedSOCCalculator()
     n_cap = EveusBatteryCapacityNumber(updater, calc, seed=50, device_number=1)
     hass = _EntryHass()

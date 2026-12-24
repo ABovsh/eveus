@@ -17,7 +17,7 @@ from datetime import datetime
 from itertools import pairwise
 from typing import Any
 
-from .chargers import BLINK, CHARGING, COMPLETE, CONNECTED, ERROR, FAMILIES, PAUSED, STANDBY, Charger
+from .chargers import BLINK, CHARGING, COMPLETE, CONNECTED, ERROR, FAMILIES, PAUSED, STANDBY, Charger, in_window
 from .world import CAR_SENSOR, HOST, Clock, World, run_world
 
 # A charger that has been well for this long must be shown exactly as it is.
@@ -26,6 +26,8 @@ SETTLE = 330.0
 SLOW_SETTLE = 700.0
 # Home Assistant writes its restore data every 15 minutes; a crash loses the rest.
 SAVED = 960.0
+# What a person sets here is on disk a moment later, so a crash does not lose it.
+WRITTEN = 5.0
 # The shortest time between its stop and its next start.
 RESTART = 15.0
 # Seconds of processor time that a few virtual ones may take.
@@ -914,8 +916,8 @@ class Life:
             return
         self.observe()
         self.note_blind_swap()
-        if crash and self.clock.monotonic() - self.last_store_change < SAVED:
-            await self.run(SAVED)
+        if crash and self.clock.monotonic() - self.last_store_change < WRITTEN:
+            await self.run(WRITTEN)
         if self.clock.monotonic() - self.last_reset < (90 if crash else 10):
             # A reset not yet seen is hidden once the counter has passed its old reading.
             self.lost_energy += 6.0
@@ -967,6 +969,13 @@ class Life:
 
     slow_until = 0.0
 
+    def new_tariff(self, seconds: float) -> bool:
+        """Whether the price changed by the clock within these last seconds."""
+        window, minute = self.charger.night_rate, self.charger.minute
+        return bool(window) and in_window(minute, *window[:2]) != in_window(
+            (minute - seconds / 60) % 1440, *window[:2]
+        )
+
     async def do_check(self) -> None:
         if self.world.loaded and self.charger.zero_meters:
             await self.run(400)
@@ -978,7 +987,7 @@ class Life:
         await self.run(130)
         for _ in range(5):
             changes = self.charger.transitions
-            if changes and self.clock.monotonic() - changes[-1][0] < 130:
+            if changes and self.clock.monotonic() - changes[-1][0] < 130 or self.new_tariff(130):
                 await self.run(130)
         if not self.settled():
             return

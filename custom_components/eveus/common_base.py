@@ -16,6 +16,7 @@ from homeassistant.util import slugify
 
 from .const import (
     AVAILABILITY_GRACE_PERIOD,
+    CONF_SOC_SAVED,
     CONTROL_GRACE_PERIOD,
     ERROR_LOG_RATE_LIMIT,
     OPTIMISTIC_CONTROL_TTL,
@@ -46,6 +47,28 @@ def _preserve_finalized_metadata(old: dict, new: dict) -> dict:
     if "serial_number" not in merged and old.get("serial_number"):
         merged["serial_number"] = old["serial_number"]
     return merged
+
+
+def saved_soc_inputs(entry: Any) -> dict[str, Any]:
+    """The local SOC settings the config entry keeps, saved on every change."""
+    saved = (getattr(entry, "data", None) or {}).get(CONF_SOC_SAVED)
+    return dict(saved) if isinstance(saved, dict) else {}
+
+
+def save_soc_inputs(hass: Any, entry: Any, record: dict[str, Any], **data: Any) -> None:
+    """Keep ``record`` in the config entry, which is on disk a second later.
+
+    Home Assistant writes restore data every 15 minutes: after a crash a
+    setting changed since would be back at its old value.
+    """
+    # getattr-guarded: a real HomeAssistant always has this, but the hass
+    # doubles these entities are built with in tests do not all carry it.
+    config_entries = getattr(hass, "config_entries", None)
+    if config_entries is None:
+        return
+    config_entries.async_update_entry(
+        entry, data={**entry.data, **data, CONF_SOC_SAVED: {**saved_soc_inputs(entry), **record}}
+    )
 
 
 class BaseEveusEntity(CoordinatorEntity["EveusUpdater"], RestoreEntity):
