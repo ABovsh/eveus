@@ -85,10 +85,15 @@ def compare(
 
     ``results`` are the same lives on this code, when they were run already.
     """
-    declared = {name for entry in intended(release) for name in entry["entities"]}
+    entries = intended(release)
+    declared = {name for entry in entries for name in entry.get("entities", ())}
+    # Looked through by hand, whole: "family seed". Every other life stays strict.
+    reviewed = {life for entry in entries for life in entry.get("lives", ())}
     found: dict[str, list[dict[str, Any]]] = defaultdict(list)
     pairs = zip(plans, run_lives(plans, release), results or run_lives(plans), strict=True)
     for plan, old, new in pairs:
+        if f"{plan['family']} {plan.get('seed')}" in reviewed:
+            continue
         if kinds(old) - kinds(new):
             continue  # The release breaks a rule here that this code keeps: a fix, not a change.
         old, new = without(old, declared), without(new, declared)
@@ -111,5 +116,6 @@ def describe(found: dict[str, list[dict[str, Any]]]) -> str:
     for name, cases in sorted(found.items(), key=lambda item: -len(item[1])):
         pairs = Counter((str(case["old"]), str(case["new"])) for case in cases)
         shown = ", ".join(f"{old} → {new} (×{count})" for (old, new), count in pairs.most_common(3))
-        lines.append(f"{name}: {len(cases)} lives, {shown}")
+        seeds = sorted({f"{case['plan']['family']} {case['plan'].get('seed')}" for case in cases})
+        lines.append(f"{name}: {len(cases)} lives, {shown} [{', '.join(seeds[:8])}]")
     return "\n".join(lines)

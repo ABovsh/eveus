@@ -30,6 +30,7 @@ from homeassistant.const import (
 
 from . import EveusConfigEntry
 from .const import (
+    DEVICE_STATE_ERROR,
     CONF_FIRMWARE_FAMILY,
     EVEUS_FIRMWARE_ONLY_ENTITIES,
     MODEL_MAX_CURRENT,
@@ -852,6 +853,8 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         # energy still misses what came after that note.
         self._carried_from_total: float | None = None
         self._session_start = SessionStart()
+        # No car was connected when the charger last told.
+        self._car_was_out = False
         # The config entry already knows the session that is running.
         self._cycle_saved = False
         # When this plug-in was last seen with nothing delivered yet.
@@ -971,7 +974,9 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         # Set before _apply_value publishes the value and its restore data.
         # While no car is connected the value is only the fallback: the car
         # sensor is still read when the next plug-in starts a session.
-        if not self._car_unplugged():
+        # Error hides the plug: what was seen before it counts.
+        in_error = self._updater.snapshot.known_state == DEVICE_STATE_ERROR
+        if not (self._car_unplugged() or in_error and self._car_was_out):
             self._session_seeded = True
         # The value is the user's from here on: a charger restart seen next must
         # not add energy counted before it. A poll of a session that is still
@@ -1003,6 +1008,7 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         if state is None:
             return
         if self._car_unplugged():
+            self._car_was_out = True
             # Car unplugged: the next plug-in is a new session and seeds again.
             # Pause, manual stop, Charge Complete and a
             # recovered fault all leave that counter running, so re-anchoring
@@ -1023,6 +1029,7 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
             # poll that measures it.
             return
         if state in CONNECTED_STATES:
+            self._car_was_out = False
             if self._cycle_session_energy is None:
                 self._cycle_saved = False
             self._note_session_clock(self._updater.snapshot.session_time_s)

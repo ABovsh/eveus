@@ -37,7 +37,7 @@ from .charge_reason import (
 from .reve import FAMILY_CLASSIC, FAMILY_REVE
 from .session_start import SessionStart
 from .soc_limit import session_clock_fell_behind, stored_nonnegative_number
-from .common_base import EveusSensorBase
+from .common_base import EveusSensorBase, save_soc_inputs, saved_soc_inputs
 from .const import (
     MAX_COST_VALUE,
     poll_failure_signal,
@@ -67,6 +67,8 @@ from .utils import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+# Key of the Session Cost window among the values the config entry keeps.
+_COST_WINDOW: Final = "session_cost_window"
 _MAX_ERROR_LOG_KEYS = 64
 # WiFi Signal's band, shared with Connection Quality's wifi_rssi attribute.
 WIFI_RSSI_DEADBAND: Final[int] = 5
@@ -478,6 +480,9 @@ class MonetaryCostSensor(OptimizedEveusSensor):
         super().__init__(updater, spec, device_number)
         self._prev_cost_value: Optional[float] = None  # pragma: no mutate - unreachable: first _update_native_value always short-circuits on `_attr_last_reset is None` before reading this default
         self._attr_last_reset = None
+        # The Session Cost window the config entry holds: its start, and whether
+        # the lifetime meter was known.
+        self._window_saved: tuple[datetime | None, bool] | None = None
         # The cost shown from the updater's stored meters, until another is.
         self._stored_cost: Optional[float] = None  # pragma: no mutate - only compared with a cost, which no non-number equals
 
@@ -521,7 +526,38 @@ class MonetaryCostSensor(OptimizedEveusSensor):
                     # back, must not announce it a second time.
                     self._session_start.forget()
             self._prev_cost_value = value
+            if self._spec.key == "session_cost":
+                self._save_window()
         return changed
+
+    def _save_window(self) -> None:
+        """Keep a new Session Cost window at once, one write per session.
+
+        Restore data is up to 15 minutes old after a crash. The session would
+        then be found a second time, and its whole cost added to the long-term
+        statistics once more.
+        """
+        entry = getattr(self._updater, "config_entry", None)
+        window = (self._attr_last_reset, self._session_start.total is not None)
+        if self.hass is None or entry is None or self._attr_last_reset is None or window == self._window_saved:
+            return
+        self._window_saved = window
+        record = {**self.extra_restore_state_data.as_dict(), "value": None}
+        save_soc_inputs(self.hass, entry, {_COST_WINDOW: record})
+
+    def _newer_window(self) -> dict[str, Any] | None:
+        """The window from the config entry, when restore data has missed it."""
+        saved = saved_soc_inputs(getattr(self._updater, "config_entry", None)).get(_COST_WINDOW)
+        opened = saved.get("last_reset") if isinstance(saved, dict) else None
+        at = dt_util.parse_datetime(opened) if isinstance(opened, str) else None
+        if at is None or at.tzinfo is None:
+            return None
+        known = self._attr_last_reset
+        self._window_saved = (at, saved.get("session_start") is not None)
+        if known is not None and at <= known:
+            return None
+        self._attr_last_reset, self._prev_cost_value = at, None
+        return saved
 
     def _unseen_meter_reset(self) -> datetime | None:
         """The counter's last reset, when it came after this window opened."""
@@ -569,6 +605,8 @@ class MonetaryCostSensor(OptimizedEveusSensor):
             parsed = dt_util.parse_datetime(data["last_reset"])
             if isinstance(parsed, datetime):
                 self._attr_last_reset = parsed
+        if self._spec.key == "session_cost":
+            data = self._newer_window() or data
         clock = data.get("session_time")
         if (
             self._spec.key == "session_cost"

@@ -1043,6 +1043,8 @@ class ManualMode:
 
     def __init__(self) -> None:
         self._started_at: float | None = None
+        # The session clock then: a lower one belongs to another plug-in.
+        self._started_clock: float | None = None
         self._restore_age_pending = False
         self._gap_age_pending = False
         self._session_time: float | None = None
@@ -1087,9 +1089,14 @@ class ManualMode:
         """When the latch became active, as a Unix time for restore."""
         return self._started_at
 
+    @property
+    def started_clock(self) -> float | None:
+        """What the session clock showed then, if it was known."""
+        return self._started_clock if self._started_at is not None else None
+
     def _start(self) -> None:
         if self._started_at is None or self._restore_age_pending:
-            self._started_at = time.time()
+            self._started_at, self._started_clock = time.time(), self._session_time
         self._restore_age_pending = False
 
     def command(self, command: int) -> None:
@@ -1108,15 +1115,20 @@ class ManualMode:
         now = time.time()
         self.restore_started_at(now - max(0.0, on_for), now=now)
 
-    def restore_started_at(self, started_at: float, *, now: float) -> None:
+    def restore_started_at(
+        self, started_at: float, *, now: float, clock: float | None = None
+    ) -> None:
         """Keep the saved start time when it still belongs to this plug-in."""
         if self._unplugged or self._reported is not None:
             return
         session = self._session_time
-        if session is not None and session + _RESTORE_SLACK_SECONDS < now - started_at:
+        if session is not None and (
+            session + _RESTORE_SLACK_SECONDS < now - started_at
+            or clock is not None and session < clock
+        ):
             return
         if self._started_at is None or started_at < self._started_at:
-            self._started_at = started_at
+            self._started_at, self._started_clock = started_at, clock
             self._restore_age_pending = session is None
 
     def observe(
@@ -1151,9 +1163,9 @@ class ManualMode:
             if self._restore_age_pending or self._gap_age_pending:
                 self._restore_age_pending = False
                 self._gap_age_pending = False
-                if (
-                    self._started_at is not None
-                    and elapsed + _RESTORE_SLACK_SECONDS < time.time() - self._started_at
+                if self._started_at is not None and (
+                    elapsed + _RESTORE_SLACK_SECONDS < now - self._started_at
+                    or self._started_clock is not None and elapsed < self._started_clock
                 ):
                     self._started_at = None
             self._session_time, self._session_time_at = elapsed, now

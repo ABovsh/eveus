@@ -12,7 +12,7 @@ from typing import Final
 
 # The two meters run together within a session; on a real charger they differ by
 # up to 0.09 kWh between readings.
-_METERS_APART_KWH: Final = 0.2
+_METERS_APART_KWH: Final = 0.12
 # Readings closer than this leave no room for a session nobody saw.
 _READINGS_GAP_SECONDS: Final = 90
 

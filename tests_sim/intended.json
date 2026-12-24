@@ -11,5 +11,35 @@
     "since": "v4.35.0",
     "entities": ["last_session_max_box_temperature", "last_session_max_voltage", "last_session_min_voltage"],
     "reason": "REVE: after a quick replug these are read again for the new session; the release kept those of the older charge."
+  },
+  {
+    "since": "v4.35.0",
+    "lives": ["reve 73", "reve 77", "reve 97"],
+    "reason": "A power cut right after a stop at the target: the release let the car charge on past it, now the SOC limit stops it again."
+  },
+  {
+    "since": "v4.35.0",
+    "lives": ["classic 95", "reve 137"],
+    "reason": "Without a car sensor the SOC limit stops at the level Home Assistant counts. That now holds the energy from before a power cut, so the charge ends up to three minutes earlier."
+  },
+  {
+    "since": "v4.35.0",
+    "lives": ["reve 54", "reve 161"],
+    "reason": "The charge ended soon after a gap in GraphQL: Last Session now has its energy and length to the end, as the simulated charger counted them; the release kept those from before the gap."
+  },
+  {
+    "since": "v4.35.0",
+    "lives": ["reve 278", "legacy 110"],
+    "reason": "The same readings taken a few seconds apart: 2 s of a session's length, and a minute of its clock after one more GraphQL try at an unplug."
+  },
+  {
+    "since": "v4.35.0",
+    "lives": ["classic 126"],
+    "reason": "The SOC limit now stops this charge, with the car at 82.4 %; the release had lost energy from before an outage and charged on."
+  },
+  {
+    "since": "v4.35.0",
+    "lives": ["classic 263", "reve 139"],
+    "reason": "The car's sensor was off at the plug-in, so Initial SOC kept its last value, as documented. That value now holds the energy the release lost, and the SOC limit stops at once."
   }
 ]

@@ -45,6 +45,8 @@ _SESSION_RESET_EPS_KWH = 0.5
 _CLOCK_CHECK_GAP_S = 300.0
 _CLOCK_SLACK_S = 120.0
 _CLOCK_SLACK_RATIO = 0.05
+# In our own Stop the clock is known to run evenly, so a long outage excuses less.
+_STOP_SLACK_RATIO = 0.01
 # After a restart the counters are compared with those of the Stop, not of the
 # last poll: a charge stopped in its first minute leaves a clock so low that a
 # power cut's new session is past it at the first poll. Polls missed one by one
@@ -60,11 +62,12 @@ MASTER_SETTLE_SECONDS: Final = 16.0
 def session_clock_fell_behind(
     clock: float | None, previous: float | None, elapsed: float,
     *, gap: float = _CLOCK_CHECK_GAP_S, slack: float = _CLOCK_SLACK_S,
+    ratio: float = _CLOCK_SLACK_RATIO,
 ) -> bool:
     """Whether a measured REVE session clock fell behind across a polling gap."""
     if clock is None or previous is None or elapsed <= gap:
         return False
-    slack += _CLOCK_SLACK_RATIO * elapsed
+    slack += ratio * elapsed
     return clock - previous < elapsed - slack
 
 
@@ -183,6 +186,9 @@ class SocLimitController:
         self._suspend_write_poll: int | None = None
         self._suspend_write_value = False  # pragma: no mutate - read only behind the poll count, which is set with it
         self._suspend_write_time = 0.0  # pragma: no mutate - as above
+        # No settled reading has answered that write yet; what the master was then.
+        self._suspend_write_open = False
+        self._suspended_before_write = False
         self._master_write_listener: Callable[[bool], None] | None = None
 
     async def async_load(self) -> None:
@@ -228,10 +234,16 @@ class SocLimitController:
 
     def note_limits_suspended(self, suspended: bool) -> None:
         """Remember a "Disable limits" write the charger has just accepted."""
+        self._suspended_before_write = (
+            self._suspend_write_value
+            if self._suspend_write_open
+            else self._updater.snapshot.get_int("suspendLimits") == 1
+        )
         self._suspend_write_accepted = suspended
         self._suspend_write_poll = self._updater.polls_started
         self._suspend_write_value = suspended
         self._suspend_write_time = time.monotonic()
+        self._suspend_write_open = True
         if self._master_write_listener is not None:
             self._master_write_listener(suspended)
 
@@ -246,6 +258,20 @@ class SocLimitController:
             self._updater.snapshot.get_int("suspendLimits") == int(not self._suspend_write_value)
             and time.monotonic() - self._suspend_write_time < MASTER_SETTLE_SECONDS
         )
+
+    def master_write_ignored(self, suspended: bool) -> bool:
+        """Whether this settled reading shows that the last accepted write never
+        took effect, rather than that someone switched the master since.
+
+        Asked once per settled reading: the first one closes the question.
+        """
+        ignored = (
+            self._suspend_write_open
+            and suspended is not self._suspend_write_value
+            and suspended is self._suspended_before_write
+        )
+        self._suspend_write_open = False
+        return ignored
 
     def listen_for_master_write(self, listener: Callable[[bool], None]) -> Callable[[], None]:
         """Tell the SOC switch about accepted master changes between polls."""
@@ -572,7 +598,7 @@ class SocLimitController:
                 # our Stop the clock is known to run on, so one poll tells.
                 return session_clock_fell_behind(
                     session_time, self._pending_session_time, elapsed,
-                    gap=0.0, slack=_RESTORED_SLACK_S,
+                    gap=0.0, slack=_RESTORED_SLACK_S, ratio=_STOP_SLACK_RATIO,
                 )
         elif self._session_time_at is not None:
             return session_clock_fell_behind(

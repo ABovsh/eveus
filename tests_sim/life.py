@@ -50,8 +50,13 @@ ALWAYS_SHOWN = (
 )
 OUTAGE_LOGS = ("Error fetching", "did not answer during setup", "Timeout fetching")
 
+# A session clock this low (s) tells no swap or restart between two polls.
+SWAP_UNSEEN = 30
+
 # The controls that can stop a charge.
 STOPS = {"stop_charging", "one_charge", "limit_soc_enabled"}
+# Kept in Home Assistant: a charger that does nothing cannot ignore these.
+AT_HOME = {"target_soc", "initial_soc", "limit_soc_enabled"}
 
 
 def is_stop(key: str, value: Any) -> bool:
@@ -255,7 +260,7 @@ class Life:
             self.over_since = None
         elif self.over_since is None:
             self.over_since = now
-        elif now - self.over_since > 220:
+        elif now - self.over_since > 120:
             self.over_since = float("inf")
             self.fail("charged past the target", round(charger.soc, 2), self.target)
 
@@ -490,6 +495,9 @@ class Life:
         if self.world.car_reading is not None:
             self.world.car_reading = float(soc)
         self.soc_known = self.world.car_reading is not None
+        if self.quick_swap and self.left_after < SWAP_UNSEEN:
+            # The first one was gone before its session had a clock to compare.
+            self.soc_known, self.mode_unknown = False, True
         self.world.publish_car()
         self.say("plug", soc)
 
@@ -617,6 +625,8 @@ class Life:
             commands = [command for command in commands if command[0] not in STOPS]
         self.watch_writes(by_person=False)
         self.were_off = self.all_limits_off
+        # A Stop of the SOC limit that was ignored earlier is not this command.
+        self.charger.took_no_notice = False
         calls = []
         for name, value in commands:
             if name in ("charging_current", "limit_energy"):
@@ -666,7 +676,8 @@ class Life:
             # unless the car leaves first: REVE forgets the limit with the plug.
             self.unseen_limit = self.typed_limit
             self.typed_limit = value
-        if refusal or self.charger.took_no_notice:
+        ignored = self.charger.took_no_notice and name not in AT_HOME
+        if refusal or ignored:
             self.wanted.pop(name, None)
             self.just_set.pop(name, None)
             return
@@ -722,6 +733,10 @@ class Life:
             if resumed and self.stop_seconds < 150:
                 # After a crash the new session looks like the one stopped so
                 # early, and there a person had the last word: it may go on.
+                self.resumed = True
+            if self.stop_seconds < SWAP_UNSEEN and self.clock.monotonic() - self.limit_stop_at < 40:
+                # Stopped, dark and back before one poll: the clock lost less than
+                # it is trusted to, so the new session looks like a resumed one.
                 self.resumed = True
             if self.plan["car"] != "live":
                 self.soc_known = self.soc_known and self.plan["car"] == "none"
@@ -836,6 +851,8 @@ class Life:
         let_go, sent = self.clock.monotonic(), len(self.charger.writes)
         self.numbers_of = float("-inf")
         self.cut_at = self.clock.monotonic()
+        if self.clock.monotonic() - self.finish_at < 90:
+            self.finish_seen = False  # As in do_reload.
         self.note_trouble("reload in the middle of", *(name for name, _value in commands))
         await self.world.reload()
         await self.world.sleep(10)

@@ -67,7 +67,9 @@ Only a pure calculation gets a unit test of its own.
 
 The same life gives another result than on the last release. If that is wanted,
 add the entities and the reason to `intended.json` under that release; the entry
-expires with the next release. Otherwise it is a regression.
+expires with the next release. When only a few lives differ, look through them
+and name them in `lives` instead (`"reve 73"`), so every other life stays
+strict. Otherwise it is a regression.
 
 ## Files
 

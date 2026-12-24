@@ -404,7 +404,12 @@ class EveusSocLimitSwitch(BaseEveusEntity, RestoreEntity, SwitchEntity):
             and self._updater.last_update_success
             and self._controller.master_sample_is_stale is not True
         ):
-            self._apply_master_state(raw == 1)
+            if self._controller.master_write_ignored(raw == 1) is True:
+                # The master never moved, so this is no off->on edge.
+                self._was_suspended = raw == 1
+                self._save()
+            else:
+                self._apply_master_state(raw == 1)
         super()._handle_coordinator_update()
 
     def _on_master_write(self, suspended: bool) -> None:

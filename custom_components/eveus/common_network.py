@@ -263,6 +263,7 @@ _LEGACY_INIT_VERSION_LIMIT: Final = 200
 # /init is the only proof of 1.x: a transient failure is retried this much later.
 _INIT_RETRY_SECONDS: Final = 300
 _MANUAL_MODE_STORAGE_KEY: Final = "manual_mode_started_at"
+_MANUAL_MODE_CLOCK_KEY: Final = "manual_mode_session_time"
 _R3018_WIFI_STORAGE_KEY: Final = "r3018_wifi_host"
 # Stop deferring state interpretation after this many failed discovery attempts.
 _INIT_STATE_DEFER_ATTEMPTS: Final = 3
@@ -713,8 +714,13 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         if type(started_at) in (int, float) and 0 <= started_at <= now:
             self._manual_mode_loaded = True
             self._limits_saved[_MANUAL_MODE_STORAGE_KEY] = started_at
+            clock = saved.get(_MANUAL_MODE_CLOCK_KEY)
+            if type(clock) in (int, float):
+                self._limits_saved[_MANUAL_MODE_CLOCK_KEY] = clock
+            else:
+                clock = None
             if started_at > 0:
-                self._reve.manual_mode.restore_started_at(started_at, now=now)
+                self._reve.manual_mode.restore_started_at(started_at, now=now, clock=clock)
 
     def _reve_storage_values(self) -> dict[str, int | float | str]:
         values: dict[str, int | float | str] = dict(self._reve.limit_values())
@@ -723,6 +729,9 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         started_at = self._reve.manual_mode.started_at
         if started_at is not None or _MANUAL_MODE_STORAGE_KEY in self._limits_saved:
             values[_MANUAL_MODE_STORAGE_KEY] = started_at or 0
+        clock = self._reve.manual_mode.started_clock
+        if clock is not None:
+            values[_MANUAL_MODE_CLOCK_KEY] = clock
         return values
 
     def _save_reve_limits(self) -> None:
@@ -2240,9 +2249,9 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
             return None
         return self._reve.with_main_residue(measurements), time.monotonic() - start
 
-    async def _first_reve_measurements(self, main: dict[str, Any]) -> dict[str, Any]:
-        """The poll that first recognises REVE from ``/main`` shows GraphQL's
-        measurements when they answer and pass validation, else ``main``."""
+    async def _reve_measurements_or(self, main: dict[str, Any]) -> dict[str, Any]:
+        """A poll that has just read ``/main`` shows GraphQL's measurements
+        when they answer and pass validation, else ``main``."""
         try:
             measurements = await self._reve.read_measurements(self._validate)
         except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
@@ -2251,6 +2260,7 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
 
     async def _poll_charger(self) -> _PollReading:
         """Read and normalize /main, or GraphQL for a known REVE charger."""
+        resting = not (self._reve.measurements_due() or self._force_refresh_requests)
         measured = await self._read_reve_measurements()
         from_graphql = measured is not None
         new_data: Any
@@ -2317,8 +2327,15 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
                 # is in flight must already take REVE's route.
                 self._reve_seen = True
                 new_data = self._reve.from_main(new_data, fallback=not first)
-                if first:
-                    new_data = await self._first_reve_measurements(new_data)
+                ended = (
+                    self._event_prev_state == DEVICE_STATE_CHARGING
+                    and new_data.get("state") != DEVICE_STATE_CHARGING
+                )
+                # /main has no session counters: the end of a charge is worth
+                # asking GraphQL before its next turn, or Last Session would
+                # keep the figures from before GraphQL went quiet.
+                if first or (ended and resting):
+                    new_data = await self._reve_measurements_or(new_data)
             self._reve_seen = True
             # Never raises: a GraphQL read that fails leaves the schedule
             # and tariff fields unsupported, it does not fail this poll.
