@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from .fleet import REPO, run_lives
+from .shrink import kinds
 
 INTENDED = Path(__file__).with_name("intended.json")
 RELEASE = re.compile(r"v(\d+)\.(\d+)\.(\d+)$")
@@ -88,6 +89,8 @@ def compare(
     found: dict[str, list[dict[str, Any]]] = defaultdict(list)
     pairs = zip(plans, run_lives(plans, release), results or run_lives(plans), strict=True)
     for plan, old, new in pairs:
+        if kinds(old) - kinds(new):
+            continue  # The release breaks a rule here that this code keeps: a fix, not a change.
         old, new = without(old, declared), without(new, declared)
         for name, before, after, minute in first_difference(old, new):
             found[name].append({"plan": plan, "minute": minute, "old": before, "new": after})

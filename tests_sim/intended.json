@@ -1,1 +1,10 @@
-[]
+[
+  {
+    "since": "v4.35.0",
+    "entities": [
+      "initial_soc", "soc_percent", "soc_energy", "energy_to_target_soc", "cost_to_target_soc",
+      "time_to_target_soc", "charging_finish_time"
+    ],
+    "reason": "The battery level keeps the energy delivered before a power cut or a crash, which the release lost. In every life that differs it now shows what the simulated car holds."
+  }
+]
