@@ -139,6 +139,9 @@ _MINUTES_PER_DAY: Final = 1440
 # How far the station's session clock may trail Home Assistant's before a
 # restored manual mode is taken to belong to an older session.
 _RESTORE_SLACK_SECONDS: Final = 60
+# The same between two polls of which the first showed a Stop: the clock is known
+# to run on through that, so a Stop that is gone with less was another plug-in's.
+_STOP_SLACK_SECONDS: Final = 30
 # Only a session shorter than this can be passed by the next one's clock during
 # a gap that the age check above does not notice.
 _SHORT_SESSION_SECONDS: Final = 300
@@ -1050,6 +1053,8 @@ class ManualMode:
         self._session_time: float | None = None
         self._session_time_at = 0.0
         self._readings_missed = False
+        # Whether the poll at that time showed a Stop.
+        self._stopped = False
         self._unplugged = False
         self._reported: bool | None = None
         self._supported = False
@@ -1158,6 +1163,11 @@ class ManualMode:
                     and elapsed - self._session_time + _RESTORE_SLACK_SECONDS
                     < now - self._session_time_at
                 )
+                or (
+                    self._stopped and charging_command not in (None, _COMMAND_STOP)
+                    and elapsed - self._session_time + _STOP_SLACK_SECONDS
+                    < now - self._session_time_at
+                )
             ):
                 self._started_at = None
             if self._restore_age_pending or self._gap_age_pending:
@@ -1169,6 +1179,7 @@ class ManualMode:
                 ):
                     self._started_at = None
             self._session_time, self._session_time_at = elapsed, now
+            self._stopped = charging_command == _COMMAND_STOP
             self._readings_missed = False
         if self._reported is False:
             self._started_at = None

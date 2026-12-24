@@ -14,7 +14,7 @@
 - **The SOC limit switched itself off when the charger ignored a command.** The charger had accepted turning Disable all limits off but left it on.
 - **REVE: Last Session energy and cost could miss the last minutes of a charge.** The charge ended soon after a gap in the charger's detailed data.
 - **REVE: Last Session voltages and box temperature stayed from the older charge after a quick replug.** They are now read again when a new session is found.
-- **REVE: Manual mode could stay on for the next car.** It took a quick replug while the charger did not answer all requests or Home Assistant restarted.
+- **REVE: Manual mode could stay on for the next car.** It took a quick replug: during a Stop, while the charger did not answer all requests, or while Home Assistant restarted.
 - **Session Cost statistics were wrong when a new charge began unseen.** Part of a cost was lost, or the whole cost was added twice after a Home Assistant crash.
 - **Counter A and B cost since a reset could be added to the long-term statistics twice.** It took a Home Assistant crash within a quarter of an hour of the reset being seen.
 
