@@ -4,11 +4,15 @@
 
 ### 🐛 Fixed
 
-- **REVE: the SOC limit could let a car charge past Target SOC after a power cut.** It took a stop in the first minutes after the plug-in, then a power cut and a Home Assistant restart within a few minutes.
-- **Battery level was up to several percent low after a power cut that also crashed Home Assistant.** With the SOC limit on, the charge could then run past Target SOC.
-- **Eveus 1.33: battery level fell back to Initial SOC after a power cut with Stop Charging on.** The energy delivered before the cut is now kept.
-- **Target SOC, Initial SOC and the SOC limit switch could go back to old values after a Home Assistant crash.** Changes made in the last 15 minutes were lost, so a limit you had just turned on, also during Disable limits, could be off again.
+- **REVE: the SOC limit could let a car charge past Target SOC after a power cut.** It took a stop in the first minutes after the plug-in and a power cut right after it.
+- **The SOC limit missed a car swapped while Home Assistant restarted.** When the limit had just stopped the first car, the next one could charge past Target SOC.
+- **Battery level was several percent low after some power cuts.** It took a crash of Home Assistant or a network outage together with the cut. With the SOC limit on, the charge could then run past Target SOC.
+- **Eveus 1.33: battery level fell back to Initial SOC after a power cut with Stop Charging on.** The energy delivered before the cut is now kept, also when Home Assistant restarts meanwhile.
+- **Battery level was too low after a restart of Home Assistant during a scheduled charge.** The car's reading from before the charge was taken as the level now.
+- **Target SOC, Initial SOC and the SOC limit switch could go back to old values after a Home Assistant crash.** Changes from the last 15 minutes were lost: a limit you had just turned on could be off again.
 - **REVE: Last Session voltages and box temperature stayed from the older charge after a quick replug.** They are now read again when a new session is found.
+- **REVE: Manual mode could stay on for the next car.** It took a quick replug while the charger did not answer all requests.
+- **Session Cost statistics lost part of a cost when a new charge began unseen.** Home Assistant was down or the charger offline at that moment.
 - **Counter A and B cost since a reset could be added to the long-term statistics twice.** It took a Home Assistant crash within a quarter of an hour of the reset being seen.
 
 ## 4.35.0 - 2026-12-23

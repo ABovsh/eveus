@@ -1328,3 +1328,19 @@ def test_a_restored_energy_without_a_restored_clock_carries_nothing(monkeypatch)
     _reload(entity, monkeypatch, restored_value=30, seeded=True, session_energy=28.74)
 
     assert entity.native_value == 30
+
+
+def test_energy_from_before_a_power_cut_is_carried_once_when_the_lifetime_meter_is_late() -> None:
+    """The clock shows the restart first, the lifetime meter a few polls later."""
+    entity, updater, _ = _build(external=None, capacity=50, correction=0, seed=20)
+    for reading in (
+        {"sessionTime": 900, "sessionEnergy": 2.0, "totalEnergy": 102.0},
+        {"sessionTime": 5, "sessionEnergy": 0.0},
+        {"sessionTime": 35, "sessionEnergy": 0.1, "totalEnergy": 102.1},
+    ):
+        updater.data = {"state": 4, **reading}
+        updater.last_update_success = True
+        entity._handle_coordinator_update()
+        # As after a crash of Home Assistant: no reading confirmed it yet.
+        entity._session_start.restore(entity._session_start.total)
+    assert entity.native_value == 24

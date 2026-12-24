@@ -73,7 +73,16 @@ def _finish(
     _SafetyManager.instances.clear()
     monkeypatch.setattr(safety, "EveusSafetyManager", _SafetyManager)
 
-    hass = SimpleNamespace(config_entries=_ConfigEntries())
+    at_stop: list[Any] = []
+
+    def listen_once(event: str, listener: Any) -> Any:
+        assert event == "homeassistant_stop"
+        at_stop.append(listener)
+        return listener
+
+    hass = SimpleNamespace(
+        config_entries=_ConfigEntries(), bus=SimpleNamespace(async_listen_once=listen_once)
+    )
     if running is not None:
         hass.is_running = running
     entry = _Entry(_data(**(data or {})))
@@ -87,7 +96,8 @@ def _finish(
         loaded.append("load")
 
     soc_limit = SimpleNamespace(
-        async_shutdown=shutdown, async_load=load, process=lambda: loaded.append("process")
+        async_shutdown=shutdown, async_load=load, async_save_at_stop=shutdown,
+        process=lambda: loaded.append("process"),
     )
     ok = asyncio.run(
         eveus._finish_setup(hass, entry, updater, soc_limit, device_number, phases, phases_were_invalid)
@@ -102,6 +112,7 @@ def _finish(
         pruned=pruned,
         registered=registered,
         loaded=loaded,
+        at_stop=at_stop,
     )
 
 
@@ -160,6 +171,12 @@ def test_the_safety_manager_belongs_to_this_hass_and_follows_the_polls(monkeypat
     assert manager.load_calls == 1
     assert manager.process_calls == 1
     assert manager.process in run.updater.listeners
+
+
+def test_home_assistant_stopping_saves_the_soc_limit(monkeypatch) -> None:
+    run = _finish(monkeypatch)
+    assert run.at_stop == [run.soc_limit.async_save_at_stop]
+    assert run.soc_limit.async_save_at_stop in run.entry.unloads  # an unloaded entry stops listening
 
 
 def test_unloading_the_entry_shuts_the_soc_limit_down(monkeypatch) -> None:

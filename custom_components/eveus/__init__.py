@@ -1041,6 +1041,9 @@ async def _finish_setup(
     entry.async_on_unload(soc_limit.async_shutdown)
     # The SOC switch re-applies the once-per-plug-in latch when it is added.
     await soc_limit.async_load()
+    entry.async_on_unload(
+        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, soc_limit.async_save_at_stop)
+    )
 
     # DataUpdateCoordinator constructed with config_entry already registers
     # async_shutdown on the entry unload lifecycle — no manual registration.

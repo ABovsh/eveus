@@ -159,6 +159,7 @@ class SocLimitController:
         # Both stamps are read only once _pending_session_time is set, and each
         # path that sets it (_remember_session_time, the restore) sets them too.
         self._session_time_at: float | None = None  # pragma: no mutate - overwritten before any read, see above
+        self._sampled_in_stop = False
         self._session_time_monotonic: float | None = None  # pragma: no mutate - overwritten before any read, see above
         # A monotonically increasing "attempt epoch". Each re-arm bumps it so an
         # in-flight _stop() spawned in an older epoch (the switch was toggled or
@@ -278,15 +279,33 @@ class SocLimitController:
             # still on its way to the disk and leave a stale latch behind.
             self._save_task = self._hass.async_create_task(store.async_save({}))
             return
+        self._save_task = self._hass.async_create_task(store.async_save(self._record()))
+
+    def _record(self) -> dict[str, Any]:
         record: dict[str, Any] = {
             "target": self._confirmed_target,
             "energy": self._pending_energy,
             "session_time": self._pending_session_time,
             "session_time_at": self._session_time_at,
         }
-        if self._pending is not None:
+        if self._pending is not None and self._stop_attempted:
             record["pending"] = list(self._pending)
-        self._save_task = self._hass.async_create_task(store.async_save(record))
+        return record
+
+    def _worth_saving(self) -> bool:
+        """A Stop still queued was never sent: a later one is not ours."""
+        return self._confirmed_target is not None or (
+            self._pending is not None and self._stop_attempted
+        )
+
+    async def async_save_at_stop(self, _event: Any = None) -> None:
+        """Keep the last session clock as Home Assistant stops.
+
+        The record otherwise holds the clock of the Stop. A car plugged in while
+        Home Assistant restarts can be past that one, but not past the last.
+        """
+        if self._store is not None and self._worth_saving():
+            await self._store.async_save(self._record())
 
     def set_enabled(self, enabled: bool) -> None:
         """Enable/disable enforcement; re-arm only on an actual change.
@@ -313,13 +332,15 @@ class SocLimitController:
         self._master_write_listener = None
         self._suspend_write_accepted = False
         self._suspend_write_poll = None
-        task = self._stop_task
-        if self._stop_attempted:
-            self._save_pending()  # sent, and its reply may still be on the way
-        # Unloading must not forget the latch: the next setup restores it.
+        task, saving = self._stop_task, self._save_task
+        # Unloading must not forget the latch: the next setup restores it, with
+        # the last session clock (see async_save_at_stop). A pending Stop too: it
+        # was sent, and its reply may still be on the way.
+        if self._worth_saving():
+            self._persist()
         self._rearm(persist=False)  # bumps the generation and cancels the in-flight task
-        # The save too: removing the entry deletes the file right after this.
-        running = [item for item in (task, self._save_task) if item is not None]
+        # The saves too: removing the entry deletes the file right after this.
+        running = [item for item in (task, saving, self._save_task) if item is not None]
         if running:
             await asyncio.gather(*running, return_exceptions=True)
 
@@ -464,7 +485,7 @@ class SocLimitController:
             if energy is not None:
                 self._pending_energy = energy
             if session_time is not None:
-                self._remember_session_time(session_time)
+                self._remember_session_time(session_time, in_stop=evse_enabled == 1)
         if plugged is False:
             if (
                 self._confirmed_target is not None
@@ -523,9 +544,12 @@ class SocLimitController:
             self._stop(generation, round(current), target, energy, session_time)
         )
 
-    def _remember_session_time(self, session_time: float | None) -> None:
+    def _remember_session_time(
+        self, session_time: float | None, *, in_stop: bool = False
+    ) -> None:
         """Record a live sample and its clock stamps, or clear the sample."""
         self._pending_session_time = session_time
+        self._sampled_in_stop = in_stop
         self._session_time_at = None if session_time is None else _wall_clock()
         self._session_time_monotonic = None if session_time is None else time.monotonic()
 
@@ -540,6 +564,16 @@ class SocLimitController:
             return False
         if self._session_time_monotonic is not None:
             elapsed = time.monotonic() - self._session_time_monotonic
+            if self._pending_session_time < _CLOCK_CHECK_GAP_S and (
+                self._sampled_in_stop or self._pending is not None
+            ):
+                # A charge stopped in its first minutes has a clock so low that
+                # after a power cut the new one is past it at the next poll. In
+                # our Stop the clock is known to run on, so one poll tells.
+                return session_clock_fell_behind(
+                    session_time, self._pending_session_time, elapsed,
+                    gap=0.0, slack=_RESTORED_SLACK_S,
+                )
         elif self._session_time_at is not None:
             return session_clock_fell_behind(
                 session_time, self._pending_session_time, _wall_clock() - self._session_time_at,

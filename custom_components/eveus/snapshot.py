@@ -225,6 +225,8 @@ class EveusSnapshot:
     # availability from it, so nothing published for those firmwares changes.
     unsupported: frozenset[str] = frozenset()
     legacy_firmware: bool = False
+    # The charger has not said yet whether it runs 1.x or newer firmware.
+    firmware_pending: bool = False
 
     @classmethod
     def parse(
@@ -255,6 +257,7 @@ class EveusSnapshot:
             model=model,
             unsupported=frozenset(unsupported),
             legacy_firmware=legacy_firmware,
+            firmware_pending=stop_flag_ambiguous,
         )
 
     @classmethod
@@ -389,7 +392,8 @@ class EveusSnapshot:
     @property
     def plugged_in(self) -> bool | None:
         """Whether a car is physically connected, or None when indeterminate."""
-        if self.legacy_firmware and get_safe_value(self.raw, "pilot", int) in LEGACY_UNKNOWN_PILOTS:
+        maybe_legacy = self.legacy_firmware or self.firmware_pending
+        if maybe_legacy and get_safe_value(self.raw, "pilot", int) in LEGACY_UNKNOWN_PILOTS:
             return None
         return self._plug_view(CONNECTED_STATES)
 

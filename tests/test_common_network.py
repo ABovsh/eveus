@@ -3174,11 +3174,13 @@ def test_1x_confirmation_marks_car_unknown_on_the_first_reply(coordinator):
     updater, session = coordinator
     session.response.payload = {"state": 18, "pilot": 4, "currentSet": 16, "limitsStatus": 8}
     updater.data = asyncio.run(updater._async_update_data())
-    assert updater.snapshot.plugged_in is not None
+    # 1.33 answers this in a Stop: before the firmware is known it is no unplug.
+    assert updater.snapshot.plugged_in is None
 
     session.response.payload = {"ESP_SW_version": 155}
     asyncio.run(updater.async_maybe_fetch_init_firmware())
 
+    assert updater.snapshot.legacy_firmware is True
     assert updater.snapshot.plugged_in is None
 
 

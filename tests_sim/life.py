@@ -693,6 +693,10 @@ class Life:
                 self.last_store_change = self.clock.monotonic() if self.charger.controls()[
                     "limit_energy_enabled"
                 ] else self.last_store_change
+            if name == "limit_energy_enabled" and value and self.typed_limit:
+                # Switched on with the value Home Assistant knows, also after an
+                # error hid that the charger had taken another one.
+                self.typed_limit = self.charger.controls().get("limit_energy") or self.typed_limit
             self.wanted[name] = value
             return
         self.last_store_change = self.clock.monotonic()
@@ -836,6 +840,8 @@ class Life:
         await self.world.reload()
         await self.world.sleep(10)
         for when, key, value in self.charger.writes[sent:]:
+            if key in ("evseEnabled", "chargingCommand") and self.charger.soc > self.target - 1:
+                continue  # Set up again, the SOC limit stops at the target.
             # What was on the wire already may still arrive.
             if when > let_go + self.charger.latency:
                 self.fail("sent after Home Assistant let go", key, value)

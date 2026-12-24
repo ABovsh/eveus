@@ -35,6 +35,7 @@ from .charge_reason import (
     reve_schedule_wait_state,
 )
 from .reve import FAMILY_CLASSIC, FAMILY_REVE
+from .session_start import SessionStart
 from .soc_limit import session_clock_fell_behind, stored_nonnegative_number
 from .common_base import EveusSensorBase
 from .const import (
@@ -154,6 +155,7 @@ class OptimizedEveusSensor(EveusSensorBase):
         self._meter_context = None
         self._meter_clock = None
         self._meter_clock_at: float | None = None
+        self._session_start = SessionStart()
         self._meter_bucket = None
         self._publication_override = False
         self._publication_value = None
@@ -226,13 +228,26 @@ class OptimizedEveusSensor(EveusSensorBase):
         if remember:
             self._meter_clock = clock
             self._meter_clock_at = now if clock_running else None
-        return (
+        restarted = (
             (clock is not None and previous is not None and clock < previous)
             or (
                 remember and clock_running and previous_at is not None
                 and session_clock_fell_behind(clock, previous, now - previous_at)
             )
         )
+        if self._spec.key == "session_cost" and remember:
+            restarted = self._note_session_start() or restarted
+        return restarted
+
+    def _note_session_start(self) -> bool:
+        """Whether the lifetime meter shows a session that the clock does not."""
+        snapshot = self._updater.snapshot
+        energy, total = snapshot.session_energy_kwh, snapshot.get("totalEnergy")
+        if energy is None:
+            return False
+        moved = self._session_start.moved(total, energy)
+        self._session_start.note(total, energy)
+        return bool(moved)
 
     def _band_reached(self, energy: Any) -> bool:
         """Whether the energy has grown by the band since the last write; true
@@ -424,12 +439,13 @@ class _CostWindowData(ExtraStoredData):
 
     def __init__(
         self, last_reset: datetime | None, value: float | None, session_time: int | None,
-        session_time_at: float | None,
+        session_time_at: float | None, session_start: float | None,
     ) -> None:
         self.last_reset = last_reset
         self.value = value
         self.session_time = session_time
         self.session_time_at = session_time_at
+        self.session_start = session_start
 
     def as_dict(self) -> dict[str, Any]:
         data = {
@@ -440,6 +456,8 @@ class _CostWindowData(ExtraStoredData):
             data["session_time"] = self.session_time
             if self.session_time_at is not None:
                 data["session_time_at"] = self.session_time_at
+            if self.session_start is not None:
+                data["session_start"] = self.session_start
         return data
 
 
@@ -498,6 +516,10 @@ class MonetaryCostSensor(OptimizedEveusSensor):
                 opened = self._unseen_meter_reset() or dt_util.utcnow()
                 changed = changed or self._attr_last_reset != opened
                 self._attr_last_reset = opened
+                if self._updater.snapshot.get("totalEnergy") is None:
+                    # This is the new session. The lifetime meter, once it is
+                    # back, must not announce it a second time.
+                    self._session_start.forget()
             self._prev_cost_value = value
         return changed
 
@@ -513,7 +535,10 @@ class MonetaryCostSensor(OptimizedEveusSensor):
     def extra_restore_state_data(self) -> _CostWindowData:
         """The accumulation window, saved even while the sensor is unavailable."""
         clock = self._meter_clock if self._spec.key == "session_cost" else None
-        return _CostWindowData(self._attr_last_reset, self._prev_cost_value, clock, self._meter_clock_at)
+        return _CostWindowData(
+            self._attr_last_reset, self._prev_cost_value, clock, self._meter_clock_at,
+            self._session_start.total,
+        )
 
     async def _async_restore_state(self, state) -> None:
         """Restore the previous accumulation window across restarts."""
@@ -552,6 +577,7 @@ class MonetaryCostSensor(OptimizedEveusSensor):
         ):
             self._meter_clock = clock
             self._meter_clock_at = stored_nonnegative_number(data.get("session_time_at"))
+            self._session_start.restore(stored_nonnegative_number(data.get("session_start")))
         value = data.get("value")
         if (
             self._prev_cost_value is None

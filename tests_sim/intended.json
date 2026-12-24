@@ -6,5 +6,10 @@
       "time_to_target_soc", "charging_finish_time"
     ],
     "reason": "The battery level keeps the energy delivered before a power cut or a crash, which the release lost. In every life that differs it now shows what the simulated car holds."
+  },
+  {
+    "since": "v4.35.0",
+    "entities": ["last_session_max_box_temperature", "last_session_max_voltage", "last_session_min_voltage"],
+    "reason": "REVE: after a quick replug these are read again for the new session; the release kept those of the older charge."
   }
 ]
