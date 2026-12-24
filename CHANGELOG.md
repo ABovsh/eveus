@@ -7,7 +7,7 @@
 - **REVE: the SOC limit could let a car charge past Target SOC after a power cut.** It took a stop in the first minutes after the plug-in, then a power cut and a Home Assistant restart within a few minutes.
 - **Battery level was up to several percent low after a power cut that also crashed Home Assistant.** With the SOC limit on, the charge could then run past Target SOC.
 - **Eveus 1.33: battery level fell back to Initial SOC after a power cut with Stop Charging on.** The energy delivered before the cut is now kept.
-- **Target SOC, Initial SOC and the SOC limit switch could go back to old values after a Home Assistant crash.** Changes made in the last 15 minutes were lost, so a limit you had just turned on could be off again.
+- **Target SOC, Initial SOC and the SOC limit switch could go back to old values after a Home Assistant crash.** Changes made in the last 15 minutes were lost, so a limit you had just turned on, also during Disable limits, could be off again.
 - **REVE: Last Session voltages and box temperature stayed from the older charge after a quick replug.** They are now read again when a new session is found.
 - **Counter A and B cost since a reset could be added to the long-term statistics twice.** It took a Home Assistant crash within a quarter of an hour of the reset being seen.
 

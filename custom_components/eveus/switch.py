@@ -411,8 +411,11 @@ class EveusSocLimitSwitch(BaseEveusEntity, RestoreEntity, SwitchEntity):
         self._apply_master_state(suspended, accepted=True)
 
     def _apply_master_state(self, suspended: bool, *, accepted: bool = False) -> None:
+        before = self._was_suspended
         if self._note_suspended(suspended, accepted=accepted):
             self._turn(False)
+        elif self._was_suspended is not before:
+            self._save()
 
     def _turn(self, on: bool) -> None:
         """Switch the limit, and keep that through a crash."""
@@ -453,7 +456,7 @@ class EveusSocLimitSwitch(BaseEveusEntity, RestoreEntity, SwitchEntity):
         extra = await self.async_get_last_extra_data()
         remembered = extra.as_dict().get("was_suspended") if extra is not None else None
         saved = saved_soc_inputs(self._updater.config_entry).get(_SOC_LIMIT_SAVED)
-        if last is not None and isinstance(saved, dict) and saved.get("on") is (not self._attr_is_on):
+        if last is not None and isinstance(saved, dict) and isinstance(saved.get("on"), bool):
             changed = stored_nonnegative_number(saved.get("at"))
             if changed is not None and last.last_changed.timestamp() < changed:
                 # Changed after Home Assistant last wrote its restore data. With
@@ -469,7 +472,9 @@ class EveusSocLimitSwitch(BaseEveusEntity, RestoreEntity, SwitchEntity):
             self._note_suspended(raw == 1)
         self._controller.set_enabled(self._attr_is_on)
         self._controller.restore_latch()
-        if not isinstance(saved, dict) or saved.get("on") is not self._attr_is_on:
+        if not isinstance(saved, dict) or (saved.get("on"), saved.get("was_suspended")) != (
+            self._attr_is_on, self._was_suspended
+        ):
             self._save()
         self.async_on_remove(self._controller.listen_for_master_write(self._on_master_write))
         self.async_on_remove(
