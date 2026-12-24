@@ -431,6 +431,8 @@ class Life:
             self.soc_known = False
 
     seen_plug = faulted = car_waited = quick_swap = False
+    swap_before_fault: float | None = None
+    settings_off_until = float("-inf")
     dark_from = seen_seconds = plugged_at = unplugged_at = 0.0
     last_seen: tuple[float, float, float] | None = None
     unseen_start: dict[str, float] | None = None
@@ -510,6 +512,7 @@ class Life:
 
     def new_plug_in(self) -> None:
         self.mode_unknown = False
+        self.swap_before_fault = None
         self.shown_soc, self.typed_soc, self.typed_early = 0.0, None, False
         self.stop_touched = self.clock.monotonic()
         self.stopped_at, self.resumed = None, False
@@ -539,7 +542,18 @@ class Life:
 
     async def do_fault(self, code: int) -> None:
         self.faulted = True
+        now = self.clock.monotonic()
+        if code and self.charger.plugged and self.quick_swap and now - self.plugged_at < 40:
+            self.swap_before_fault = self.left_after
         self.charger.app_command("fault", code)
+        if not code and self.swap_before_fault is not None:
+            # A car swapped seconds before a fault shows only in the polls of the
+            # fault itself. No recording tells what the session counters are worth
+            # there, so the integration leaves them alone and keeps the old car,
+            # unless the clock is still behind when the fault is over.
+            if self.charger.seconds + 90 >= self.swap_before_fault:
+                self.soc_known = False
+            self.swap_before_fault = None
 
     async def do_app(self, name: str, value: Any) -> None:
         """A change made at the charger or in its own app."""
@@ -729,6 +743,7 @@ class Life:
         """REVE answers the short questions but not the long one."""
         if self.charger.family == "reve":
             self.charger.settings = works
+            self.settings_off_until = self.clock.monotonic() if works else float("inf")
             self.slow_until = self.clock.monotonic() + SLOW_SETTLE
             self.say("schedules and tariffs can be read", works)
 
@@ -1206,9 +1221,14 @@ class Life:
         heard = Counter(name for _when, name, _data in events)
         ends = self.charger.finishes[before[3]:]
         told = [data for _when, name, data in events if name == "charging_finished"]
-        for (_when, energy), data in zip(ends, told, strict=False):
+        for (when, energy), data in zip(ends, told, strict=False):
             # REVE forgets the session with the plug, so its last poll must do.
             spare = 0.08 if data["reason"] == "unplugged" else 0.012
+            if when < self.settings_off_until + 60:
+                # Accepted: when the long question with the schedules fails, REVE is
+                # not asked for the short one for a minute either, to spare a server
+                # in trouble. The end may miss that minute and one poll, never gain.
+                energy = min(energy, max(data["session_energy_kwh"], energy - self.charger.kilowatts * 90 / 3600))
             if not near(data["session_energy_kwh"], energy, spare):
                 self.fail("wrong energy in charging_finished", data["session_energy_kwh"], round(energy, 3))
         for name, count in expected.items():
