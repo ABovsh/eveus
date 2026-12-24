@@ -502,6 +502,9 @@ class Life:
             # The car left before a poll could show that the Stop worked.
             self.stop_to_announce = 0.0
         self.one_on = False
+        if self.unseen_limit is not None and not self.settled(90):
+            self.typed_limit = self.unseen_limit
+        self.unseen_limit = None
         self.new_plug_in()
         self.soc_known = False
 
@@ -643,7 +646,9 @@ class Life:
         if name == "limit_energy" and refusal and self.typed_limit and self.same(
             self.charger.controls().get(name), value
         ):
-            # The charger took it all the same, and Home Assistant saw it later.
+            # The charger took it all the same, and Home Assistant sees it later,
+            # unless the car leaves first: REVE forgets the limit with the plug.
+            self.unseen_limit = self.typed_limit
             self.typed_limit = value
         if refusal or self.charger.took_no_notice:
             self.wanted.pop(name, None)
@@ -668,7 +673,7 @@ class Life:
             if name == "stop_charging":
                 self.wanted.pop("one_charge", None)
             if name == "limit_energy" and self.charger.family == "reve":
-                self.typed_limit, self.limit_shown = value, False
+                self.typed_limit, self.limit_shown, self.unseen_limit = value, False, None
                 self.last_store_change = self.clock.monotonic() if self.charger.controls()[
                     "limit_energy_enabled"
                 ] else self.last_store_change
@@ -867,6 +872,7 @@ class Life:
     left_after = 0.0
     limit_stop_at = last_reset = numbers_of = float("-inf")
     typed_limit: float | None = None
+    unseen_limit: float | None = None
 
     async def do_ignore_writes(self, count: int) -> None:
         """The charger answers yes to the next commands and does nothing."""

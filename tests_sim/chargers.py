@@ -254,7 +254,7 @@ class Charger:
 
     def new_session(self) -> None:
         self.blinked = False
-        self.energy = self.cost = self.seconds = 0.0
+        self.energy = self.cost = self.seconds = self.charged_until = 0.0
 
     def on_unplug(self) -> None:
         self.one = False
