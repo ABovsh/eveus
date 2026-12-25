@@ -773,8 +773,9 @@ _JUST_RESTARTED_SECONDS: Final = 900
 _BEGAN_AT_ONCE_SECONDS: Final = 180
 # After a crash the last reading is the last one saved.
 _SAVED_EVERY_SECONDS: Final = 900
-# So little may go before a schedule holds the charge back.
-_UNTOUCHED_KWH: Final = 0.05
+# What 22 kW deliver between two polls: so much may go before a schedule holds
+# the charge back.
+_UNTOUCHED_KWH: Final = 0.4
 # The session record kept in the config entry beside Initial SOC.
 _SOC_CYCLE: Final = "initial_soc_cycle"
 _SOC_CYCLE_KEYS: Final = (
@@ -1061,13 +1062,7 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
             self._note_session_clock(self._updater.snapshot.session_time_s)
             self._note_session_energy()
             self._save_cycle_once()
-            if (
-                self._cycle_session_energy is not None
-                and self._cycle_session_energy <= _UNTOUCHED_KWH
-            ):
-                self._untouched_at = dt_util.utcnow()
-                self._untouched_soc = self._car_reading()
-                self._untouched_kwh = self._cycle_session_energy
+            self._note_early_reading(self._cycle_session_energy)
         if self._session_seeded or state not in SESSION_ACTIVE_STATES:
             return
         entity_id = self._external_soc_entity_id()
@@ -1278,6 +1273,19 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         if external < 0:
             return f"the rebased anchor {external:.1f}% is below 0%"
         return external
+
+    def _note_early_reading(self, energy: float | None) -> None:
+        """Remember what had been delivered when the car's reading was first seen."""
+        if energy is None or energy > _UNTOUCHED_KWH:
+            return
+        reading = self._car_reading()
+        if (
+            energy and self._untouched_at is not None and energy != self._untouched_kwh
+            and reading == self._untouched_soc
+        ):
+            return  # Not a new one, though the charge has gone on since.
+        self._untouched_at, self._untouched_soc = dt_util.utcnow(), reading
+        self._untouched_kwh = energy
 
     def _car_reading(self) -> float | None:
         """What the car's sensor shows now, if there is a usable one."""
