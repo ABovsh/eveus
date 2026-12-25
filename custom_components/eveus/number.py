@@ -66,7 +66,7 @@ from .common_base import (
 )
 from .control_base import CommandBackedEntity
 from .reve import FAMILY_REVE
-from .session_start import SessionStart, stored_start
+from .session_start import SessionStart, counter_a, stored_start
 from .soc_limit import session_clock_fell_behind, stored_nonnegative_number
 from .utils import normalize_soc_input
 
@@ -771,6 +771,10 @@ _UNSAVED_ENERGY_MAX_KWH: Final = 5.5
 # last reading: nobody swaps a car in that moment, but a power cut fits.
 _JUST_RESTARTED_SECONDS: Final = 900
 _BEGAN_AT_ONCE_SECONDS: Final = 180
+# After a crash the last reading is the last one saved.
+_SAVED_EVERY_SECONDS: Final = 900
+# So little energy leaves the battery as the car reported it before the charge.
+_UNTOUCHED_KWH: Final = 0.05
 # The session record kept in the config entry beside Initial SOC.
 _SOC_CYCLE: Final = "initial_soc_cycle"
 _SOC_CYCLE_KEYS: Final = (
@@ -1051,7 +1055,10 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
             self._note_session_clock(self._updater.snapshot.session_time_s)
             self._note_session_energy()
             self._save_cycle_once()
-            if self._cycle_session_energy == 0:
+            if (
+                self._cycle_session_energy is not None
+                and self._cycle_session_energy <= _UNTOUCHED_KWH
+            ):
                 self._untouched_at = dt_util.utcnow()
                 self._untouched_soc = self._car_reading()
         if self._session_seeded or state not in SESSION_ACTIVE_STATES:
@@ -1085,7 +1092,7 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         self._session_seeded = True
         # The car's own reading already holds whatever a restart hid.
         self._carried_from = None
-        if self._updater.snapshot.get("IEM1") is None:
+        if counter_a(self._updater) is None:
             # Still the start of the session before that restart.
             self._session_start.forget()
         self._apply_value(anchor)
@@ -1137,7 +1144,7 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         energy = self._updater.snapshot.session_energy_kwh
         if energy is None:
             return
-        counter = self._updater.snapshot.get("IEM1")
+        counter = counter_a(self._updater)
         total = self._updater.snapshot.get("totalEnergy")
         before = self._cycle_session_energy
         # Noted first: a carried value is saved together with this reading.
@@ -1162,6 +1169,9 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         self, before: float | None, energy: float, counter: float | None, total: float | None
     ) -> None:
         """Notice a new session that the clock or the session meter cannot show."""
+        latest = _BEGAN_AT_ONCE_SECONDS + (
+            _SAVED_EVERY_SECONDS if self._session_start.restored else 0
+        )
         moved = self._session_start.moved(
             counter, energy, self._updater.snapshot.session_time_s, total
         )
@@ -1180,7 +1190,7 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
             return
         pause = self._session_start.began_after(clock)
         if clock <= _JUST_RESTARTED_SECONDS or (
-            pause is not None and pause <= _BEGAN_AT_ONCE_SECONDS
+            pause is not None and pause <= latest
         ):
             self._carry_over_restart(moved)
 

@@ -332,7 +332,8 @@ class Life:
         if name == "limit_energy" and number(shown) == 0 and self.typed_limit and self.limit_shown:
             self.fail("a kept limit showed 0", self.typed_limit)
         if name == "last_session_energy" and number(shown) == 0 and (
-            self.started_at < self.finish_at > self.clock.monotonic() - 300
+            # At a start the one before is shown first.
+            self.started_at + 60 < self.finish_at > self.clock.monotonic() - 300
         ):
             ended = charger.energy if charger.plugged else charger.sessions[-1]["energy"]
             if ended > 0.1:
@@ -449,8 +450,10 @@ class Life:
         hidden = not self.seen_plug and (self.hidden_by_stop or self.trouble > self.plugged_at)
         self.hidden_by_stop = False
         # Home Assistant sees the plug-in with its first question after it.
+        # Before 1.x is known by its firmware page, its state tells no plug-in.
         self.seen_plug = self.seen_plug or bool(self.charger.requests) and (
             self.charger.requests[-1][0] > self.plugged_at
+            and self.clock.monotonic() >= self.trouble
         )
         if self.plan["car"] == "rare" and hidden and self.charger.soc > self.start_soc + 0.5:
             self.soc_known = False
@@ -523,6 +526,8 @@ class Life:
         if not self.charger.plugged:
             return
         self.charger.tick()
+        # The SOC limit may have acted in this very second.
+        self.watch_writes(by_person=False)
         self.session_ends()
         self.say("unplug", round(self.charger.energy, 2))
         self.left_after = self.charger.seconds
@@ -561,6 +566,11 @@ class Life:
             return
         self.world.car_reading = round(self.charger.soc, 1) if works else None
         self.world.publish_car()
+        if not works and self.charger.plugged and not any(
+            when > self.plugged_at for when, _path in self.charger.requests[-3:]
+        ):
+            # Gone before Home Assistant asked the charger: nobody read this car.
+            self.soc_known = False
         if works and self.charger.plugged and self.plan["car"] == "live" and self.typed_soc is None and (
             not self.typed_early
         ):

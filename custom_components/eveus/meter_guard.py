@@ -118,6 +118,11 @@ class MeterGuard:
             if previous_resets.get(key) is not deadline
         }
 
+    @property
+    def held(self) -> frozenset[str]:
+        """The meters whose lower reading waits to be confirmed."""
+        return frozenset(self._drops)
+
     def seed(self, saved: Any) -> None:
         """Take the readings a previous run saved, for the meters not yet seen.
 

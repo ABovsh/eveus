@@ -35,7 +35,7 @@ from .charge_reason import (
     reve_schedule_wait_state,
 )
 from .reve import FAMILY_CLASSIC, FAMILY_REVE
-from .session_start import SessionStart, stored_start
+from .session_start import SessionStart, counter_a, stored_start
 from .soc_limit import session_clock_fell_behind, stored_nonnegative_number
 from .common_base import EveusSensorBase, save_soc_inputs, saved_soc_inputs
 from .const import (
@@ -244,7 +244,7 @@ class OptimizedEveusSensor(EveusSensorBase):
     def _note_session_start(self) -> bool:
         """Whether counter A shows a session that the clock does not."""
         snapshot = self._updater.snapshot
-        energy, counter = snapshot.session_energy_kwh, snapshot.get("IEM1")
+        energy, counter = snapshot.session_energy_kwh, counter_a(self._updater)
         if energy is None:
             return False
         moved = self._session_start.moved(counter, energy, snapshot.session_time_s)
@@ -496,7 +496,7 @@ class MonetaryCostSensor(OptimizedEveusSensor):
         if (
             self._spec.key == "session_cost" and self._session_start.restored
             and not self._publication_override
-            and self._updater.snapshot.get("IEM1") is None
+            and counter_a(self._updater) is None
         ):
             return None
         return super()._get_sensor_value()
@@ -536,7 +536,7 @@ class MonetaryCostSensor(OptimizedEveusSensor):
                 opened = self._unseen_meter_reset() or dt_util.utcnow()
                 changed = changed or self._attr_last_reset != opened
                 self._attr_last_reset = opened
-                if self._updater.snapshot.get("IEM1") is None:
+                if counter_a(self._updater) is None:
                     # This is the new session. Counter A, once it is back, must
                     # not announce it a second time.
                     self._session_start.forget()

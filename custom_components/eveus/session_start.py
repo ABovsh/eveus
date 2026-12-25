@@ -30,6 +30,13 @@ def stored_start(value: Any) -> float | None:
     return float(value) if abs(value) < 1e9 and math.isfinite(value) else None
 
 
+def counter_a(updater: Any) -> float | None:
+    """Counter A as the charger tells it now: not one kept while a drop waits
+    to be confirmed, as when the charger has just booted with 0."""
+    held = "IEM1" in getattr(updater, "held_meters", ())
+    return None if held else updater.snapshot.get("IEM1")
+
+
 class SessionStart:
     """What counter A, and the lifetime meter, had when the running session began."""
 

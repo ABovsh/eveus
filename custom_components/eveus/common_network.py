@@ -686,6 +686,11 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         """The meters shown from storage: the charger's own reading is not in."""
         return self._meter_guard.stored
 
+    @property
+    def held_meters(self) -> frozenset[str]:
+        """The meters kept at their last reading while a lower one is confirmed."""
+        return self._meter_guard.held
+
     def meter_reset_at(self, key: str) -> datetime | None:
         """When the meter was last reset, also when that was before a restart."""
         return self._meter_guard.reset_at(key)
