@@ -1158,7 +1158,9 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         self, before: float | None, energy: float, counter: float | None
     ) -> None:
         """Notice a new session that the clock or the session meter cannot show."""
-        moved = self._session_start.moved(counter, energy)
+        moved = self._session_start.moved(
+            counter, energy, self._updater.snapshot.session_time_s
+        )
         if moved is None:
             if self._session_start.restored:
                 # Home Assistant and the charger have both just started, and the

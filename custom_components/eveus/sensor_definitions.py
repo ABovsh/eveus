@@ -247,7 +247,7 @@ class OptimizedEveusSensor(EveusSensorBase):
         energy, counter = snapshot.session_energy_kwh, snapshot.get("IEM1")
         if energy is None:
             return False
-        moved = self._session_start.moved(counter, energy)
+        moved = self._session_start.moved(counter, energy, snapshot.session_time_s)
         self._session_start.note(counter, energy)
         return bool(moved)
 
@@ -615,7 +615,9 @@ class MonetaryCostSensor(OptimizedEveusSensor):
         ):
             self._meter_clock = clock
             self._meter_clock_at = stored_nonnegative_number(data.get("session_time_at"))
-            self._session_start.restore(stored_nonnegative_number(data.get("session_start")))
+            self._session_start.restore(
+                stored_nonnegative_number(data.get("session_start")), self._meter_clock_at
+            )
         value = data.get("value")
         if (
             self._prev_cost_value is None

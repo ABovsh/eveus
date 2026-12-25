@@ -18,6 +18,8 @@ from typing import Final
 _METERS_APART_KWH: Final = 0.12
 # Readings closer than this leave no room for a session nobody saw.
 _READINGS_GAP_SECONDS: Final = 90
+# A session older than the last reading, by more than the clocks can differ.
+_OLDER_SESSION_SECONDS: Final = 60
 
 
 class SessionStart:
@@ -52,16 +54,23 @@ class SessionStart:
         clock now shows ``clock``."""
         return None if self.noted_at is None else time.time() - self.noted_at - clock
 
-    def moved(self, counter: float | None, energy: float) -> float | None:
+    def moved(
+        self, counter: float | None, energy: float, clock: float | None = None
+    ) -> float | None:
         """What was delivered before this session since the one noted last (kWh).
 
-        0 for the same session. None when nothing can be told: the counter is
+        0 for the same session, as one whose clock is older than the last
+        reading always is, whatever its meters do. None when nothing can be told: the counter is
         missing or lower, as on a charger that has just booted.
         """
         if self.counter is None or (
             self._seen is not None and time.monotonic() - self._seen < _READINGS_GAP_SECONDS
         ):
             return 0.0
+        if clock is not None:
+            began_after = self.began_after(clock)
+            if began_after is not None and began_after < -_OLDER_SESSION_SECONDS:
+                return 0.0
         moved = None if counter is None else counter - energy - self.counter
         if moved is None or moved < -_METERS_APART_KWH:
             return None
