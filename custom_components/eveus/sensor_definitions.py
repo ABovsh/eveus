@@ -486,6 +486,21 @@ class MonetaryCostSensor(OptimizedEveusSensor):
         # The cost shown from the updater's stored meters, until another is.
         self._stored_cost: Optional[float] = None  # pragma: no mutate - only compared with a cost, which no non-number equals
 
+    def _get_sensor_value(self) -> Any:
+        """The cost, once it is clear which session it belongs to.
+
+        Home Assistant and the charger can start together, and the first replies
+        then lack counter A. A cost shown before it is back would go into the
+        window of the last session, and the statistics would lose that one.
+        """
+        if (
+            self._spec.key == "session_cost" and self._session_start.restored
+            and not self._publication_override
+            and self._updater.snapshot.get("IEM1") is None
+        ):
+            return None
+        return super()._get_sensor_value()
+
     def _update_native_value(self) -> bool:
         """Refresh value and advance last_reset when the meter resets."""
         changed = super()._update_native_value()
