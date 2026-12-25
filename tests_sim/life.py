@@ -51,7 +51,7 @@ ALWAYS_SHOWN = (
 OUTAGE_LOGS = ("Error fetching", "did not answer during setup", "Timeout fetching")
 
 # A session clock below this (s) tells no swap or restart between two polls:
-# the clock is trusted to 30 s and 1 % of the time passed.
+# the clock is trusted to 30 s and 0.2 % of the time passed.
 SWAP_UNSEEN = 31
 
 # The controls that can stop a charge.

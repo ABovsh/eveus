@@ -45,8 +45,9 @@ _SESSION_RESET_EPS_KWH = 0.5
 _CLOCK_CHECK_GAP_S = 300.0
 _CLOCK_SLACK_S = 120.0
 _CLOCK_SLACK_RATIO = 0.05
-# In our own Stop the clock is known to run evenly, so a long outage excuses less.
-_STOP_SLACK_RATIO = 0.01
+# In our own Stop the clock is known to run evenly, so a long outage excuses less:
+# over a nine-hour session it kept to the wall clock within 0.2 % (live 2026-12-05).
+_STOP_SLACK_RATIO = 0.002
 # After a restart the counters are compared with those of the Stop, not of the
 # last poll: a charge stopped in its first minute leaves a clock so low that a
 # power cut's new session is past it at the first poll. Polls missed one by one
