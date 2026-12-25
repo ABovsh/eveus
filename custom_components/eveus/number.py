@@ -773,13 +773,13 @@ _JUST_RESTARTED_SECONDS: Final = 900
 _BEGAN_AT_ONCE_SECONDS: Final = 180
 # After a crash the last reading is the last one saved.
 _SAVED_EVERY_SECONDS: Final = 900
-# So little energy leaves the battery as the car reported it before the charge.
+# So little may go before a schedule holds the charge back.
 _UNTOUCHED_KWH: Final = 0.05
 # The session record kept in the config entry beside Initial SOC.
 _SOC_CYCLE: Final = "initial_soc_cycle"
 _SOC_CYCLE_KEYS: Final = (
     "seeded", "session_time", "session_time_at", "session_energy", "total_energy",
-    "session_start", "noted_at", "untouched_soc", "car_was_out",
+    "session_start", "noted_at", "untouched_soc", "untouched_kwh", "car_was_out",
 )
 
 
@@ -807,6 +807,8 @@ class _InitialSocStoredData(NumberExtraStoredData):
     noted_at: float | None
     # What the car's sensor showed before anything was delivered (%).
     untouched_soc: float | None
+    # What was already delivered then (kWh).
+    untouched_kwh: float
     # No car was connected when the charger last told.
     car_was_out: bool
 
@@ -869,8 +871,10 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         self._car_was_out = False
         # The config entry already knows the session that is running.
         self._cycle_saved = False
-        # When this plug-in was last seen with nothing delivered yet.
+        # When this plug-in was last seen with next to nothing delivered yet,
+        # and how much that was (kWh).
         self._untouched_at: datetime | None = None
+        self._untouched_kwh = 0.0
         # What the car's sensor showed then. After a restart its timestamps are
         # new, and only the same value tells that the car has not spoken since.
         self._untouched_soc: float | None = None
@@ -889,6 +893,7 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
             session_start=self._session_start.counter,
             noted_at=self._session_start.noted_at,
             untouched_soc=self._untouched_soc,
+            untouched_kwh=self._untouched_kwh,
             car_was_out=self._car_was_out,
         )
 
@@ -944,6 +949,7 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
             self._cycle_session_energy = _stored_session_energy(data.get("session_energy"))
             self._cycle_total_energy = _stored_session_energy(data.get("total_energy"))
             self._untouched_soc = stored_nonnegative_number(data.get("untouched_soc"))
+            self._untouched_kwh = stored_nonnegative_number(data.get("untouched_kwh")) or 0.0
             self._car_was_out = data.get("car_was_out") is True
             self._session_start.restore(
                 stored_start(data.get("session_start")),
@@ -1061,6 +1067,7 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
             ):
                 self._untouched_at = dt_util.utcnow()
                 self._untouched_soc = self._car_reading()
+                self._untouched_kwh = self._cycle_session_energy
         if self._session_seeded or state not in SESSION_ACTIVE_STATES:
             return
         entity_id = self._external_soc_entity_id()
@@ -1253,7 +1260,7 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         ):
             # The car last spoke before the charge began: the charger was out of
             # reach for the start of a scheduled charge while the car slept.
-            return external
+            delivered = self._untouched_kwh
         if delivered:
             capacity = self._soc_calculator.battery_capacity
             correction = self._soc_calculator.soc_correction
