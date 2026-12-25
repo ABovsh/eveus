@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 
 from custom_components.eveus import session_start
-from custom_components.eveus.session_start import SessionStart
+from custom_components.eveus.session_start import SessionStart, stored_start
 
 
 @pytest.fixture
@@ -38,3 +38,23 @@ def test_a_session_is_told_by_counter_a_and_its_clock(
         start.restore(noted.counter, noted.noted_at)
     clock[0] += 3600
     assert start.moved(counter, energy, session_time) == moved
+
+
+@pytest.mark.parametrize(
+    ("total", "delivered"), [(5009.0, 7.0), (5002.0, 0.0), (4990.0, None), (None, None)]
+)
+def test_the_lifetime_meter_stands_in_for_a_reset_counter(clock, total, delivered):
+    start = SessionStart()
+    start.note(105.0, 5.0, 5005.0)
+    clock[0] += 3600
+    assert start.delivered(3.0, 2.0, total) == delivered
+    assert start.moved(3.0, 2.0, 3500, total) == delivered
+
+
+@pytest.mark.parametrize(
+    ("saved", "start"),
+    [(-2.5, -2.5), (100, 100.0), (None, None), (True, None), ("5", None),
+     (float("nan"), None), (float("inf"), None), (10**400, None)],
+)
+def test_only_a_real_number_is_taken_for_a_saved_start(saved, start):
+    assert stored_start(saved) == start

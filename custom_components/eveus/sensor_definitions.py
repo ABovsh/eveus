@@ -35,7 +35,7 @@ from .charge_reason import (
     reve_schedule_wait_state,
 )
 from .reve import FAMILY_CLASSIC, FAMILY_REVE
-from .session_start import SessionStart
+from .session_start import SessionStart, stored_start
 from .soc_limit import session_clock_fell_behind, stored_nonnegative_number
 from .common_base import EveusSensorBase, save_soc_inputs, saved_soc_inputs
 from .const import (
@@ -631,7 +631,7 @@ class MonetaryCostSensor(OptimizedEveusSensor):
             self._meter_clock = clock
             self._meter_clock_at = stored_nonnegative_number(data.get("session_time_at"))
             self._session_start.restore(
-                stored_nonnegative_number(data.get("session_start")), self._meter_clock_at
+                stored_start(data.get("session_start")), self._meter_clock_at
             )
         value = data.get("value")
         if (

@@ -6,12 +6,13 @@ already be past the one read last. Counter A tells instead: what it had at the
 start of the session is higher for a later one. On the chargers recorded (1.33 and
 REVE) it counts exactly what the session meter does. The lifetime meter does not:
 on 1.33 it takes about 14 % more, which after a long gap looks like another
-session. When someone resets counter A meanwhile, nothing can be told.
+session. It only stands in when someone has reset counter A meanwhile.
 """
 from __future__ import annotations
 
+import math
 import time
-from typing import Final
+from typing import Any, Final
 
 # The two meters run together within a session. They are rounded and can be read
 # a moment apart.
@@ -22,11 +23,19 @@ _READINGS_GAP_SECONDS: Final = 90
 _OLDER_SESSION_SECONDS: Final = 60
 
 
+def stored_start(value: Any) -> float | None:
+    """A saved session start. It is below 0 when counter A was reset in the session."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if abs(value) < 1e9 and math.isfinite(value) else None
+
+
 class SessionStart:
-    """What counter A had when the running session began."""
+    """What counter A, and the lifetime meter, had when the running session began."""
 
     def __init__(self) -> None:
         self.counter: float | None = None
+        self.total: float | None = None
         # When it was last confirmed; None for one restored after a restart.
         self._seen: float | None = None
         # The same as a Unix time, which a restart of Home Assistant keeps.
@@ -37,16 +46,19 @@ class SessionStart:
         """Whether nothing was read yet since a restart of Home Assistant."""
         return self.counter is not None and self._seen is None
 
-    def restore(self, counter: float | None, noted_at: float | None = None) -> None:
-        self.counter, self._seen, self.noted_at = counter, None, noted_at
+    def restore(
+        self, counter: float | None, noted_at: float | None = None, total: float | None = None
+    ) -> None:
+        self.counter, self.total, self._seen, self.noted_at = counter, total, None, noted_at
 
     def forget(self) -> None:
         self.restore(None)
 
-    def note(self, counter: float | None, energy: float) -> None:
+    def note(self, counter: float | None, energy: float, total: float | None = None) -> None:
         """Keep a reading of the running session."""
         if counter is not None:
             self.counter, self._seen = counter - energy, time.monotonic()
+            self.total = None if total is None else total - energy
             self.noted_at = time.time()
 
     def began_after(self, clock: float) -> float | None:
@@ -54,14 +66,30 @@ class SessionStart:
         clock now shows ``clock``."""
         return None if self.noted_at is None else time.time() - self.noted_at - clock
 
+    def delivered(
+        self, counter: float | None, energy: float, total: float | None = None
+    ) -> float | None:
+        """What went between the two session starts (kWh); None when a charger
+        that has just booted does not tell."""
+        if counter is None or self.counter is None:
+            return None
+        by_counter = counter - energy - self.counter
+        if by_counter >= -_METERS_APART_KWH:
+            return by_counter
+        # Counter A was reset. Nobody resets the lifetime meter.
+        if total is None or self.total is None:
+            return None
+        by_total = total - energy - self.total
+        return by_total if by_total >= -_METERS_APART_KWH else None
+
     def moved(
-        self, counter: float | None, energy: float, clock: float | None = None
+        self, counter: float | None, energy: float, clock: float | None = None,
+        total: float | None = None,
     ) -> float | None:
         """What was delivered before this session since the one noted last (kWh).
 
         0 for the same session, as one whose clock is older than the last
-        reading always is, whatever its meters do. None when nothing can be told: the counter is
-        missing or lower, as on a charger that has just booted.
+        reading always is, whatever its meters do. None when nothing can be told.
         """
         if self.counter is None or (
             self._seen is not None and time.monotonic() - self._seen < _READINGS_GAP_SECONDS
@@ -71,7 +99,7 @@ class SessionStart:
             began_after = self.began_after(clock)
             if began_after is not None and began_after < -_OLDER_SESSION_SECONDS:
                 return 0.0
-        moved = None if counter is None else counter - energy - self.counter
-        if moved is None or moved < -_METERS_APART_KWH:
+        moved = self.delivered(counter, energy, total)
+        if moved is None:
             return None
         return moved if moved > _METERS_APART_KWH else 0.0

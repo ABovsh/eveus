@@ -66,7 +66,7 @@ from .common_base import (
 )
 from .control_base import CommandBackedEntity
 from .reve import FAMILY_REVE
-from .session_start import SessionStart
+from .session_start import SessionStart, stored_start
 from .soc_limit import session_clock_fell_behind, stored_nonnegative_number
 from .utils import normalize_soc_input
 
@@ -857,9 +857,9 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         # The lifetime meter at that reading: of two saved records it tells the
         # later one.
         self._cycle_total_energy: float | None = None
-        # Counter A as last noted before a restart whose carried energy still
-        # misses what came after that note. It survives a charger restart.
-        self._carried_from: float | None = None
+        # The session before a restart, and its energy already carried: what came
+        # after that reading is still missing. The meters survive the restart.
+        self._carried_from: tuple[SessionStart, float] | None = None
         self._session_start = SessionStart()
         # No car was connected when the charger last told.
         self._car_was_out = False
@@ -942,8 +942,10 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
             self._untouched_soc = stored_nonnegative_number(data.get("untouched_soc"))
             self._car_was_out = data.get("car_was_out") is True
             self._session_start.restore(
-                stored_nonnegative_number(data.get("session_start")),
+                stored_start(data.get("session_start")),
                 stored_nonnegative_number(data.get("noted_at")),
+                None if self._cycle_total_energy is None or self._cycle_session_energy is None
+                else self._cycle_total_energy - self._cycle_session_energy,
             )
         # Setup polls before entities restore. Reconcile that snapshot too:
         # an observed unplug ends the restored cycle, and an active unseeded
@@ -1136,30 +1138,32 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         if energy is None:
             return
         counter = self._updater.snapshot.get("IEM1")
-        before, started = self._cycle_session_energy, self._session_start.counter
+        total = self._updater.snapshot.get("totalEnergy")
+        before = self._cycle_session_energy
         # Noted first: a carried value is saved together with this reading.
         self._cycle_session_energy = energy
-        self._cycle_total_energy = self._updater.snapshot.get("totalEnergy")
+        self._cycle_total_energy = total
         if self._clock_restarted and (before is None or energy < before):
             # The clock has shown the new session: counter A, back a few polls
             # after a boot, must not announce it a second time.
-            self._session_start.forget()
+            last, self._session_start = self._session_start, SessionStart()
             if before is not None:
                 self._carry_over_restart(before)
-                self._carried_from = None if started is None else started + before
+                self._carried_from = (last, before)
         else:
-            self._find_unseen_session(before, energy, counter)
+            self._find_unseen_session(before, energy, counter, total)
         self._clock_restarted = False  # pragma: no mutate - False and None are equally falsy here; the flag is only ever read for truthiness
         if self._carried_from is not None and counter is not None:
-            self._carry_unsaved(counter - energy - self._carried_from)
-        self._session_start.note(counter, energy)
+            last, carried = self._carried_from
+            self._carry_unsaved((last.delivered(counter, energy, total) or 0.0) - carried)
+        self._session_start.note(counter, energy, total)
 
     def _find_unseen_session(
-        self, before: float | None, energy: float, counter: float | None
+        self, before: float | None, energy: float, counter: float | None, total: float | None
     ) -> None:
         """Notice a new session that the clock or the session meter cannot show."""
         moved = self._session_start.moved(
-            counter, energy, self._updater.snapshot.session_time_s
+            counter, energy, self._updater.snapshot.session_time_s, total
         )
         if moved is None:
             if self._session_start.restored:
