@@ -231,6 +231,7 @@ class SocLimitController:
         self._pending_session_time = stored_nonnegative_number(data.get("session_time"))
         self._session_time_at = stored_nonnegative_number(data.get("session_time_at"))
         self._session_time_monotonic = None
+        self._sampled_in_stop = data.get("in_stop") is True
 
     def note_limits_suspended(self, suspended: bool) -> None:
         """Remember a "Disable limits" write the charger has just accepted."""
@@ -313,6 +314,7 @@ class SocLimitController:
             "energy": self._pending_energy,
             "session_time": self._pending_session_time,
             "session_time_at": self._session_time_at,
+            "in_stop": self._sampled_in_stop,
         }
         if self._pending is not None and self._stop_attempted:
             record["pending"] = list(self._pending)
@@ -604,6 +606,7 @@ class SocLimitController:
             return session_clock_fell_behind(
                 session_time, self._pending_session_time, _wall_clock() - self._session_time_at,
                 gap=_RESTORED_CHECK_GAP_S, slack=_RESTORED_SLACK_S,
+                ratio=_STOP_SLACK_RATIO if self._sampled_in_stop else _CLOCK_SLACK_RATIO,
             )
         else:
             return False

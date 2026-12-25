@@ -767,12 +767,15 @@ class EveusSocConfigNumber(
 # What 22 kW deliver between two saves of the restore data (15 minutes).
 _UNSAVED_ENERGY_MAX_KWH: Final = 5.5
 # A session older than this at the first reading after a gap is rather a car that
-# came back than a charger that restarted with it.
+# came back than a charger that restarted with it, unless it began right after the
+# last reading: nobody swaps a car in that moment, but a power cut fits.
 _JUST_RESTARTED_SECONDS: Final = 900
+_BEGAN_AT_ONCE_SECONDS: Final = 180
 # The session record kept in the config entry beside Initial SOC.
 _SOC_CYCLE: Final = "initial_soc_cycle"
 _SOC_CYCLE_KEYS: Final = (
-    "seeded", "session_time", "session_time_at", "session_energy", "total_energy", "untouched_soc",
+    "seeded", "session_time", "session_time_at", "session_energy", "total_energy",
+    "session_start", "noted_at", "untouched_soc", "car_was_out",
 )
 
 
@@ -795,8 +798,13 @@ class _InitialSocStoredData(NumberExtraStoredData):
     session_energy: float | None
     # The charger's lifetime energy meter at that same reading (kWh).
     total_energy: float | None
+    # Counter A as this session began, and when it was last checked.
+    session_start: float | None
+    noted_at: float | None
     # What the car's sensor showed before anything was delivered (%).
     untouched_soc: float | None
+    # No car was connected when the charger last told.
+    car_was_out: bool
 
 
 def _stored_session_clock(value: Any) -> int | None:
@@ -846,12 +854,12 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         # plugged in zeroes the meter, and this is what it had counted.
         self._cycle_session_energy: float | None = None
         self._clock_restarted = False  # pragma: no mutate - False and None are equally falsy here; the flag is only ever read for truthiness
-        # The lifetime meter at that reading. It survives a charger restart, so
-        # after a crash it tells what was delivered since the last save.
+        # The lifetime meter at that reading: of two saved records it tells the
+        # later one.
         self._cycle_total_energy: float | None = None
-        # The lifetime meter as last noted before a restart whose carried
-        # energy still misses what came after that note.
-        self._carried_from_total: float | None = None
+        # Counter A as last noted before a restart whose carried energy still
+        # misses what came after that note. It survives a charger restart.
+        self._carried_from: float | None = None
         self._session_start = SessionStart()
         # No car was connected when the charger last told.
         self._car_was_out = False
@@ -874,7 +882,10 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
             session_time_at=self._cycle_session_time_at,
             session_energy=self._cycle_session_energy,
             total_energy=self._cycle_total_energy,
+            session_start=self._session_start.counter,
+            noted_at=self._session_start.noted_at,
             untouched_soc=self._untouched_soc,
+            car_was_out=self._car_was_out,
         )
 
     def _saved_record(self) -> dict[str, Any]:
@@ -929,8 +940,11 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
             self._cycle_session_energy = _stored_session_energy(data.get("session_energy"))
             self._cycle_total_energy = _stored_session_energy(data.get("total_energy"))
             self._untouched_soc = stored_nonnegative_number(data.get("untouched_soc"))
-            if self._cycle_total_energy is not None and self._cycle_session_energy is not None:
-                self._session_start.restore(self._cycle_total_energy - self._cycle_session_energy)
+            self._car_was_out = data.get("car_was_out") is True
+            self._session_start.restore(
+                stored_nonnegative_number(data.get("session_start")),
+                stored_nonnegative_number(data.get("noted_at")),
+            )
         # Setup polls before entities restore. Reconcile that snapshot too:
         # an observed unplug ends the restored cycle, and an active unseeded
         # cycle must use the car's SOC before limit enforcement starts.
@@ -983,7 +997,7 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         # running notes its energy again, so a mid-session correction is
         # carried as usual.
         self._cycle_session_energy = None
-        self._carried_from_total = None
+        self._carried_from = None
         self._session_start.forget()
         self._apply_value(value)
 
@@ -1018,7 +1032,7 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
             self._forget_seed()
             # The next plug-in has no energy to carry or elapsed gap to check.
             self._cycle_session_energy = None
-            self._carried_from_total = None
+            self._carried_from = None
             self._session_start.forget()
             self._cycle_session_time_at = None
             return
@@ -1068,8 +1082,10 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
             return
         self._session_seeded = True
         # The car's own reading already holds whatever a restart hid.
-        self._carried_from_total = None
-        self._session_start.forget()
+        self._carried_from = None
+        if self._updater.snapshot.get("IEM1") is None:
+            # Still the start of the session before that restart.
+            self._session_start.forget()
         self._apply_value(anchor)
         self._soc_calculator.last_seed = {
             "seeded": True,
@@ -1119,29 +1135,30 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         energy = self._updater.snapshot.session_energy_kwh
         if energy is None:
             return
-        total = self._updater.snapshot.get("totalEnergy")
-        before, total_before = self._cycle_session_energy, self._cycle_total_energy
+        counter = self._updater.snapshot.get("IEM1")
+        before, started = self._cycle_session_energy, self._session_start.counter
         # Noted first: a carried value is saved together with this reading.
-        self._cycle_session_energy, self._cycle_total_energy = energy, total
-        if self._clock_restarted:
-            # The clock has shown the new session: the lifetime meter, back a
-            # few polls after a boot, must not announce it a second time.
+        self._cycle_session_energy = energy
+        self._cycle_total_energy = self._updater.snapshot.get("totalEnergy")
+        if self._clock_restarted and (before is None or energy < before):
+            # The clock has shown the new session: counter A, back a few polls
+            # after a boot, must not announce it a second time.
             self._session_start.forget()
+            if before is not None:
+                self._carry_over_restart(before)
+                self._carried_from = None if started is None else started + before
         else:
-            self._find_unseen_session(before, energy, total)
-        if self._clock_restarted and before is not None and energy < before:
-            self._carry_over_restart(before)
-            self._carried_from_total = total_before
+            self._find_unseen_session(before, energy, counter)
         self._clock_restarted = False  # pragma: no mutate - False and None are equally falsy here; the flag is only ever read for truthiness
-        if self._carried_from_total is not None and total is not None:
-            self._carry_unsaved(total - energy - self._carried_from_total)
-        self._session_start.note(total, energy)
+        if self._carried_from is not None and counter is not None:
+            self._carry_unsaved(counter - energy - self._carried_from)
+        self._session_start.note(counter, energy)
 
     def _find_unseen_session(
-        self, before: float | None, energy: float, total: float | None
+        self, before: float | None, energy: float, counter: float | None
     ) -> None:
-        """Notice a new session that the session clock cannot show."""
-        moved = self._session_start.moved(total, energy)
+        """Notice a new session that the clock or the session meter cannot show."""
+        moved = self._session_start.moved(counter, energy)
         if moved is None:
             if self._session_start.restored:
                 # Home Assistant and the charger have both just started, and the
@@ -1153,10 +1170,11 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
             return
         self._forget_seed()
         clock = self._updater.snapshot.session_time_s
-        if (
-            before is not None
-            and clock is not None and clock <= _JUST_RESTARTED_SECONDS
-            and moved - before <= _UNSAVED_ENERGY_MAX_KWH
+        if before is None or clock is None or moved - before > _UNSAVED_ENERGY_MAX_KWH:
+            return
+        pause = self._session_start.began_after(clock)
+        if clock <= _JUST_RESTARTED_SECONDS or (
+            pause is not None and pause <= _BEGAN_AT_ONCE_SECONDS
         ):
             self._carry_over_restart(moved)
 
@@ -1165,10 +1183,10 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
 
         Home Assistant saves its restore data every 15 minutes, so a crash
         together with the charger's restart loses the energy since. The first
-        polls after a boot can come without the lifetime meter, hence a step of
-        its own. More than one save interval can hold is not this charge.
+        polls after a boot can come without counter A, hence a step of its own.
+        More than one save interval can hold is not this charge.
         """
-        self._carried_from_total = None
+        self._carried_from = None
         if 0 < energy <= _UNSAVED_ENERGY_MAX_KWH:
             self._carry_over_restart(energy)
 

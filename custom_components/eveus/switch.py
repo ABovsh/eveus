@@ -379,6 +379,8 @@ class EveusSocLimitSwitch(BaseEveusEntity, RestoreEntity, SwitchEntity):
         # Whether "Disable limits" was on at the last reading; None until the
         # first reading, which only records it (see ``_note_suspended``).
         self._was_suspended: bool | None = None
+        # The master was switched off here, and no settled reading has shown it.
+        self._release_unseen = False
 
     @property
     def available(self) -> bool:
@@ -404,15 +406,19 @@ class EveusSocLimitSwitch(BaseEveusEntity, RestoreEntity, SwitchEntity):
             and self._updater.last_update_success
             and self._controller.master_sample_is_stale is not True
         ):
+            was_unseen, self._release_unseen = self._release_unseen, False
             if self._controller.master_write_ignored(raw == 1) is True:
                 # The master never moved, so this is no off->on edge.
                 self._was_suspended = raw == 1
                 self._save()
             else:
                 self._apply_master_state(raw == 1)
+                if was_unseen:
+                    self._save()
         super()._handle_coordinator_update()
 
     def _on_master_write(self, suspended: bool) -> None:
+        self._release_unseen = not suspended and (self._release_unseen or self._was_suspended is True)
         self._apply_master_state(suspended, accepted=True)
 
     def _apply_master_state(self, suspended: bool, *, accepted: bool = False) -> None:
@@ -429,8 +435,16 @@ class EveusSocLimitSwitch(BaseEveusEntity, RestoreEntity, SwitchEntity):
         self.async_write_ha_state()
         self._save()
 
+    @property
+    def _master_to_remember(self) -> bool | None:
+        """The charger may have ignored the switch-off: if Home Assistant restarts
+        before a reading shows it, a master still on is not one just turned on."""
+        return True if self._release_unseen else self._was_suspended
+
     def _save(self) -> None:
-        record = {"on": self._attr_is_on, "was_suspended": self._was_suspended, "at": time.time()}
+        record = {
+            "on": self._attr_is_on, "was_suspended": self._master_to_remember, "at": time.time(),
+        }
         save_soc_inputs(self.hass, self._updater.config_entry, {_SOC_LIMIT_SAVED: record})
 
     def _note_suspended(self, suspended: bool, *, accepted: bool = False) -> bool:
@@ -451,7 +465,7 @@ class EveusSocLimitSwitch(BaseEveusEntity, RestoreEntity, SwitchEntity):
     @property
     def extra_restore_state_data(self) -> ExtraStoredData | None:
         """Keep the master state, so a change made while HA was away is seen."""
-        return RestoredExtraData({"was_suspended": self._was_suspended})
+        return RestoredExtraData({"was_suspended": self._master_to_remember})
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()

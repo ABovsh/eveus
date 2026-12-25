@@ -233,9 +233,10 @@ class Life:
         self.wanted.pop("one_charge", None)
 
     def watch_finish(self, now: float) -> None:
-        for _when, old, _new in self.charger.transitions[self.seen_transitions:]:
+        for when, old, _new in self.charger.transitions[self.seen_transitions:]:
             if old == CHARGING:
-                self.finish_at, self.finish_seen = now, self.settled(90)
+                self.finish_at = when
+                self.finish_seen = self.visible and when - self.trouble >= 90
                 if self.charger.blinked or self.charger.sessions and self.charger.sessions[-1]["blinked"]:
                     # This one was too short to see, so the end before it counts.
                     self.finish_seen = self.finish_seen and self.numbers_of == self.plugged_at
@@ -308,7 +309,11 @@ class Life:
             truth = "on" if truth else "off"
         if truth is not None and shown not in ("unavailable", "unknown"):
             # With nothing read, a control has no reason to change its mind.
-            if not charger.net and self.clock.monotonic() - self.asked_at.get(name, -999) > 120 and (
+            asked_at = self.asked_at.get(name, -999)
+            if name in ("stop_charging", "manual_mode"):
+                # The SOC limit asks for a Stop as a person does.
+                asked_at = max(asked_at, self.limit_stop_at)
+            if not charger.net and self.clock.monotonic() - asked_at > 120 and (
                 not self.same(truth, shown) and self.same(truth, self.shown_controls.get(name))
             ):
                 self.fail(f"{name} went back to an old value", shown, truth)
@@ -325,6 +330,12 @@ class Life:
         # A limit set while the control itself is still coming up shows next.
         if name == "limit_energy" and number(shown) == 0 and self.typed_limit and self.limit_shown:
             self.fail("a kept limit showed 0", self.typed_limit)
+        if name == "last_session_energy" and number(shown) == 0 and (
+            self.started_at < self.finish_at > self.clock.monotonic() - 300
+        ):
+            ended = charger.energy if charger.plugged else charger.sessions[-1]["energy"]
+            if ended > 0.1:
+                self.fail("an empty last session", round(ended, 2))
         if name.startswith("last_session_") and shown not in ("unavailable", "unknown"):
             self.sessions_shown.add(name)
         if name == "session_energy" and number(shown) and charger.charging:
@@ -431,13 +442,19 @@ class Life:
         its reading is from before the charge or from now."""
         if self.charger.family == "legacy" and self.charger.stop:
             # A Stop hides the car on 1.x, so after it the car may be another one.
-            self.seen_plug = False
+            self.seen_plug, self.hidden_by_stop = False, True
             return
-        seen_plug, self.seen_plug = self.seen_plug, True
-        if self.plan["car"] == "rare" and not seen_plug and self.charger.soc > self.start_soc + 0.5:
+        # An ordinary plug-in waits for its first poll too, and hides nothing.
+        hidden = not self.seen_plug and (self.hidden_by_stop or self.trouble > self.plugged_at)
+        self.hidden_by_stop = False
+        # Home Assistant sees the plug-in with its first question after it.
+        self.seen_plug = self.seen_plug or bool(self.charger.requests) and (
+            self.charger.requests[-1][0] > self.plugged_at
+        )
+        if self.plan["car"] == "rare" and hidden and self.charger.soc > self.start_soc + 0.5:
             self.soc_known = False
 
-    seen_plug = faulted = car_waited = quick_swap = False
+    seen_plug = hidden_by_stop = faulted = car_waited = quick_swap = False
     swap_before_fault: float | None = None
     settings_off_until = float("-inf")
     dark_from = seen_seconds = plugged_at = unplugged_at = 0.0
@@ -738,6 +755,9 @@ class Life:
                 # Stopped, dark and back before one poll: the clock lost less than
                 # it is trusted to, so the new session looks like a resumed one.
                 self.resumed = True
+                if not getattr(charger, "has_manual_control", True):
+                    # Nor does older REVE tell that the Stop is over with the mode.
+                    self.mode_unknown = True
             if self.plan["car"] != "live":
                 self.soc_known = self.soc_known and self.plan["car"] == "none"
         elif not works and charger.power:
@@ -1202,14 +1222,19 @@ class Life:
         spent = charger.spent
         now = {name: meter.sum for name, meter in self.meters.items()}
         if self.meter_start is None:
-            self.meter_start = {"energy": charger.total, "cost": spent, **now}
+            self.meter_start = {
+                "energy": charger.total, "counted": charger.counted, "cost": spent, **now
+            }
             self.unseen_cost = self.lost_energy = 0.0
             return
         start = self.meter_start
         energy, cost = charger.total - start["energy"], spent - start["cost"]
-        for name in ("total_energy", "counter_a_energy", "counter_b_energy"):
+        counted = charger.counted - start["counted"]
+        for name, truth in (
+            ("total_energy", energy), ("counter_a_energy", counted), ("counter_b_energy", energy),
+        ):
             if name in start and name in now:
-                self.statistic(name, now[name] - start[name], energy, 0.7, self.lost_energy)
+                self.statistic(name, now[name] - start[name], truth, 0.7, self.lost_energy)
         for name in ("counter_a_cost", "counter_b_cost"):
             if name in start and name in now:
                 self.statistic(name, now[name] - start[name], cost, 3.5, 5 * self.lost_energy)

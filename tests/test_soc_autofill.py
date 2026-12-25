@@ -1342,5 +1342,5 @@ def test_energy_from_before_a_power_cut_is_carried_once_when_the_lifetime_meter_
         updater.last_update_success = True
         entity._handle_coordinator_update()
         # As after a crash of Home Assistant: no reading confirmed it yet.
-        entity._session_start.restore(entity._session_start.total)
+        entity._session_start.restore(entity._session_start.counter)
     assert entity.native_value == 24

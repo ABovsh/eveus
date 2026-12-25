@@ -112,6 +112,8 @@ class Charger:
         self.charged_until = self._charging_since = 0.0
         self.blinked = False
         self.total, self.meters = 5000.0, [100.0, 200.0]
+        # What the session meter has counted in all sessions.
+        self.counted = 0.0
         self.meter_costs = [400.0, 800.0]
         self.sessions: list[dict[str, float]] = []
         self.transitions: list[tuple[float, int, int]] = []
@@ -132,6 +134,9 @@ class Charger:
         self.damage: tuple[str, float] | None = None
         self.zero_meters = 0
 
+    # How much more the lifetime meter and counter B count than the session does.
+    total_runs_ahead = 0.0
+
     # -- physics
 
     @property
@@ -151,6 +156,11 @@ class Charger:
     @property
     def kilowatts(self) -> float:
         return self.current * self.volts / 1000
+
+    @property
+    def meters_apart(self) -> float:
+        """How far the lifetime meter has run ahead of the session meter."""
+        return self.total - 5000.0 - self.counted
 
     @property
     def full(self) -> bool:
@@ -200,8 +210,10 @@ class Charger:
                 self.energy += energy
                 self.cost += money
                 self.spent += money
-                self.total += energy
-                self.meters = [value + energy for value in self.meters]
+                self.counted += energy
+                more = energy * (1 + self.total_runs_ahead)
+                self.total += more
+                self.meters = [self.meters[0] + energy, self.meters[1] + more]
                 self.meter_costs = [value + money for value in self.meter_costs]
                 self.soc += energy / self.capacity * 100
             self._note_state()
@@ -552,6 +564,8 @@ class Legacy(Classic):
         # 1.33 has no flag keys, only the word, and cannot tell a car during a Stop.
         self.word_only = version == "1.33"
         self.obeys_stop = not self.word_only
+        # Recorded: the lifetime meter took 1.221 kWh while the session took 1.070.
+        self.total_runs_ahead = 0.14 if self.word_only else 0.0
         super().__init__(clock, **options)
 
     def first_reply(self) -> dict[str, Any]:

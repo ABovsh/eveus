@@ -41,5 +41,10 @@
     "since": "v4.35.0",
     "lives": ["classic 263", "reve 139"],
     "reason": "The car's sensor was off at the plug-in, so Initial SOC kept its last value, as documented. That value now holds the energy the release lost, and the SOC limit stops at once."
+  },
+  {
+    "since": "v4.35.0",
+    "lives": ["reve 45", "reve 83"],
+    "reason": "The first poll after an outage reads the charger's detailed data at once: the SOC limit stops 30 s earlier, and the polls that follow fall on other seconds."
   }
 ]

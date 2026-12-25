@@ -242,13 +242,13 @@ class OptimizedEveusSensor(EveusSensorBase):
         return restarted
 
     def _note_session_start(self) -> bool:
-        """Whether the lifetime meter shows a session that the clock does not."""
+        """Whether counter A shows a session that the clock does not."""
         snapshot = self._updater.snapshot
-        energy, total = snapshot.session_energy_kwh, snapshot.get("totalEnergy")
+        energy, counter = snapshot.session_energy_kwh, snapshot.get("IEM1")
         if energy is None:
             return False
-        moved = self._session_start.moved(total, energy)
-        self._session_start.note(total, energy)
+        moved = self._session_start.moved(counter, energy)
+        self._session_start.note(counter, energy)
         return bool(moved)
 
     def _band_reached(self, energy: Any) -> bool:
@@ -481,7 +481,7 @@ class MonetaryCostSensor(OptimizedEveusSensor):
         self._prev_cost_value: Optional[float] = None  # pragma: no mutate - unreachable: first _update_native_value always short-circuits on `_attr_last_reset is None` before reading this default
         self._attr_last_reset = None
         # The Session Cost window the config entry holds: its start, and whether
-        # the lifetime meter was known.
+        # counter A was known.
         self._window_saved: tuple[datetime | None, bool] | None = None
         # The cost shown from the updater's stored meters, until another is.
         self._stored_cost: Optional[float] = None  # pragma: no mutate - only compared with a cost, which no non-number equals
@@ -521,9 +521,9 @@ class MonetaryCostSensor(OptimizedEveusSensor):
                 opened = self._unseen_meter_reset() or dt_util.utcnow()
                 changed = changed or self._attr_last_reset != opened
                 self._attr_last_reset = opened
-                if self._updater.snapshot.get("totalEnergy") is None:
-                    # This is the new session. The lifetime meter, once it is
-                    # back, must not announce it a second time.
+                if self._updater.snapshot.get("IEM1") is None:
+                    # This is the new session. Counter A, once it is back, must
+                    # not announce it a second time.
                     self._session_start.forget()
             self._prev_cost_value = value
             if self._spec.key == "session_cost":
@@ -538,7 +538,7 @@ class MonetaryCostSensor(OptimizedEveusSensor):
         statistics once more.
         """
         entry = getattr(self._updater, "config_entry", None)
-        window = (self._attr_last_reset, self._session_start.total is not None)
+        window = (self._attr_last_reset, self._session_start.counter is not None)
         if self.hass is None or entry is None or self._attr_last_reset is None or window == self._window_saved:
             return
         self._window_saved = window
@@ -573,7 +573,7 @@ class MonetaryCostSensor(OptimizedEveusSensor):
         clock = self._meter_clock if self._spec.key == "session_cost" else None
         return _CostWindowData(
             self._attr_last_reset, self._prev_cost_value, clock, self._meter_clock_at,
-            self._session_start.total,
+            self._session_start.counter,
         )
 
     async def _async_restore_state(self, state) -> None:

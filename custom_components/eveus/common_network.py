@@ -160,14 +160,15 @@ def _carry_session_figures(prior: Any, current: dict[str, Any]) -> dict[str, Any
 def _final(charging: Any, stopped: Any, key: str, kind: type, maximum: float) -> Any:
     """A session figure as the charge ended: the stop poll's when it grew past
     the last charging poll (the charge ran on between them), else the last
-    charging poll's (a reset to 0 on unplug or completion never wins)."""
+    charging poll's (a reset to 0 on unplug or completion never wins).
+    ``None`` for a charge no poll measured: a lone 0 is that reset too."""
     # Reject each impossible endpoint before choosing the larger one; an
     # outlier must not mask the other poll's valid, persistent summary.
     last = _bounded(get_safe_value(charging, key, kind), maximum)
     end = _bounded(get_safe_value(stopped, key, kind), maximum)
-    if last is None or (end is not None and end > last):
-        return end
-    return last
+    if last is None:
+        return end or None
+    return end if end is not None and end > last else last
 
 
 def _bounded(value: float | int | None, maximum: float) -> float | int | None:
@@ -2333,8 +2334,10 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
                 )
                 # /main has no session counters: the end of a charge is worth
                 # asking GraphQL before its next turn, or Last Session would
-                # keep the figures from before GraphQL went quiet.
-                if first or (ended and resting):
+                # keep the figures from before GraphQL went quiet. So is the
+                # first poll after an outage, whose failures put GraphQL off:
+                # a Stop released meanwhile would show as still on.
+                if first or ((ended or self._consecutive_failures) and resting):
                     new_data = await self._reve_measurements_or(new_data)
             self._reve_seen = True
             # Never raises: a GraphQL read that fails leaves the schedule
