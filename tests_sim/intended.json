@@ -44,7 +44,12 @@
   },
   {
     "since": "v4.35.0",
-    "lives": ["reve 45", "reve 83"],
+    "lives": ["reve 45", "reve 63", "reve 83"],
     "reason": "The first poll after an outage reads the charger's detailed data at once: the SOC limit stops 30 s earlier, and the polls that follow fall on other seconds."
+  },
+  {
+    "since": "v4.35.0",
+    "lives": ["reve 65"],
+    "reason": "Session Cost waits for counter A after a restart of Home Assistant, two polls here, and is then shown on other seconds of each minute. The session ends with the same cost."
   }
 ]
