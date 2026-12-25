@@ -7,7 +7,6 @@ is missing, nor on a dip shorter than two minutes.
 from __future__ import annotations
 
 import asyncio
-import shutil
 from datetime import timedelta
 from pathlib import Path
 
@@ -20,6 +19,8 @@ from pytest_homeassistant_custom_component.common import (
     async_mock_service,
 )
 
+from .blueprint_files import install
+
 BLUEPRINT = (
     Path(__file__).resolve().parents[1]
     / "blueprints" / "automation" / "eveus" / "stop_on_low_house_battery.yaml"
@@ -31,7 +32,7 @@ HOLD = timedelta(minutes=2)
 async def _setup(hass: HomeAssistant, **inputs: object):
     target = Path(hass.config.path("blueprints/automation/eveus"))
     target.mkdir(parents=True, exist_ok=True)
-    shutil.copy(BLUEPRINT, target / BLUEPRINT.name)
+    install(BLUEPRINT, target)
     calls = async_mock_service(hass, "switch", "turn_on")
     hass.states.async_set(STOP, "off")
     assert await async_setup_component(
