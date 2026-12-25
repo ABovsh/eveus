@@ -8,7 +8,7 @@
 - **The SOC limit missed a car swapped while Home Assistant restarted.** When the limit had just stopped the first car, the next one could charge past Target SOC.
 - **Battery level was several percent low after some power cuts.** It took a crash of Home Assistant or a network outage together with the cut. With the SOC limit on, the charge could then run past Target SOC.
 - **Eveus 1.33: battery level fell back to Initial SOC after a power cut with Stop Charging on.** The energy delivered before the cut is now kept, also when Home Assistant restarts meanwhile.
-- **Battery level was too low after a restart of Home Assistant during a scheduled charge.** The car's reading from before the charge was taken as the level now.
+- **Battery level was too low when Home Assistant missed the start of a scheduled charge.** After a restart or an outage, the car's reading from before the charge was taken as the level now.
 - **Initial SOC typed during a charger fault kept the car's own reading out.** With no car connected before the fault, the next charge started from the typed value.
 - **Target SOC, Initial SOC and the SOC limit switch could go back to old values after a Home Assistant crash.** Changes from the last 15 minutes were lost: a limit you had just turned on could be off again.
 - **The SOC limit switched itself off when the charger ignored a command.** The charger had accepted turning Disable all limits off but left it on. A reload right after that no longer matters either.
