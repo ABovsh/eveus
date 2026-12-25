@@ -2335,9 +2335,9 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
                 # /main has no session counters: the end of a charge is worth
                 # asking GraphQL before its next turn, or Last Session would
                 # keep the figures from before GraphQL went quiet. So is the
-                # first poll after an outage, whose failures put GraphQL off:
-                # a Stop released meanwhile would show as still on.
-                if first or ((ended or self._consecutive_failures) and resting):
+                # first poll after an outage, even when GraphQL has just failed
+                # in it: a Stop released meanwhile would show as still on.
+                if first or self._consecutive_failures or (ended and resting):
                     new_data = await self._reve_measurements_or(new_data)
             self._reve_seen = True
             # Never raises: a GraphQL read that fails leaves the schedule
