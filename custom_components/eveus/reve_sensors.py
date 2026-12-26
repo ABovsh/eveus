@@ -243,6 +243,7 @@ class _ReveLastSessionRecordSensor(_LastSessionSensorBase):
         self._owed = None
         # A fault setup already found hides the plug from this first read too.
         self._after_gap = self._plug_hidden()
+        self._replugged_unseen()  # Keeps the clock of the poll setup has made.
         self._start_reads(_AT_START_DELAYS, None)
 
     def _plug_hidden(self) -> bool:

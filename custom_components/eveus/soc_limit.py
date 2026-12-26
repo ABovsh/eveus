@@ -72,6 +72,13 @@ def session_clock_fell_behind(
     return clock - previous < elapsed - slack
 
 
+def session_clock_fell_behind_in_stop(clock: float, previous: float, elapsed: float) -> bool:
+    """The same after a reading in a Stop: REVE's clock is known to run on there."""
+    return session_clock_fell_behind(
+        clock, previous, elapsed, gap=0.0, slack=_RESTORED_SLACK_S, ratio=_STOP_SLACK_RATIO
+    )
+
+
 def _wall_clock() -> float:
     return time.time()
 
@@ -617,9 +624,8 @@ class SocLimitController:
                 # A charge stopped in its first minutes has a clock so low that
                 # after a power cut the new one is past it at the next poll. In
                 # our Stop the clock is known to run on, so one poll tells.
-                return session_clock_fell_behind(
-                    session_time, self._pending_session_time, elapsed,
-                    gap=0.0, slack=_RESTORED_SLACK_S, ratio=_STOP_SLACK_RATIO,
+                return session_clock_fell_behind_in_stop(
+                    session_time, self._pending_session_time, elapsed
                 )
         elif self._session_time_at is not None:
             return session_clock_fell_behind(

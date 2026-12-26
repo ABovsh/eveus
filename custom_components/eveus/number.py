@@ -67,7 +67,11 @@ from .common_base import (
 from .control_base import CommandBackedEntity
 from .reve import FAMILY_REVE
 from .session_start import SessionStart, counter_a, stored_start
-from .soc_limit import session_clock_fell_behind, stored_nonnegative_number
+from .soc_limit import (
+    session_clock_fell_behind,
+    session_clock_fell_behind_in_stop,
+    stored_nonnegative_number,
+)
 from .utils import normalize_soc_input
 
 _LOGGER = logging.getLogger(__name__)
@@ -781,7 +785,7 @@ _SOC_CYCLE: Final = "initial_soc_cycle"
 _SOC_CYCLE_KEYS: Final = (
     "seeded", "session_time", "session_time_at", "session_energy", "total_energy",
     "session_start", "noted_at", "untouched_soc", "untouched_kwh", "carried_soc",
-    "seen_soc", "car_was_out",
+    "seen_soc", "car_was_out", "saved_at",
 )
 
 
@@ -817,6 +821,8 @@ class _InitialSocStoredData(NumberExtraStoredData):
     seen_soc: float | None
     # No car was connected when the charger last told.
     car_was_out: bool
+    # When this record was made (Unix time).
+    saved_at: float
 
 
 def _stored_session_clock(value: Any) -> int | None:
@@ -834,11 +840,11 @@ def _stored_session_energy(value: Any) -> float | None:
 
 
 def _record_age(data: dict[str, Any]) -> tuple[float, float]:
-    """Which of two saved records is the later: by the lifetime meter, and while
-    a car only waits by the time of the reading."""
+    """Which of two saved records is the later. One from an older version has no
+    time, only the lifetime meter."""
     return (
+        stored_nonnegative_number(data.get("saved_at")) or 0.0,
         _stored_session_energy(data.get("total_energy")) or 0.0,
-        stored_nonnegative_number(data.get("noted_at")) or 0.0,
     )
 
 
@@ -875,6 +881,8 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         # plugged in zeroes the meter, and this is what it had counted.
         self._cycle_session_energy: float | None = None
         self._clock_restarted = False  # pragma: no mutate - False and None are equally falsy here; the flag is only ever read for truthiness
+        # Whether that clock was read in a Stop.
+        self._clock_in_stop = False
         # The lifetime meter at that reading: of two saved records it tells the
         # later one.
         self._cycle_total_energy: float | None = None
@@ -921,6 +929,7 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
             carried_soc=self._carried_soc,
             seen_soc=self._seen_soc,
             car_was_out=self._car_was_out,
+            saved_at=time.time(),
         )
 
     def _saved_record(self) -> dict[str, Any]:
@@ -1157,11 +1166,16 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
             self._forget_seed()
         elif (
             observed_at is not None and last_at is not None
-            and session_clock_fell_behind(clock, last, observed_at - last_at)
+            and (
+                session_clock_fell_behind(clock, last, observed_at - last_at)
+                or self._clock_in_stop
+                and session_clock_fell_behind_in_stop(clock, last, observed_at - last_at)
+            )
         ):
             self._forget_seed()
         self._cycle_session_time = clock
         self._cycle_session_time_at = observed_at
+        self._clock_in_stop = self._updater.snapshot.get_int("evseEnabled") == 1
 
     def _note_session_energy(self) -> None:
         """Carry the SOC estimate over a charger restart, then note the meter.

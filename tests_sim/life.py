@@ -185,6 +185,10 @@ class Life:
 
     def observe(self) -> None:
         now = self.clock.monotonic()
+        if not self.visible:
+            self.lit_until = min(self.lit_until, self.dark_from)
+        elif self.settled(40):
+            self.lit_until = float("inf")
         if self.visible:
             if (
                 self.world.car_reading is None and self.charger.seconds > 900
@@ -238,6 +242,9 @@ class Life:
         self.stopped_at, self.resumed = self.target, False
         self.stop_seconds = self.charger.seconds
         self.stop_to_announce = self.stop_touched = self.limit_stop_at = self.clock.monotonic()
+        if self.limit_stop_at - self.power_cut_at < 90:
+            # The charger restarts before a poll shows that the Stop worked.
+            self.stop_to_announce = 0.0
         self.wanted.pop("stop_charging", None)
         self.wanted.pop("one_charge", None)
 
@@ -382,9 +389,14 @@ class Life:
             typed = float("-inf")
         # A level typed before a poll shows the new session is added to the old one.
         lately = self.clock.monotonic() - max(self.plugged_at, self.started_at, typed) < 240
+        # A session that begins as the integration reloads is settled as it starts.
+        lately = lately or self.clock.monotonic() - self.reloaded_at < 60 > self.charger.seconds
         if shown is None or lately or not (self.soc_known and self.charger.plugged):
             return
         # Falling to the true level is a correction, as after a car swapped in a second.
+        if self.charger.fault and self.charger.family == "legacy" and self.charger.word_only:
+            # A session begun with a Resume, first read in a fault, waits for its end.
+            return
         if shown < min(self.shown_soc, self.charger.soc) - 1.5:
             self.fail("the battery level fell", shown, self.shown_soc)
         # Only what was right can be lost; the last car's level may still show.
@@ -392,6 +404,8 @@ class Life:
 
     were_off = crashed = mode_unknown = started_dark = False
     cut_at = power_cut_at = float("-inf")
+    short_sessions = 0
+    reloaded_at = float("-inf")
     cut_seconds = shown_soc = started_at = stop_to_announce = stop_seconds = down_at = 0.0
 
     def session_ends(self) -> None:
@@ -479,10 +493,14 @@ class Life:
         if self.plan["car"] == "rare" and hidden and self.charger.soc > self.start_soc + 0.5:
             self.soc_known = False
 
+    same_level = stop_seen = False
+    levels: list[float] = []
+    stop_since: float | None = None
     fault_hides_car = typed_in_fault = record_hidden = False
     seen_plug = hidden_by_stop = faulted = car_waited = quick_swap = False
     swap_before_fault: float | None = None
     settings_off_until = float("-inf")
+    lit_until = float("inf")
     dark_from = seen_seconds = plugged_at = unplugged_at = 0.0
     last_seen: tuple[float, float, float] | None = None
     unseen_start: dict[str, float] | None = None
@@ -528,10 +546,14 @@ class Life:
             return
         if not self.settled(90) and self.charger.sessions:
             self.unseen_start = self.charger.sessions[-1]
+        hidden = not self.settled(90) or self.charger.family == "legacy" and self.charger.stop
+        same_level = float(soc) in (self.world.car_reading, *self.levels) and self.plan["car"] == "rare"
+        self.levels = [*self.levels[-2:], float(soc)]
         self.charger.plug(soc)
         self.start_soc = soc
         self.new_plug_in()
         self.seen_plug = self.faulted = self.car_waited = self.record_hidden = False
+        self.short_sessions = 0
         self.plugged_at = self.clock.monotonic()
         # Out and in again between two polls: nobody saw the charge end.
         self.quick_swap = self.plugged_at - self.unplugged_at < 40
@@ -544,6 +566,11 @@ class Life:
         if self.quick_swap and self.left_after < SWAP_UNSEEN:
             # The first one was gone before its session had a clock to compare.
             self.soc_known, self.mode_unknown = False, True
+        self.same_level = same_level
+        if same_level and hidden:
+            # Out of sight, a car with the reading of the one before looks like
+            # the same car, asleep since before a power cut.
+            self.soc_known = False
         self.world.publish_car()
         self.say("plug", soc)
 
@@ -558,7 +585,7 @@ class Life:
         self.left_after = self.charger.seconds
         self.charger.unplug()
         self.unplugged_at = self.clock.monotonic()
-        if self.unplugged_at - self.stop_to_announce < 90:
+        if min(self.unplugged_at, self.lit_until) - self.stop_to_announce < 90:
             # The car left before a poll could show that the Stop worked.
             self.stop_to_announce = 0.0
         self.one_on = False
@@ -653,7 +680,18 @@ class Life:
             self.wanted.pop("one_charge", None)
         self.wanted.pop({"current": "charging_current", "schedule": "schedule_1_enabled"}.get(name), None)
         stopped = self.charger.stop
+        self.stop_seen = stopped and self.stop_since is not None and any(
+            when > self.stop_since for when, _path in self.charger.requests[-3:]
+        )
         self.charger.app_command(name, value)
+        if self.charger.stop and not stopped:
+            self.stop_since = self.clock.monotonic()
+        if stopped and not self.charger.stop and getattr(self.charger, "word_only", False):
+            # A new session there: what it began with now holds the energy before.
+            self.typed_soc = None
+            if not self.stop_seen:
+                # Over before a poll: only a new session is left, as after a replug.
+                self.soc_known, self.shown_soc = self.soc_known and self.plan["car"] == "live", 0.0
         # On REVE the end of One Charge ends a Stop too: they are one setting.
         self.resumed = self.resumed or stopped and not self.charger.stop
         if name in ("stop", "one") and self.resumed and not self.charger.stop and (
@@ -810,7 +848,14 @@ class Life:
         elif not works and charger.power:
             charger.tick()
             self.cut_seconds = charger.seconds
+            if self.clock.monotonic() - self.asked_at.get("initial_soc", float("-inf")) < 40:
+                # Typed with no poll since: nothing says what was delivered by then.
+                self.soc_known = False
+            self.short_sessions += charger.seconds < 90
             if charger.plugged:
+                if self.short_sessions > 1:
+                    # Each hides behind the clock of the next, and so does its energy.
+                    self.soc_known = False
                 self.session_ends()
                 if self.world.car_reading is None and self.clock.monotonic() - self.dark_from > 60:
                     # What went into the battery unseen is lost with the counters.
@@ -1015,7 +1060,16 @@ class Life:
         if self.clock.monotonic() - self.plugged_at < 90:
             # Home Assistant loses what the car's sensor said at the plug-in.
             self.seen_plug = False
-        if self.quick_swap and self.clock.monotonic() - self.plugged_at < 40 and self.left_after < 64:
+        since_plug = self.clock.monotonic() - self.plugged_at
+        if self.quick_swap and since_plug < 40 and self.same_level or (
+            self.clock.monotonic() - self.started_at < 60 and self.last_reset > self.plugged_at - 600
+        ):
+            # Two restarts follow a swap that a reset of counter A already hides.
+            self.soc_known = False
+        if self.quick_swap and (
+            since_plug < 40 and self.left_after < 64
+            or crash and 40 <= since_plug < SAVED and self.left_after < 124
+        ):
             # The clock is trusted to a minute over a restart.
             self.mode_unknown = True
         if crash and not self.seen_plug and self.last_seen is None and self.clock.monotonic() - self.unplugged_at < SAVED:
@@ -1051,6 +1105,9 @@ class Life:
                 least = RESTART if name == "limit_disable_all" else 3.0
                 await self.run(max(0.0, when + least - self.clock.monotonic()))
             self.note_trouble("reload")
+            self.reloaded_at = self.clock.monotonic()
+            if self.quick_swap and self.reloaded_at - self.plugged_at < 40 and self.left_after < 64:
+                self.mode_unknown = True  # As over a restart.
             self.numbers_of = float("-inf")
             if self.clock.monotonic() - self.finish_at < 90:
                 self.finish_seen = False
