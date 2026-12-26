@@ -51,5 +51,20 @@
     "since": "v4.35.0",
     "lives": ["reve 65"],
     "reason": "Session Cost waits for counter A after a restart of Home Assistant, two polls here, and is then shown on other seconds of each minute. The session ends with the same cost."
+  },
+  {
+    "since": "v4.35.0",
+    "lives": ["classic 165"],
+    "reason": "Resumed after a stop at the target and dark in the same second: the new session is a new plug-in, so the SOC limit stops it at the target again. The release lost energy in the power cut and charged on."
+  },
+  {
+    "since": "v4.35.0",
+    "lives": ["classic 207", "legacy 279", "legacy 296", "legacy 299", "reve 111", "reve 129", "reve 163"],
+    "reason": "The SOC limit stops nearer to the target after a power cut, by up to five minutes, so the session is shorter and costs less. The release had lost energy from before the cut."
+  },
+  {
+    "since": "v4.35.0",
+    "lives": ["reve 113", "reve 151", "reve 177", "reve 193", "reve 195", "reve 217", "reve 225", "reve 293"],
+    "reason": "The polls, or the steps of the life after an earlier stop, fall on other seconds. Each session ends with what the simulated charger counted."
   }
 ]
