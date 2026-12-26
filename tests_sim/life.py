@@ -688,6 +688,9 @@ class Life:
         self.stop_seen = stopped and self.stop_since is not None and any(
             when > self.stop_since for when, _path in self.charger.requests[-3:]
         )
+        if stopped and name == "stop" and not value and getattr(self.charger, "word_only", False):
+            self.unseen_cost += max(0.0, self.charger.cost - self.seen_cost)
+            self.seen_cost = 0.0
         self.charger.app_command(name, value)
         if self.charger.stop and not stopped:
             self.stop_since = self.clock.monotonic()
@@ -764,6 +767,9 @@ class Life:
             # The SOC limit goes off with the charger's yes, kept or not, and a
             # second time it changes nothing.
             self.limit_on = self.limit_on and self.were_off
+            if self.clock.monotonic() - self.stop_to_announce < 40:
+                # The SOC limit was off again before a poll showed its Stop.
+                self.stop_to_announce = 0.0
             for other in [other for other in self.wanted if other.startswith("limit_")]:
                 self.wanted.pop(other)
         if self.charger.took_no_notice and name in STOPS:

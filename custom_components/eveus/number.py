@@ -30,7 +30,6 @@ from homeassistant.const import (
 
 from . import EveusConfigEntry
 from .const import (
-    DEVICE_STATE_ERROR,
     CONF_FIRMWARE_FAMILY,
     EVEUS_FIRMWARE_ONLY_ENTITIES,
     MODEL_MAX_CURRENT,
@@ -781,6 +780,8 @@ _SAVED_EVERY_SECONDS: Final = 900
 # What 22 kW deliver between two polls: so much may go before a schedule holds
 # the charge back.
 _UNTOUCHED_KWH: Final = 0.4
+# A reading of the car's sensor this new holds what was delivered but for a minute.
+_JUST_SPOKE_SECONDS: Final = 60.0
 # The session record kept in the config entry beside Initial SOC.
 _SOC_CYCLE: Final = "initial_soc_cycle"
 _SOC_CYCLE_KEYS: Final = (
@@ -1043,9 +1044,9 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         # Set before _apply_value publishes the value and its restore data.
         # While no car is connected the value is only the fallback: the car
         # sensor is still read when the next plug-in starts a session.
-        # Error hides the plug: what was seen before it counts.
-        in_error = self._updater.snapshot.known_state == DEVICE_STATE_ERROR
-        if not (self._car_unplugged() or in_error and self._car_was_out):
+        # Error, and a Stop on 1.33, hide the plug: what was seen before counts.
+        hidden = self._updater.snapshot.plugged_in is None
+        if not (self._car_unplugged() or hidden and self._car_was_out):
             self._session_seeded = True
         # The value is the user's from here on: a charger restart seen next must
         # not add energy counted before it. A poll of a session that is still
@@ -1210,6 +1211,8 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
             # The clock has shown the new session: counter A, back a few polls
             # after a boot, must not announce it a second time.
             last, self._session_start = self._session_start, SessionStart(self._updater)
+            # Saved with the carried value, or a crash would carry it again.
+            self._session_start.note(counter, energy, total)
             if before is not None:
                 missed = 0.0
                 if counter is None:
@@ -1277,6 +1280,8 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         if before is None or clock is None or moved - before > _UNSAVED_ENERGY_MAX_KWH:
             return
         pause = self._session_start.began_after(clock)
+        # Saved with the carried value, or a crash would carry it again.
+        self._session_start.note(counter, energy, total)
         if clock <= _JUST_RESTARTED_SECONDS or (
             pause is not None and pause <= latest
         ):
@@ -1301,7 +1306,9 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         if not capacity or initial is None or not 0 <= correction < 100:
             return
         carried = round(initial + energy * (1 - correction / 100) / capacity * 100, 1)
-        if self._car_reading() == self._seen_soc:
+        if self._car_reading() == self._seen_soc and (
+            self._plug_hidden or not self._car_spoke_just_now()
+        ):
             # The car has not spoken since. Between two polls in a row, too: that
             # is a blink of the power or the same car plugged in again.
             self._carried_soc = self._seen_soc
@@ -1382,6 +1389,13 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         entity_id = self._external_soc_entity_id()
         reading = self._read_external_soc(entity_id) if entity_id and self.hass else None
         return reading if isinstance(reading, float) else None
+
+    def _car_spoke_just_now(self) -> bool:
+        """Whether its reading is too new to have missed much of the charge."""
+        state = self.hass.states.get(self._external_soc_entity_id() or "")
+        return state is not None and (
+            (dt_util.utcnow() - state.last_updated).total_seconds() < _JUST_SPOKE_SECONDS
+        )
 
     def _read_external_soc(self, entity_id: str) -> float | str:
         """Current car SOC as a plausible percentage, or why it is unusable."""

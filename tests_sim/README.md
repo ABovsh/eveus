@@ -46,7 +46,7 @@ and `mid_poll` aim there; a longer run of random waits does not.
 
 `known_bugs.json` lists the bugs users met since 4.27. One with a `life` is
 noticed by the rules, and `verify` replays it on the release that had it. One
-without is a known gap. `score` counts how many the random lives find with no
+without is a known gap. One caught before a release has `broken: null`. `score` counts how many the random lives find with no
 hint. Raise these two numbers, not coverage or killed mutants.
 
 A run of 100 lives meets under a third of the pairs of trouble and event, the
