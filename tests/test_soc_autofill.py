@@ -85,7 +85,6 @@ def test_energy_already_delivered_is_backed_out_of_the_anchor() -> None:
     """A late-observed session start must not double-count delivered energy."""
     entity, updater, _ = _build(car_soc=60, capacity=60, correction=5)
 
-    _poll(entity, updater, 3)
     _poll(entity, updater, 4, session_energy=5.0)
 
     # 60% minus 5 kWh grid * 0.95 efficiency on a 60 kWh pack.
@@ -202,7 +201,7 @@ def test_a_restarted_session_seeds_after_a_failed_first_read() -> None:
     _poll(entity, updater, 3)
     _poll(entity, updater, 4)
     entity.hass = HelperHass({CAR_SOC: 62})
-    _poll(entity, updater, 5)
+    _poll(entity, updater, 5, session_energy=2.0)
     _poll(entity, updater, 4, session_energy=2.0)
 
     assert entity.native_value == pytest.approx(62 - 2.0 * 0.95 / 60 * 100)
@@ -380,7 +379,6 @@ def test_missing_battery_capacity_blocks_a_rebased_seed() -> None:
     entity, updater, calc = _build(car_soc=55, seed=20)
     calc.set_value("battery_capacity", None)
 
-    _poll(entity, updater, 3)
     _poll(entity, updater, 4, session_energy=3.0)
 
     assert entity.native_value == 20
@@ -583,7 +581,6 @@ def test_an_anchor_below_zero_is_rejected_not_clamped() -> None:
     """A nonsense rebase must leave the user's value alone, not read 0%."""
     entity, updater, _ = _build(car_soc=1, seed=20, capacity=60, correction=0)
 
-    _poll(entity, updater, 3)
     _poll(entity, updater, 4, session_energy=10.0)
 
     assert entity.native_value == 20
@@ -636,7 +633,6 @@ def test_a_missing_capacity_names_itself_in_the_log(caplog) -> None:
     calc.set_value("battery_capacity", None)
 
     with caplog.at_level(logging.WARNING, logger=number_module._LOGGER.name):
-        _poll(entity, updater, 3)
         _poll(entity, updater, 4, session_energy=3.0)
 
     warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
@@ -926,7 +922,6 @@ def test_an_out_of_range_correction_names_itself(caplog) -> None:
     calc.set_value("soc_correction", 150)
 
     with caplog.at_level(logging.WARNING, logger=number_module._LOGGER.name):
-        _poll(entity, updater, 3)
         _poll(entity, updater, 4, session_energy=3.0)
 
     assert entity.native_value == 20
@@ -966,7 +961,6 @@ def test_an_anchor_landing_exactly_on_zero_is_accepted() -> None:
     """A car at 0% with nothing delivered anchors at 0, it is not 'out of range'."""
     entity, updater, _ = _build(car_soc=10, seed=20, capacity=60, correction=0)
 
-    _poll(entity, updater, 3)
     # 10% of 60 kWh = 6 kWh; backing exactly that out lands on 0.
     _poll(entity, updater, 4, session_energy=6.0)
 
@@ -988,7 +982,6 @@ def test_the_extreme_usable_corrections_still_rebase(correction) -> None:
     """0% loss and just-under-100% loss are both usable in the rebase."""
     entity, updater, _ = _build(car_soc=80, seed=20, capacity=60, correction=correction)
 
-    _poll(entity, updater, 3)
     _poll(entity, updater, 4, session_energy=2.0)
 
     expected = 80 - 2.0 * (1 - correction / 100) / 60 * 100
@@ -999,7 +992,6 @@ def test_a_hundred_percent_correction_blocks_the_rebase(caplog) -> None:
     """A 100% loss means no energy reaches the battery — the rebase is undefined."""
     entity, updater, calc = _build(car_soc=80, seed=20, capacity=60, correction=100)
 
-    _poll(entity, updater, 3)
     _poll(entity, updater, 4, session_energy=2.0)
 
     assert entity.native_value == 20
@@ -1012,7 +1004,6 @@ def test_session_energy_exactly_at_the_ceiling_is_still_usable() -> None:
 
     entity, updater, _ = _build(car_soc=100, seed=20, capacity=MAX_ENERGY_KWH, correction=0)
 
-    _poll(entity, updater, 3)
     _poll(entity, updater, 4, session_energy=float(MAX_ENERGY_KWH))
 
     assert entity.native_value == 0

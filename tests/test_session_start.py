@@ -24,7 +24,7 @@ def clock(monkeypatch):
         (107.0, 2.0, 3500, 5.0),  # Another one, which began in the gap.
         (107.0, 2.0, None, 5.0),  # No clock: the meters alone decide.
         (None, 2.0, 3500, None),  # Nothing can be told.
-        (3.0, 2.0, 3500, None),  # Counter A was reset.
+        (3.0, 2.0, 3500, 0.0),  # Counter A was reset.
     ],
 )
 def test_a_session_is_told_by_counter_a_and_its_clock(

@@ -74,11 +74,11 @@ class SessionStart:
 
     def delivered(self, counter: float | None, energy: float) -> float | None:
         """What went between the two session starts (kWh); None when a charger
-        that has just booted does not tell, or when counter A was reset."""
+        that has just booted does not tell, and 0 when counter A was reset."""
         if counter is None or self.counter is None:
             return None
         by_counter = counter - energy - self.counter
-        return by_counter if by_counter >= -_METERS_APART_KWH else None
+        return max(by_counter, 0.0)
 
     def moved(
         self, counter: float | None, energy: float, clock: float | None = None

@@ -8,7 +8,6 @@ import time
 from typing import Any, Final
 
 import dataclasses
-from datetime import datetime
 
 from homeassistant.components.number import (
     NumberEntity,
@@ -23,7 +22,6 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.entity import EntityCategory
-from homeassistant.util import dt as dt_util
 from homeassistant.const import (
     UnitOfElectricCurrent,
 )
@@ -879,13 +877,11 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         self._car_was_out = False
         # The config entry already knows the session that is running.
         self._cycle_saved = False
-        # When this plug-in was last seen with next to nothing delivered yet,
-        # and how much that was (kWh).
-        self._untouched_at: datetime | None = None
-        self._untouched_kwh = 0.0
-        # What the car's sensor showed then. After a restart its timestamps are
-        # new, and only the same value tells that the car has not spoken since.
+        # What the car's sensor showed when next to nothing was delivered yet, and
+        # how much that was (kWh). Only the same value tells that the car has not
+        # spoken since: its other details and a restart renew the timestamps.
         self._untouched_soc: float | None = None
+        self._untouched_kwh = 0.0
         # What the car's sensor showed as the session was last read, and whether
         # the plug was out of sight since. Energy carried over that is newer than
         # a reading that has not changed; ``_carried_soc`` keeps such a reading.
@@ -997,7 +993,7 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
     def _forget_seed(self) -> None:
         self._session_seeded = False
         self._seed_warned = False
-        self._untouched_at = self._untouched_soc = None
+        self._untouched_soc = None
         if not self._plug_hidden:
             self._carried_soc = None
         self._soc_calculator.last_seed = {}
@@ -1212,7 +1208,7 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         )
         moved = self._session_start.moved(counter, energy, self._updater.snapshot.session_time_s)
         if moved is None:
-            if self._session_start.restored:
+            if self._session_start.restored and self._car_reading() != self._seen_soc:
                 # Home Assistant and the charger have both just started, and the
                 # meters are not back yet. The car can be read now; without it
                 # the energy is carried once they are.
@@ -1228,8 +1224,12 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         pause = self._session_start.began_after(clock)
         # Saved with the carried value, or a crash would carry it again.
         self._session_start.note(counter, energy)
+        reading = self._car_reading()
         if clock <= _JUST_RESTARTED_SECONDS or (
             pause is not None and pause <= latest
+        ) or (
+            # The same car, asleep since: 1.33 was resumed during an outage.
+            reading is not None and reading == self._seen_soc
         ):
             self._carry_over_restart(moved)
 
@@ -1290,10 +1290,7 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         delivered = snapshot.session_energy_kwh
         if delivered is None:
             return f"the charger reported an unusable session energy ({snapshot.raw['sessionEnergy']!r})"
-        if (
-            external == self._untouched_soc if self._untouched_at is None
-            else self.hass.states.get(entity_id).last_updated <= self._untouched_at
-        ):
+        if external == self._untouched_soc:
             # The car last spoke before the charge began: the charger was out of
             # reach for the start of a scheduled charge while the car slept.
             delivered = self._untouched_kwh
@@ -1325,8 +1322,7 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
                 self._cycle_saved = False  # Worth keeping through a crash.
         elif energy and energy != self._untouched_kwh and reading is not None:
             return  # Not a new one, though the charge has gone on since.
-        self._untouched_at, self._untouched_soc = dt_util.utcnow(), reading
-        self._untouched_kwh = energy
+        self._untouched_soc, self._untouched_kwh = reading, energy
 
     def _car_reading(self) -> float | None:
         """What the car's sensor shows now, if there is a usable one."""
