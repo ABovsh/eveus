@@ -264,7 +264,6 @@ _LEGACY_INIT_VERSION_LIMIT: Final = 200
 # /init is the only proof of 1.x: a transient failure is retried this much later.
 _INIT_RETRY_SECONDS: Final = 300
 _MANUAL_MODE_STORAGE_KEY: Final = "manual_mode_started_at"
-_MANUAL_MODE_CLOCK_KEY: Final = "manual_mode_session_time"
 _R3018_WIFI_STORAGE_KEY: Final = "r3018_wifi_host"
 # Stop deferring state interpretation after this many failed discovery attempts.
 _INIT_STATE_DEFER_ATTEMPTS: Final = 3
@@ -720,13 +719,8 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         if type(started_at) in (int, float) and 0 <= started_at <= now:
             self._manual_mode_loaded = True
             self._limits_saved[_MANUAL_MODE_STORAGE_KEY] = started_at
-            clock = saved.get(_MANUAL_MODE_CLOCK_KEY)
-            if type(clock) in (int, float):
-                self._limits_saved[_MANUAL_MODE_CLOCK_KEY] = clock
-            else:
-                clock = None
             if started_at > 0:
-                self._reve.manual_mode.restore_started_at(started_at, now=now, clock=clock)
+                self._reve.manual_mode.restore_started_at(started_at, now=now)
 
     def _reve_storage_values(self) -> dict[str, int | float | str]:
         values: dict[str, int | float | str] = dict(self._reve.limit_values())
@@ -735,9 +729,6 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         started_at = self._reve.manual_mode.started_at
         if started_at is not None or _MANUAL_MODE_STORAGE_KEY in self._limits_saved:
             values[_MANUAL_MODE_STORAGE_KEY] = started_at or 0
-        clock = self._reve.manual_mode.started_clock
-        if clock is not None:
-            values[_MANUAL_MODE_CLOCK_KEY] = clock
         return values
 
     def _save_reve_limits(self) -> None:

@@ -17,7 +17,7 @@
 - **REVE: Last Session showed 0 kWh for a charge whose energy was never read.** It now shows Unknown.
 - **REVE: Last Session energy and cost could miss the last minutes of a charge.** The charge ended soon after a gap in the charger's detailed data.
 - **REVE: Last Session voltages and box temperature stayed from the older charge after an unseen replug.** They are now read again when a new session is found.
-- **REVE: Manual mode could stay on for the next car.** It took a replug during a Stop, during a gap in the charger's detailed data, or while Home Assistant restarted.
+- **REVE: Manual mode could stay on for the next car.** It took a replug during a long gap in the charger's detailed data or a network outage.
 - **Session Cost statistics were wrong when a new charge began unseen.** Part of a cost was lost, or the whole cost was added twice after a Home Assistant crash.
 - **Counter A and B cost since a reset could be added to the long-term statistics twice.** It took a Home Assistant crash within a quarter of an hour of the reset being seen.
 

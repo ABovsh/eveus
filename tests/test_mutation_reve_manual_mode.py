@@ -12,7 +12,7 @@ from custom_components.eveus import reve
 @pytest.fixture
 def clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     now = [1000.0]
-    monkeypatch.setattr(reve, "time", SimpleNamespace(time=lambda: now[0]))
+    monkeypatch.setattr(reve, "time", SimpleNamespace(time=lambda: now[0], monotonic=lambda: now[0]))
     return now
 
 

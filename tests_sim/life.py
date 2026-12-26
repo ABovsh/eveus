@@ -437,11 +437,10 @@ class Life:
             self.last_seen = (self.unplugged_at, self.left_after, self.charger.sessions[-1]["cost"])
 
     def meters_tell(self, energy: float) -> bool:
-        """Counter A tells a session nobody saw end from the running one; the
-        lifetime meter, which runs 14 % ahead on 1.33, does when A was reset."""
+        """Counter A tells a session nobody saw end from the running one, unless
+        it was reset meanwhile."""
         reset = self.clock.monotonic() - self.last_reset < self.charger.seconds + 7200
-        ahead = 0.18 if self.charger.family == "legacy" else 0.03
-        return energy > 0.15 + (ahead * self.charger.energy if reset else 0.0)
+        return energy > 0.15 and not reset
 
     def watch_swapped_car(self) -> None:
         """Accept the one swap Home Assistant cannot notice.
@@ -571,9 +570,16 @@ class Life:
         if self.quick_swap and self.left_after < SWAP_UNSEEN:
             # The first one was gone before its session had a clock to compare.
             self.soc_known, self.mode_unknown = False, True
-        if self.quick_swap and self.left_after < 94 and not self.settled(90):
-            # With a poll missed as well, the clock lost less than it is trusted to.
+        if self.quick_swap and (self.left_after < 94 or self.settled(90)) and not getattr(
+            self.charger, "has_manual_control", True
+        ):
+            # Older REVE does not tell its mode, and nobody saw the car leave.
             self.mode_unknown = True
+        if self.quick_swap and self.plan["car"] == "rare" and self.charger.requests and (
+            self.plugged_at - self.charger.requests[-1][0] < 5
+        ):
+            # One sensor speaks for one car: here it is another's in the same poll.
+            self.soc_known = False
         self.same_level = same_level
         if same_level and (hidden or self.quick_swap):
             # Out of sight or between two polls, a car with the reading of the one
@@ -619,6 +625,14 @@ class Life:
     async def do_car_ready(self, ready: bool) -> None:
         self.car_waited = True
         self.charger.app_command("car_ready", ready)
+
+    async def do_car_details(self) -> None:
+        """The car's sensor changes only its attributes, not the level."""
+        self.world.publish_car(range=round(self.clock.monotonic()))
+
+    async def do_clock(self, seconds: float) -> None:
+        """The clock of the server is corrected."""
+        self.clock.start += seconds
 
     async def do_car_sensor(self, works: bool) -> None:
         """The car's own sensor goes away, as cars that fall asleep do."""
@@ -1086,6 +1100,11 @@ class Life:
         ):
             # The clock is trusted to a minute over a restart.
             self.mode_unknown = True
+        if crash and since_plug < SAVED and self.charger.plugged and self.charger.sessions and (
+            not self.charger.sessions[-1]["energy"]
+        ):
+            # Two cars in turn waited for their charge: the saved record is of the first.
+            self.soc_known = False
         if crash and not self.seen_plug and self.last_seen is None and self.clock.monotonic() - self.unplugged_at < SAVED:
             if self.charger.sessions:
                 # It saw the last car leave but had not saved that.

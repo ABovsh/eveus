@@ -452,6 +452,7 @@ MISHAPS = (
     [["net", False], ["wait", 100], ["net", True]], [["net", False], ["wait", 700], ["net", True]],
     [["power", False], ["wait", 60], ["power", True]], [["unplug"], ["plug", 55]],
     [["before_poll"]], [["mid_poll"]], [["miss_a_poll"]], [["app", "stop", True]], [["app", "stop", False]],
+    [["car_details"]],
 )
 
 

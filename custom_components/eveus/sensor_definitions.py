@@ -157,7 +157,7 @@ class OptimizedEveusSensor(EveusSensorBase):
         self._meter_context = None
         self._meter_clock = None
         self._meter_clock_at: float | None = None
-        self._session_start = SessionStart(updater)
+        self._session_start = SessionStart()
         self._meter_bucket = None
         self._publication_override = False
         self._publication_value = None
@@ -247,9 +247,8 @@ class OptimizedEveusSensor(EveusSensorBase):
         energy, counter = snapshot.session_energy_kwh, counter_a(self._updater)
         if energy is None:
             return False
-        total = snapshot.get("totalEnergy")
-        moved = self._session_start.moved(counter, energy, snapshot.session_time_s, total)
-        self._session_start.note(counter, energy, total)
+        moved = self._session_start.moved(counter, energy, snapshot.session_time_s)
+        self._session_start.note(counter, energy)
         return bool(moved)
 
     def _band_reached(self, energy: Any) -> bool:
@@ -461,7 +460,6 @@ class _CostWindowData(ExtraStoredData):
                 data["session_time_at"] = self.session_time_at
             if self.start.counter is not None:
                 data["session_start"] = self.start.counter
-                data["session_total"], data["session_energy"] = self.start.total, self.start.energy
         return data
 
 
@@ -634,8 +632,6 @@ class MonetaryCostSensor(OptimizedEveusSensor):
             self._meter_clock_at = stored_nonnegative_number(data.get("session_time_at"))
             self._session_start.restore(
                 stored_start(data.get("session_start")), self._meter_clock_at,
-                stored_start(data.get("session_total")),
-                stored_nonnegative_number(data.get("session_energy")),
             )
         value = data.get("value")
         if (

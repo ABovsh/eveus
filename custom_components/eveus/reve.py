@@ -139,12 +139,6 @@ _MINUTES_PER_DAY: Final = 1440
 # How far the station's session clock may trail Home Assistant's before a
 # restored manual mode is taken to belong to an older session.
 _RESTORE_SLACK_SECONDS: Final = 60
-# The same between two polls of which the first showed a Stop: the clock is known
-# to run on through that, so a Stop that is gone with less was another plug-in's.
-_STOP_SLACK_SECONDS: Final = 30
-# Only a session shorter than this can be passed by the next one's clock during
-# a gap that the age check above does not notice.
-_SHORT_SESSION_SECONDS: Final = 300
 # As the SOC limit compares the session clock over a gap in the readings.
 _LONG_GAP_SECONDS: Final = 300
 _LONG_GAP_SLACK_SECONDS: Final = 120
@@ -1050,15 +1044,11 @@ class ManualMode:
 
     def __init__(self) -> None:
         self._started_at: float | None = None
-        # The session clock then: a lower one belongs to another plug-in.
-        self._started_clock: float | None = None
         self._restore_age_pending = False
         self._gap_age_pending = False
         self._session_time: float | None = None
         self._session_time_at = 0.0
         self._readings_missed = False
-        # Whether the poll at that time showed a Stop.
-        self._stopped = False
         self._unplugged = False
         self._reported: bool | None = None
         self._supported = False
@@ -1098,14 +1088,9 @@ class ManualMode:
         """When the latch became active, as a Unix time for restore."""
         return self._started_at
 
-    @property
-    def started_clock(self) -> float | None:
-        """What the session clock showed then, if it was known."""
-        return self._started_clock if self._started_at is not None else None
-
     def _start(self) -> None:
         if self._started_at is None or self._restore_age_pending:
-            self._started_at, self._started_clock = time.time(), self._session_time
+            self._started_at = time.time()
         self._restore_age_pending = False
 
     def command(self, command: int) -> None:
@@ -1124,20 +1109,15 @@ class ManualMode:
         now = time.time()
         self.restore_started_at(now - max(0.0, on_for), now=now)
 
-    def restore_started_at(
-        self, started_at: float, *, now: float, clock: float | None = None
-    ) -> None:
+    def restore_started_at(self, started_at: float, *, now: float) -> None:
         """Keep the saved start time when it still belongs to this plug-in."""
         if self._unplugged or self._reported is not None:
             return
         session = self._session_time
-        if session is not None and (
-            session + _RESTORE_SLACK_SECONDS < now - started_at
-            or clock is not None and session < clock
-        ):
+        if session is not None and session + _RESTORE_SLACK_SECONDS < now - started_at:
             return
         if self._started_at is None or started_at < self._started_at:
-            self._started_at, self._started_clock = started_at, clock
+            self._started_at = started_at
             self._restore_age_pending = session is None
 
     def observe(
@@ -1158,38 +1138,26 @@ class ManualMode:
         elapsed = payload.get("sessionTime") if session_measured else None
         self._readings_missed = self._readings_missed or not session_measured
         if type(elapsed) in (int, float):
-            now = time.time()
+            now, at = time.time(), time.monotonic()
             if self._session_time is not None and (
                 elapsed < self._session_time
                 or (
-                    # It advanced less than the gap took: another plug-in.
-                    self._readings_missed and self._session_time < _SHORT_SESSION_SECONDS
-                    and elapsed - self._session_time + _RESTORE_SLACK_SECONDS
-                    < now - self._session_time_at
-                )
-                or (
-                    # The same for a longer one, once the gap leaves no doubt.
-                    self._readings_missed and now - self._session_time_at > _LONG_GAP_SECONDS
+                    # It advanced less than a long gap took: another plug-in.
+                    self._readings_missed and at - self._session_time_at > _LONG_GAP_SECONDS
                     and elapsed - self._session_time + _LONG_GAP_SLACK_SECONDS
-                    < (1 - _LONG_GAP_SLACK_RATIO) * (now - self._session_time_at)
-                )
-                or (
-                    self._stopped and charging_command not in (None, _COMMAND_STOP)
-                    and elapsed - self._session_time + _STOP_SLACK_SECONDS
-                    < now - self._session_time_at
+                    < (1 - _LONG_GAP_SLACK_RATIO) * (at - self._session_time_at)
                 )
             ):
                 self._started_at = None
             if self._restore_age_pending or self._gap_age_pending:
                 self._restore_age_pending = False
                 self._gap_age_pending = False
-                if self._started_at is not None and (
-                    elapsed + _RESTORE_SLACK_SECONDS < now - self._started_at
-                    or self._started_clock is not None and elapsed < self._started_clock
+                if (
+                    self._started_at is not None
+                    and elapsed + _RESTORE_SLACK_SECONDS < now - self._started_at
                 ):
                     self._started_at = None
-            self._session_time, self._session_time_at = elapsed, now
-            self._stopped = charging_command == _COMMAND_STOP
+            self._session_time, self._session_time_at = elapsed, at
             self._readings_missed = False
         if self._reported is False:
             self._started_at = None
