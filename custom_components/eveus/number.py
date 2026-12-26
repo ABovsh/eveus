@@ -68,6 +68,7 @@ from .control_base import CommandBackedEntity
 from .reve import FAMILY_REVE
 from .session_start import SessionStart, counter_a, stored_start
 from .soc_limit import (
+    SocLimitController,
     session_clock_fell_behind,
     session_clock_fell_behind_in_stop,
     stored_nonnegative_number,
@@ -893,6 +894,9 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         # The start of the session before a restart, kept for the SOC limit when
         # the car was read before counter A could tell whether it is the same.
         self._unsettled: SessionStart | None = None
+        # The SOC limit's stops as counter A went missing: a later one is of the
+        # session that runs now.
+        self._stops_before: int | None = None
         # No car was connected when the charger last told.
         self._car_was_out = False
         # The config entry already knows the session that is running.
@@ -1084,7 +1088,7 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
             # reporting it, and must not re-arm seeding mid-session.
             self._forget_seed()
             # The next plug-in has no energy to carry or elapsed gap to check.
-            self._unsettled = None
+            self._unsettled = self._stops_before = None
             self._cycle_session_energy = None
             self._carried_from = None
             self._session_start.forget()
@@ -1196,6 +1200,8 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
             return
         counter = counter_a(self._updater)
         total = self._updater.snapshot.get("totalEnergy")
+        if counter is None and self._stops_before is None:
+            self._stops_before = self._soc_limit_stops()
         before = self._cycle_session_energy
         # Noted first: a carried value is saved together with this reading.
         self._cycle_session_energy = energy
@@ -1226,14 +1232,25 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
             ):
                 self._tell_soc_limit()
         self._session_start.note(counter, energy, total)
+        if counter is not None:
+            self._stops_before = None
         self._seen_soc = self._car_reading()
         self._plug_hidden = self._updater.snapshot.plugged_in is None
 
-    def _tell_soc_limit(self) -> None:
-        """A stop it remembers belongs to the session before this one."""
+    def _soc_limit(self) -> SocLimitController | None:
         runtime_data = getattr(self._updater.config_entry, "runtime_data", None)
-        if runtime_data is not None:
-            runtime_data.soc_limit.note_new_session()
+        return None if runtime_data is None else runtime_data.soc_limit
+
+    def _soc_limit_stops(self) -> int | None:
+        limit = self._soc_limit()
+        return None if limit is None else limit.stops_begun
+
+    def _tell_soc_limit(self) -> None:
+        """A stop it remembers belongs to the session before this one, unless it
+        was made while counter A could not tell the two apart."""
+        limit = self._soc_limit()
+        if limit is not None and self._stops_before in (None, limit.stops_begun):
+            limit.note_new_session()
 
     def _find_unseen_session(
         self, before: float | None, energy: float, counter: float | None, total: float | None
@@ -1284,8 +1301,9 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         if not capacity or initial is None or not 0 <= correction < 100:
             return
         carried = round(initial + energy * (1 - correction / 100) / capacity * 100, 1)
-        if self._plug_hidden and self._car_reading() == self._seen_soc:
-            # Between two polls in a row it is another plug-in, not a power cut.
+        if self._car_reading() == self._seen_soc:
+            # The car has not spoken since. Between two polls in a row, too: that
+            # is a blink of the power or the same car plugged in again.
             self._carried_soc = self._seen_soc
         self._apply_value(carried)
         calc.last_seed = {

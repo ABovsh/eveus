@@ -431,6 +431,10 @@ class Life:
             self.unseen_start = self.charger.sessions[-1]
         if self.last_seen is None and self.quick_swap and self.clock.monotonic() - self.plugged_at < 40:
             self.last_seen = (self.unplugged_at, self.left_after, self.charger.sessions[-1]["cost"])
+        left = not self.charger.plugged and self.clock.monotonic() - self.unplugged_at < 40
+        if self.last_seen is None and left and self.charger.sessions:
+            # Nor was it seen to leave; another may come before the next question.
+            self.last_seen = (self.unplugged_at, self.left_after, self.charger.sessions[-1]["cost"])
 
     def meters_tell(self, energy: float) -> bool:
         """Counter A tells a session nobody saw end from the running one; the
@@ -501,6 +505,7 @@ class Life:
     swap_before_fault: float | None = None
     settings_off_until = float("-inf")
     lit_until = float("inf")
+    resumed_at = float("-inf")
     dark_from = seen_seconds = plugged_at = unplugged_at = 0.0
     last_seen: tuple[float, float, float] | None = None
     unseen_start: dict[str, float] | None = None
@@ -567,9 +572,9 @@ class Life:
             # The first one was gone before its session had a clock to compare.
             self.soc_known, self.mode_unknown = False, True
         self.same_level = same_level
-        if same_level and hidden:
-            # Out of sight, a car with the reading of the one before looks like
-            # the same car, asleep since before a power cut.
+        if same_level and (hidden or self.quick_swap):
+            # Out of sight or between two polls, a car with the reading of the one
+            # before is the same car, asleep since before a power cut.
             self.soc_known = False
         self.world.publish_car()
         self.say("plug", soc)
@@ -688,7 +693,7 @@ class Life:
             self.stop_since = self.clock.monotonic()
         if stopped and not self.charger.stop and getattr(self.charger, "word_only", False):
             # A new session there: what it began with now holds the energy before.
-            self.typed_soc = None
+            self.typed_soc, self.resumed_at = None, self.clock.monotonic()
             if not self.stop_seen:
                 # Over before a poll: only a new session is left, as after a replug.
                 self.soc_known, self.shown_soc = self.soc_known and self.plan["car"] == "live", 0.0
@@ -781,8 +786,8 @@ class Life:
         elif name == "initial_soc":
             self.shown_soc = 0.0
             self.soc_known = abs(value - self.start_soc) < 0.5
-            # Typed before Home Assistant saw the car, it gives way to the plug-in.
-            seen = self.settled(90) and self.clock.monotonic() - self.plugged_at > 120
+            # Typed before Home Assistant saw the car (or 1.33's new session), it gives way.
+            seen = self.settled(90) and self.clock.monotonic() - max(self.plugged_at, self.resumed_at) > 120
             self.typed_soc = float(value) if self.charger.plugged and seen else None
             self.typed_early = self.charger.plugged and not seen
         elif name == "limit_soc_enabled":
@@ -1097,6 +1102,13 @@ class Life:
             self.started_at = self.clock.monotonic()
             self.started_dark = not (self.charger.power and self.charger.net)
             await self.world.start()
+            if self.readable and self.stop_seconds < 64 and (
+                0 <= self.power_cut_at - self.limit_stop_at < 40
+                and self.started_at - self.limit_stop_at < 100
+            ):
+                # Stopped, cut and restarted within one minute between two readings:
+                # less than that tells nothing, so the new session looks resumed.
+                self.resumed = True
 
     async def do_reload(self) -> None:
         if self.world.loaded:

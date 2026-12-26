@@ -177,6 +177,8 @@ class SocLimitController:
         # the session changed while its Stop command was awaiting) can neither
         # touch the latch nor emit a duplicate event.
         self._generation = 0
+        # Stops begun since the start: tells one of this session from an older one.
+        self.stops_begun = 0
         self._stop_task: asyncio.Task | None = None
         # The latch is kept on disk so a restart, or a reload when options are
         # saved, does not stop again a charge the user deliberately resumed. A
@@ -732,6 +734,7 @@ class SocLimitController:
         # Bound to this session's energy so a missed boundary can't carry it over.
         if self._pending is None:
             self._stop_attempted = False
+            self.stops_begun += 1
             self._pending = (soc, target)
             self._pending_energy = energy
             if session_time is not None or self._confirmed_target is None:
