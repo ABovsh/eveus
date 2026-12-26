@@ -127,7 +127,7 @@ def _setup_ids(updater: Any) -> list[str]:
     updater._schedule_refresh = lambda: None
     added: list[Any] = []
     entry = SimpleNamespace(
-        entry_id="e1", data={"soc_mode": "basic"},
+        entry_id="e1", data={"soc_mode": "basic", "firmware_family": updater.firmware_family},
         runtime_data=EveusRuntimeData(
             updater=updater, device_number=1, title="Eveus Charger",
             soc_calculator=None, soc_limit=None, phases=1,

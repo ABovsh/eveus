@@ -4,22 +4,14 @@
 
 ### 🐛 Fixed
 
-- **REVE: the SOC limit could let a car charge past Target SOC after a power cut.** It took a stop in the first minutes after the plug-in and a power cut right after it, also when the network was down or Home Assistant restarted then.
-- **The SOC limit missed a car swapped while Home Assistant restarted.** When the limit had stopped the first car, the next one could charge past Target SOC.
+- **The SOC limit could let a car charge past Target SOC.** On REVE it took a power cut right after a stop in the first minutes of a charge; on any charger, another car plugged in while Home Assistant restarted.
 - **The SOC limit could stop a charge again right after you resumed it.** It took turning Stop Charging off in Home Assistant within seconds of the stop at Target SOC.
-- **Battery level was several percent low after some power cuts.** It took a crash of Home Assistant or a network outage together with the cut, or a car whose sensor had not reported since the charge began. With the SOC limit on, the charge could then run past Target SOC.
-- **Eveus 1.33: battery level fell back after a Stop or a power cut.** This firmware starts a new session then. The energy delivered before is now kept, also when the car's sensor is asleep.
-- **Battery level was too low when Home Assistant missed the start of a scheduled charge.** After a restart or an outage, the car's reading from before the charge was taken as the level now.
-- **Initial SOC typed during a charger fault kept the car's own reading out.** With no car connected before the fault, the next charge started from the typed value.
-- **Target SOC, Initial SOC and the SOC limit switch could go back to old values after a Home Assistant crash.** Changes from the last 15 minutes were lost: a limit you had just turned on could be off again.
-- **The SOC limit switched itself off when the charger ignored a command.** The charger had accepted turning Disable all limits off but left it on. A reload right after that no longer matters either.
-- **REVE: Stop Charging showed on for up to a minute while the car was charging.** It took a power cut and a network outage right after a stop at Target SOC.
-- **REVE: Last Session showed 0 kWh for a charge whose energy was never read.** It now shows Unknown.
-- **REVE: Last Session energy and cost could miss the last minutes of a charge.** The charge ended soon after a gap in the charger's detailed data.
-- **REVE: Last Session voltages and box temperature stayed from the older charge after an unseen replug.** They are now read again when a new session is found.
-- **REVE: Manual mode could stay on for the next car.** It took a replug during a long gap in the charger's detailed data or a network outage.
-- **Session Cost statistics were wrong when a new charge began unseen.** Part of a cost was lost, or the whole cost was added twice after a Home Assistant crash.
-- **Counter A and B cost since a reset could be added to the long-term statistics twice.** It took a Home Assistant crash within a quarter of an hour of the reset being seen.
+- **The SOC limit switched itself off when the charger ignored a command.** The charger had accepted turning Disable all limits off but left it on.
+- **Target SOC, Initial SOC and the SOC limit switch could go back to old values after a Home Assistant crash.** Changes from the last 15 minutes were lost.
+- **Battery level could be too low after a power cut or a scheduled charge that began unseen.** It took a restart of Home Assistant, a network outage or a silent car sensor at the same time.
+- **Costs could be counted wrong in the long-term statistics.** Part of a Session Cost was lost when a charge began unseen, and Session, Counter A or Counter B cost could be added twice after a Home Assistant crash.
+- **REVE: Last Session could keep old or incomplete values.** The last minutes of a charge, or the voltages and box temperature after an unseen replug, were missed; a charge whose energy was never read showed 0 kWh instead of Unknown.
+- **After an update from Eveus to REVE firmware, some REVE sensors did not work until Home Assistant restarted.** Manual mode, REVE API and the session voltages now work right after the update.
 
 ## 4.35.0 - 2026-12-23
 

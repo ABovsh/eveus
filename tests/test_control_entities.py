@@ -1136,6 +1136,7 @@ def test_binary_sensor_setup_entry_adds_all_status_entities() -> None:
 
     added: list = []
     entry = SimpleNamespace(
+        data={},
         runtime_data=SimpleNamespace(
             updater=EveusTestUpdater({}),
             device_number=2,

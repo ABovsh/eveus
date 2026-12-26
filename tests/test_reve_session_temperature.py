@@ -141,7 +141,7 @@ def _last(updater: Any, **data: Any) -> Any:
     updater._schedule_refresh = lambda: None
     added: list[Any] = []
     entry = SimpleNamespace(
-        entry_id="e1", data={"soc_mode": "basic", **data},
+        entry_id="e1", data={"soc_mode": "basic", "firmware_family": updater.firmware_family, **data},
         runtime_data=EveusRuntimeData(
             updater=updater, device_number=1, title="Eveus Charger",
             soc_calculator=None, soc_limit=None, phases=1,
