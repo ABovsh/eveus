@@ -85,8 +85,6 @@ class Charger:
 
     family = "classic"
     zone = 2
-    # 1.33 ignores a Stop from outside, so nobody can ask it for one.
-    obeys_stop = True
 
     def __init__(self, clock: Clock, *, capacity: float = 50.0, pauses: bool = False) -> None:
         self.clock, self.capacity = clock, capacity
@@ -133,9 +131,6 @@ class Charger:
         self.took_no_notice = False
         self.damage: tuple[str, float] | None = None
         self.zero_meters = 0
-
-    # How much more the lifetime meter and counter B count than the session does.
-    total_runs_ahead = 0.0
 
     # -- physics
 
@@ -211,9 +206,8 @@ class Charger:
                 self.cost += money
                 self.spent += money
                 self.counted += energy
-                more = energy * (1 + self.total_runs_ahead)
-                self.total += more
-                self.meters = [self.meters[0] + energy, self.meters[1] + more]
+                self.total += energy
+                self.meters = [value + energy for value in self.meters]
                 self.meter_costs = [value + money for value in self.meter_costs]
                 self.soc += energy / self.capacity * 100
             self._note_state()
@@ -561,17 +555,10 @@ class Legacy(Classic):
     STOP_BIT, SCHEDULE_BIT = 1 << 9, 1 << 3
 
     def __init__(self, clock: Clock, *, version: str = "1.51", **options) -> None:
-        # 1.33 has no flag keys, only the word, and cannot tell a car during a Stop.
-        self.word_only = version == "1.33"
-        self.obeys_stop = not self.word_only
-        # Recorded: the lifetime meter took 1.221 kWh while the session took 1.070.
-        self.total_runs_ahead = 0.14 if self.word_only else 0.0
         super().__init__(clock, **options)
 
     def first_reply(self) -> dict[str, Any]:
-        reply = fixture(
-            "fw133_charging_main.json" if self.word_only else "fw151_unknown_state_main.json"
-        )
+        reply = fixture("fw151_unknown_state_main.json")
         reply.update(limitsStatus=0, timeZone=self.zone, tarif_2_status=0, current_tarif=0)
         return reply
 
@@ -581,8 +568,6 @@ class Legacy(Classic):
 
     @property
     def pilot(self) -> int:
-        if self.word_only and self.stop:
-            return 4
         if not self.plugged:
             return 1
         return 3 if self.charging else 2
@@ -594,16 +579,11 @@ class Legacy(Classic):
             state=20 if self.stop else self.CODES[self.state], pilot=self.pilot,
             limitsStatus=self.STOP_BIT if self.stop else 0,
         )
-        if self.word_only:
-            reply["evseEnabled"] = 1
         return reply
 
     def answer(self, path: str, data: Any, headers: dict) -> Reply:
         if path == "/init":
-            reply = fixture("fw151_init.json")
-            if self.word_only:
-                reply["ESP_SW_version"] = 133
-            return Reply(200, reply)
+            return Reply(200, fixture("fw151_init.json"))
         if path == "/pageEvent":
             key = headers.get("pageEvent")
             form = dict(parse_qsl(data))
@@ -615,36 +595,20 @@ class Legacy(Classic):
 
     def apply(self, key: str, value: Any) -> None:
         if key == "limitsStatus":
-            self.set_stop(bool(int(value) & self.STOP_BIT))
+            self.stop = bool(int(value) & self.STOP_BIT)
         elif key == "energyLimit":
             self.main[key] = value
-        elif key != "evseEnabled" or not self.word_only:
+        else:
             super().apply(key, value)
-
-    def set_stop(self, stop: bool) -> None:
-        # Recorded on 1.33: the session starts over when a Stop is released.
-        released, self.stop = self.stop and not stop, stop
-        if released and self.word_only and self.plugged:
-            self.new_session()
-
-    def app_command(self, name: str, value: Any) -> None:
-        if name != "stop":
-            super().app_command(name, value)
-            return
-        self.tick()
-        self.set_stop(value)
-        self._note_state()
 
     def controls(self) -> dict[str, Any]:
         # The page shows Ground control on for 2 and off for 1.
-        controls = {
+        return {
             "stop_charging": self.stop, "charging_current": self.current,
             "ground_protection": self.main["groundCtrl"] == 2,
             "schedule_1_start": clock_text(self.main["startSchedule1"]),
+            "limit_energy": self.main["energyLimit"],
         }
-        if not self.word_only:
-            controls["limit_energy"] = self.main["energyLimit"]
-        return controls
 
     def readings(self) -> dict[str, float]:
         return Charger.readings(self)

@@ -3,11 +3,10 @@
 The clock and the meters of a session start over at each plug-in and at each
 restart of the charger. After a gap in the readings the next session's clock can
 already be past the one read last. Counter A tells instead: what it had at the
-start of the session is higher for a later one. On the chargers recorded (1.33 and
-REVE) it counts exactly what the session meter does. The lifetime meter does not:
-on 1.33 it takes about 14 % more, which after a long gap looks like another
-session, so it is not asked. A reset of counter A during such a gap hides the new
-session.
+start of the session is higher for a later one. On the chargers recorded it counts
+exactly what the session meter does. The lifetime meter can run ahead of it, which
+after a long gap looks like another session, so it is not asked. A reset of counter A
+during such a gap hides the new session.
 """
 from __future__ import annotations
 

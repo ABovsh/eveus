@@ -293,11 +293,18 @@ def real_main() -> dict[str, Any]:
 
 
 @pytest.fixture
-def fw133_main() -> Callable[[str], dict[str, Any]]:
-    """Load a fresh /main reply reconstructed from the 1.33 diagnostics."""
+def fw151_main() -> Callable[[str], dict[str, Any]]:
+    """The recorded 1.51 Stop reply, or the same charger while it charges."""
     def _load(phase: str) -> dict[str, Any]:
-        path = _REAL_MAIN_FIXTURE.with_name(f"fw133_{phase}_main.json")
-        return json.loads(path.read_text(encoding="utf-8"))
+        path = _REAL_MAIN_FIXTURE.with_name("fw151_unknown_state_main.json")
+        stopped = json.loads(path.read_text(encoding="utf-8"))
+        return stopped | {
+            "after_stop": {},
+            "charging": {
+                "state": 3, "pilot": 3, "evseEnabled": 0, "limitsStatus": 0,
+                "curMeas1": 14.7, "powerMeas": 3250,
+            },
+        }[phase]
 
     return _load
 

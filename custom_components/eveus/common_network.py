@@ -273,7 +273,6 @@ _INIT_RETRY_STATUSES: Final = frozenset({408, 425, 429, 500, 502, 503, 504})
 # charger's own page shows up within this period.
 _LEGACY_INIT_REFRESH_SECONDS: Final = 900
 
-_LEGACY_TARIFF_CURRENCY_VERSION_MAX: Final = 133
 _LEGACY_TARIFF_PRICE_KEYS: Final = ("tarif", "tarif_2", "tarif_3")
 _LEGACY_TARIFF_NAMES: Final = {
     "tarifAValue": "tarif_2",
@@ -330,15 +329,6 @@ def _possible_legacy_pilot_fault(data: dict[str, Any]) -> bool:
     """A matching D, E or F pilot corroborates the legacy fault code."""
     state = get_safe_value(data, "state", int)
     return state in (4, 5, 6) and get_safe_value(data, "pilot", int) == state
-
-
-def _has_fractional_legacy_tariff(data: dict[str, Any]) -> bool:
-    return any(
-        isinstance(value := data.get(key), float)
-        and isfinite(value)
-        and not value.is_integer()
-        for key in _LEGACY_TARIFF_PRICE_KEYS
-    )
 
 
 def _modern_payload(data: dict[str, Any]) -> bool:
@@ -463,7 +453,6 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         # /init replies in a row that were not JSON: the same page three times is final.
         self._init_fw_bad_replies = 0
         self._init_fw_task: asyncio.Task | None = None
-        self._legacy_tariff_hold_until: float | None = None
         self._legacy_init_read_at: float | None = None
         self._legacy_min_voltage: int | None = None
         self._legacy_raw_main: dict[str, Any] | None = None
@@ -477,7 +466,6 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         # True once /init reported a 1.x version: the positive proof the
         # low-code translation and the 1.x command form need.
         self._legacy_confirmed = False  # pragma: no mutate - False vs None is not observable: every read is a truthiness test
-        self._legacy_fractional_tariff_seen = False  # pragma: no mutate - False vs None is not observable: it is only combined with `or`
         # Legacy-firmware charging latch (GitHub issue #11): fw-1.x reports
         # code 3 both plugged-idle and actively charging, distinguishable
         # only by the electrical measurements. Once a session is observed,
@@ -949,8 +937,9 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         Every interrupted poll clears this, including an auth rejection, which
         deliberately skips the connectivity accounting but is just as much a gap.
         """
-        if self.is_legacy_firmware and self._legacy_tariff_hold_until is None:
-            self._legacy_tariff_hold_until = time.monotonic() + _INIT_RETRY_SECONDS
+        if self._legacy_init_read_at is not None:
+            # The charger may have been updated or set up again: read /init anew.
+            self._legacy_init_read_at = float("-inf")
         self._meter_guard.forget_pending_drops()
         self._legacy_car_present = None  # pragma: no mutate - read only through `is True`, so any falsy reset is the same
         self._forget_state_since()
@@ -1008,7 +997,7 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         if state_ambiguous:
             return data
         if self._legacy_confirmed:
-            self._normalize_legacy_controls(data, state)
+            self._normalize_legacy_controls(data)
         if state == _LEGACY_CHARGING_CANDIDATE_STATE:
             if not (self._legacy_confirmed or self._firmware_state_pending):
                 return data
@@ -1807,7 +1796,7 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         if self.update_interval != new_interval:
             self.update_interval = new_interval
 
-    def _normalize_legacy_controls(self, data: dict[str, Any], raw_state: int | None) -> None:
+    def _normalize_legacy_controls(self, data: dict[str, Any]) -> None:
         """Expose the pre-R3 controls under their canonical keys."""
         self._project_legacy_init_controls(data, data)
         if isinstance(data.get("one_charge"), int):
@@ -1817,9 +1806,6 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         if type(word) is int and 0 <= word <= 0xFFFF:
             for key, bit in _LEGACY_LIMITS_STATUS_BITS.items():
                 data[key] = word >> bit & 1
-        else:
-            # On 1.33 the evseEnabled key stays at 1 through charging, Stop and Resume.
-            data["evseEnabled"] = int(raw_state == _LEGACY_USER_STOP_STATE)
         if "groundCtrl" in data:
             ground = _LEGACY_GROUND_CTRL.get(get_safe_value(data, "groundCtrl", int))  # pragma: no mutate - float and int codes are equal keys for every whole-number code
             if ground is None:
@@ -1829,51 +1815,29 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         for key, legacy_name in LEGACY_SCHEDULE_NAMES.items():
             if legacy_name in data:
                 data[key] = data[legacy_name]
+        for key in _LEGACY_TARIFF_PRICE_KEYS:
+            if isinstance(value := data.get(key), float) and isfinite(value):
+                data[key] = round(value)
+        for key, legacy_name in _LEGACY_TARIFF_NAMES.items():
+            if legacy_name in data:
+                data.setdefault(key, data[legacy_name])
 
     def _project_legacy_init_controls(self, data: dict[str, Any], raw: dict[str, Any]) -> None:
-        """Apply the current profile to the original voltage and tariff fields."""
+        """Minimum voltage, which this firmware may tell only on /init."""
         if "minVoltage" in raw:
             data["minVoltage"] = raw["minVoltage"]
         elif self._legacy_min_voltage is not None:
             data["minVoltage"] = self._legacy_min_voltage
         else:
             data.pop("minVoltage", None)
-        # Older firmware sends currency units, including whole prices as ints.
-        # A fractional price also identifies currency units for future polls.
-        self._legacy_fractional_tariff_seen = (
-            self._legacy_fractional_tariff_seen or _has_fractional_legacy_tariff(raw)
-        )
-        currency_units = self._legacy_fractional_tariff_seen or (
-            self._init_fw_version is not None
-            and self._init_fw_version <= _LEGACY_TARIFF_CURRENCY_VERSION_MAX
-        )
-        scale = 100 if currency_units else 1
-        for key in _LEGACY_TARIFF_PRICE_KEYS:
-            if key not in raw:
-                data.pop(key, None)
-                continue
-            value = raw[key]
-            if type(value) is int:
-                value *= scale
-            elif isinstance(value, float) and isfinite(scaled := value * scale):
-                value = round(scaled)
-            data[key] = value
-        for key, legacy_name in _LEGACY_TARIFF_NAMES.items():
-            if key in raw:
-                data[key] = raw[key]
-            elif legacy_name in data:
-                data[key] = data[legacy_name]
-            else:
-                data.pop(key, None)
 
-    def _legacy_init_profile(self) -> tuple[int | None, str | None, int | None, bool, bool]:
+    def _legacy_init_profile(self) -> tuple[int | None, str | None, int | None, bool]:
         """The parts of /init discovery used by entities."""
         return (
             self._init_fw_version,
             self._init_fw_fallback,
             self._legacy_min_voltage,
             self._legacy_confirmed,
-            self._legacy_fractional_tariff_seen,
         )
 
     async def async_maybe_fetch_init_firmware(self, *, reconnect: bool = False) -> None:
@@ -1949,12 +1913,7 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
             return
         self._init_fw_fetch_done = not (reconnect or transient)
         if reconnect:
-            retry_seconds = _INIT_RETRY_SECONDS
-            if self._legacy_tariff_hold_until is not None and not transient:
-                # A definitive reply during tariff recovery ends the short
-                # retries. Check again on the normal profile refresh cadence.
-                retry_seconds = _LEGACY_INIT_REFRESH_SECONDS
-            self._init_fw_retry_at = time.monotonic() + retry_seconds
+            self._init_fw_retry_at = time.monotonic() + _INIT_RETRY_SECONDS
         elif transient:
             self._init_fw_failures += 1
             self._init_fw_retry_at = time.monotonic() + _INIT_RETRY_SECONDS
@@ -1977,8 +1936,6 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         previous_profile = self._legacy_init_profile()
         self._init_fw_fetch_done = True
         self._init_fw_retry_at = None
-        if reconnect and raw_version != self._init_fw_version:
-            self._legacy_fractional_tariff_seen = False  # pragma: no mutate - False vs None is equivalent in the tariff inference
         self._init_fw_version = raw_version
         self._init_fw_fallback = f"{raw_version / 100:.2f}"
         self._legacy_init_read_at = time.monotonic()
@@ -1994,15 +1951,14 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
             min_voltage = get_safe_value(init_data, "minVoltage", int)
             self._legacy_min_voltage = min_voltage if str(min_voltage) in MIN_VOLTAGE_OPTIONS else None
         if reconnect:
-            self._legacy_tariff_hold_until = None
             self._publish_refreshed_legacy_state(previous_profile)
             return
         self._publish_resolved_init_state()
 
     def _publish_refreshed_legacy_state(
-        self, previous_profile: tuple[int | None, str | None, int | None, bool, bool],
+        self, previous_profile: tuple[int | None, str | None, int | None, bool],
     ) -> None:
-        """Reproject the last poll when a refreshed profile or held reading changed."""
+        """Reproject the last poll when the refreshed profile changed it."""
         raw = self._legacy_raw_main
         if raw is None or self.data is None:
             return
@@ -2031,10 +1987,6 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         state_needs_map = raw_state is None and _state_needs_firmware(data)
         legacy = self.is_legacy_firmware
         previous_state = self._snapshot.known_state
-        stop_flag_withheld = (
-            get_safe_value(data, "evseEnabled", int) in (0, 1)
-            and self._snapshot.get_int("evseEnabled") is None
-        )
         if legacy:
             if self._pilot_unknown(data):
                 self._event_prev_plugged = None
@@ -2042,19 +1994,21 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
             if raw_state is None:
                 data = self._normalize_legacy_device_state(data)
             else:
-                self._normalize_legacy_controls(data, raw_state)
+                self._normalize_legacy_controls(data)
             self.data = data
         elif (not self._modern_firmware_seen and _possible_legacy_pilot_fault(data)) or not (
             self._snapshot.raw is data
             and ((state_needs_map and previous_state is None) or (
-                stop_flag_withheld and not self.write_profile_pending
+                # The Stop switch waits for this answer to show its state.
+                self._snapshot.firmware_pending and not self.write_profile_pending
+                and self._snapshot.get_int("evseEnabled") is not None
             ))
         ):
             return
 
         self._snapshot = EveusSnapshot.parse(
             data, self._model, legacy_firmware=legacy,
-            stop_flag_ambiguous=self.write_profile_pending,
+            firmware_pending=self.write_profile_pending,
         )
         if legacy:
             self._observe_legacy_socket_mode()
@@ -2148,7 +2102,7 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
                     new_data, self._model, unsupported=unsupported,
                     legacy_firmware=legacy,
                     state_ambiguous=state_ambiguous,
-                    stop_flag_ambiguous=self._write_profile_pending(new_data),
+                    firmware_pending=self._write_profile_pending(new_data),
                 )
                 if self._reve_seen:
                     self._reve_stop_readback = self._reve.measured_stop
@@ -2303,7 +2257,7 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         )
         if (
             legacy_reply and self._legacy_confirmed
-            and (self._legacy_tariff_hold_until is not None or self._legacy_init_due())
+            and self._legacy_init_due()
             and (self._init_fw_retry_at is None or time.monotonic() >= self._init_fw_retry_at)
         ):
             self._start_init_firmware_probe(reconnect=True)
@@ -2363,17 +2317,6 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
                 new_data = self._normalize_legacy_device_state(
                     new_data, state_ambiguous=state_ambiguous,
                 )
-                if (
-                    self._legacy_tariff_hold_until is not None
-                    and not _has_fractional_legacy_tariff(raw_legacy_main)
-                ):
-                    # A firmware update during the gap can change the price units.
-                    fresh_enough = time.monotonic() < self._legacy_tariff_hold_until
-                    for key in (*_LEGACY_TARIFF_PRICE_KEYS, "tarifAValue", "tarifBValue"):
-                        if fresh_enough and self.data is not None and key in self.data:
-                            new_data[key] = self.data[key]
-                        else:
-                            new_data.pop(key, None)
             reset_saved = await self._persist_meter_reset(meters.record())
             # A reset already on disk is kept in the guard too, or the
             # shutdown save would write the old count back over it.

@@ -394,9 +394,6 @@ class Life:
         if shown is None or lately or not (self.soc_known and self.charger.plugged):
             return
         # Falling to the true level is a correction, as after a car swapped in a second.
-        if self.charger.fault and self.charger.family == "legacy" and self.charger.word_only:
-            # A session begun with a Resume, first read in a fault, waits for its end.
-            return
         if shown < min(self.shown_soc, self.charger.soc) - 1.5:
             self.fail("the battery level fell", shown, self.shown_soc)
         # Only what was right can be lost; the last car's level may still show.
@@ -496,15 +493,13 @@ class Life:
         if self.plan["car"] == "rare" and hidden and self.charger.soc > self.start_soc + 0.5:
             self.soc_known = False
 
-    same_level = stop_seen = False
+    same_level = False
     levels: list[float] = []
-    stop_since: float | None = None
     fault_hides_car = typed_in_fault = record_hidden = False
     seen_plug = hidden_by_stop = faulted = car_waited = quick_swap = False
     swap_before_fault: float | None = None
     settings_off_until = float("-inf")
     lit_until = float("inf")
-    resumed_at = float("-inf")
     dark_from = seen_seconds = plugged_at = unplugged_at = 0.0
     last_seen: tuple[float, float, float] | None = None
     unseen_start: dict[str, float] | None = None
@@ -702,21 +697,7 @@ class Life:
             self.wanted.pop("one_charge", None)
         self.wanted.pop({"current": "charging_current", "schedule": "schedule_1_enabled"}.get(name), None)
         stopped = self.charger.stop
-        self.stop_seen = stopped and self.stop_since is not None and any(
-            when > self.stop_since for when, _path in self.charger.requests[-3:]
-        )
-        if stopped and name == "stop" and not value and getattr(self.charger, "word_only", False):
-            self.unseen_cost += max(0.0, self.charger.cost - self.seen_cost)
-            self.seen_cost = 0.0
         self.charger.app_command(name, value)
-        if self.charger.stop and not stopped:
-            self.stop_since = self.clock.monotonic()
-        if stopped and not self.charger.stop and getattr(self.charger, "word_only", False):
-            # A new session there: what it began with now holds the energy before.
-            self.typed_soc, self.resumed_at = None, self.clock.monotonic()
-            if not self.stop_seen:
-                # Over before a poll: only a new session is left, as after a replug.
-                self.soc_known, self.shown_soc = self.soc_known and self.plan["car"] == "live", 0.0
         # On REVE the end of One Charge ends a Stop too: they are one setting.
         self.resumed = self.resumed or stopped and not self.charger.stop
         if name in ("stop", "one") and self.resumed and not self.charger.stop and (
@@ -741,8 +722,6 @@ class Life:
         """Commands given one right after another, before the first is done."""
         if not self.world.loaded:
             return
-        if not self.charger.obeys_stop:
-            commands = [command for command in commands if command[0] not in STOPS]
         self.watch_writes(by_person=False)
         self.were_off = self.all_limits_off
         # A Stop of the SOC limit that was ignored earlier is not this command.
@@ -809,8 +788,8 @@ class Life:
         elif name == "initial_soc":
             self.shown_soc = 0.0
             self.soc_known = abs(value - self.start_soc) < 0.5
-            # Typed before Home Assistant saw the car (or 1.33's new session), it gives way.
-            seen = self.settled(90) and self.clock.monotonic() - max(self.plugged_at, self.resumed_at) > 120
+            # Typed before Home Assistant saw the car , it gives way.
+            seen = self.settled(90) and self.clock.monotonic() - self.plugged_at > 120
             self.typed_soc = float(value) if self.charger.plugged and seen else None
             self.typed_early = self.charger.plugged and not seen
         elif name == "limit_soc_enabled":

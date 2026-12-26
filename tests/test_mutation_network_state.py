@@ -83,32 +83,22 @@ def test_a_reve_charger_has_no_stop_readback_before_its_first_poll():
 # ---------------------------------------------------------------------------
 
 
-def test_projection_takes_the_voltage_and_prices_from_the_raw_reply():
+def test_projection_takes_the_voltage_from_the_raw_reply():
     updater = _plain()
-    data = {
-        "minVoltage": 150, "tarif": 1, "tarifAValue": 2, "tarifAEnable": 0,
-        "tarif_2_status": 1, "current_tarif": 1,
-    }
-    raw = {"minVoltage": 200, "tarif": 5, "tarif_2": 3, "tarif_3": 1}
+    data = {"minVoltage": 150, "tarif": 432}
 
-    updater._project_legacy_init_controls(data, raw)
+    updater._project_legacy_init_controls(data, {"minVoltage": 200})
 
-    assert data["minVoltage"] == 200
-    assert (data["tarif"], data["tarifAValue"], data["tarifBValue"]) == (5, 3, 1)
-    assert data["tarifAEnable"] == 1
-    assert data["activeTarif"] == 1
+    assert data == {"minVoltage": 200, "tarif": 432}
 
 
-def test_projection_removes_what_the_raw_reply_does_not_carry():
+def test_projection_removes_a_voltage_no_reply_carries():
     updater = _plain()
-    data = {
-        "minVoltage": 150, "tarif": 9, "tarif_2": 4, "tarif_3": 4,
-        "tarifAValue": 5, "tarifBValue": 5, "tarifAEnable": 1, "activeTarif": 1,
-    }
+    data = {"minVoltage": 150, "tarif": 432}
 
     updater._project_legacy_init_controls(data, {})
 
-    assert data == {}
+    assert data == {"tarif": 432}
 
 
 def test_projection_keeps_the_voltage_read_from_init_when_main_has_none():
@@ -119,15 +109,6 @@ def test_projection_keeps_the_voltage_read_from_init_when_main_has_none():
     updater._project_legacy_init_controls(data, {})
 
     assert data["minVoltage"] == 175
-
-
-def test_projection_reads_every_price_even_when_the_first_is_missing():
-    updater = _plain()
-    data: dict = {}
-
-    updater._project_legacy_init_controls(data, {"tarif_2": 3})
-
-    assert data == {"tarif_2": 3, "tarifAValue": 3}
 
 
 # ---------------------------------------------------------------------------
@@ -595,41 +576,8 @@ async def test_a_modern_reply_keeps_no_raw_pre_r3_copy(charger):
     assert updater._legacy_raw_main is None
     updater._legacy_confirmed = True
     updater.async_update_listeners = Mock()
-    updater._publish_refreshed_legacy_state((1, "0.01", None, False, False))
+    updater._publish_refreshed_legacy_state((1, "0.01", None, False))
     updater.async_update_listeners.assert_not_called()
-
-
-async def test_a_held_tariff_ends_when_its_time_is_reached(charger, monkeypatch):
-    updater = charger.updater
-    monkeypatch.setattr(
-        common_network, "time", SimpleNamespace(monotonic=lambda: 1000.0, time=lambda: 1.7e9),
-    )
-    updater._legacy_confirmed = True
-    updater._init_fw_retry_at = 5000.0  # no /init refresh meanwhile
-    charger.main = {"state": 2, "currentSet": 16, "tarif": 432}
-    updater.data = {"state": 2, "tarif": 432}
-    updater._legacy_tariff_hold_until = 1000.0
-
-    data = await updater._async_update_data()
-
-    assert "tarif" not in data
-
-
-async def test_a_held_tariff_is_kept_until_its_time_is_reached(charger, monkeypatch):
-    updater = charger.updater
-    monkeypatch.setattr(
-        common_network, "time", SimpleNamespace(monotonic=lambda: 999.0, time=lambda: 1.7e9),
-    )
-    updater._legacy_confirmed = True
-    updater._init_fw_retry_at = 5000.0
-    charger.main = {"state": 2, "currentSet": 16, "tarif": 4}
-    updater.data = {"state": 2, "tarif": 432}
-    updater._legacy_tariff_hold_until = 1000.0
-
-    data = await updater._async_update_data()
-
-    assert data["tarif"] == 432
-
 
 
 async def test_a_refresh_before_any_poll_has_nothing_to_republish():
@@ -638,7 +586,7 @@ async def test_a_refresh_before_any_poll_has_nothing_to_republish():
     updater._legacy_confirmed = True
     updater.async_update_listeners = Mock()
 
-    updater._publish_refreshed_legacy_state((None, None, None, False, False))
+    updater._publish_refreshed_legacy_state((None, None, None, False))
 
     assert updater.data == {"state": 2}
     updater.async_update_listeners.assert_not_called()

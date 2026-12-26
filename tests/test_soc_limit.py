@@ -110,7 +110,7 @@ def test_fires_ha_event_only_after_evse_disabled_confirmed():
     assert data["target_soc"] == 80
 
 
-def test_fw133_soc_limit_confirms_stop_from_raw_state_20(fw133_main):
+def test_1x_soc_limit_confirms_the_stop(fw151_main):
     normalizer = EveusUpdater(TEST_HOST, TEST_USERNAME, TEST_PASSWORD, MagicMock())
     normalizer._legacy_confirmed = True
     updater = _updater()
@@ -119,7 +119,7 @@ def test_fw133_soc_limit_confirms_stop_from_raw_state_20(fw133_main):
 
     # Supply the controller's master-limit precondition, absent from this capture.
     updater.data = normalizer._normalize_legacy_device_state(
-        dict(fw133_main("charging"), suspendLimits=0)
+        dict(fw151_main("charging"), suspendLimits=0)
     )
     ctrl.process()
     updater.send_command.assert_awaited_once()
@@ -127,7 +127,7 @@ def test_fw133_soc_limit_confirms_stop_from_raw_state_20(fw133_main):
     assert events == []
 
     updater.data = normalizer._normalize_legacy_device_state(
-        dict(fw133_main("after_stop"), suspendLimits=0)
+        dict(fw151_main("after_stop"), suspendLimits=0)
     )
     ctrl.process()
     ctrl.process()

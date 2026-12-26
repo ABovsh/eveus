@@ -1014,7 +1014,7 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         # Set before _apply_value publishes the value and its restore data.
         # While no car is connected the value is only the fallback: the car
         # sensor is still read when the next plug-in starts a session.
-        # Error, and a Stop on 1.33, hide the plug: what was seen before counts.
+        # Error, and an unclear pilot on 1.x, hide the plug: what was seen before counts.
         hidden = self._updater.snapshot.plugged_in is None
         if not (self._car_unplugged() or hidden and self._car_was_out):
             self._session_seeded = True
@@ -1028,10 +1028,7 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         self._apply_value(value)
 
     def _car_unplugged(self) -> bool:
-        """Whether the charger reports no car connected (unknown is not that).
-
-        Firmware 1.33 cannot tell during a Stop: its Standby is then no unplug.
-        """
+        """Whether the charger reports no car connected (unknown is not that)."""
         return self._updater.snapshot.plugged_in is False
 
     def _maybe_seed_from_external_soc(self) -> None:
@@ -1224,13 +1221,7 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         pause = self._session_start.began_after(clock)
         # Saved with the carried value, or a crash would carry it again.
         self._session_start.note(counter, energy)
-        reading = self._car_reading()
-        if clock <= _JUST_RESTARTED_SECONDS or (
-            pause is not None and pause <= latest
-        ) or (
-            # The same car, asleep since: 1.33 was resumed during an outage.
-            reading is not None and reading == self._seen_soc
-        ):
+        if clock <= _JUST_RESTARTED_SECONDS or (pause is not None and pause <= latest):
             self._carry_over_restart(moved)
 
     def _carry_unsaved(self, energy: float) -> None:
