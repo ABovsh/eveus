@@ -611,9 +611,6 @@ class Life:
             self.slow_until = self.clock.monotonic() + SLOW_SETTLE
         if name == "stop" and not value:
             self.resumed = True
-            if self.clock.monotonic() - self.limit_stop_at < 90:
-                # Home Assistant has not seen its Stop work yet and repeats it.
-                self.stopped_at = None
         self.just_set.pop({"current": "charging_current"}.get(name), None)
         if name in ("stop", "one"):
             if not value and not getattr(self.charger, "has_manual_control", True) and not (
@@ -632,6 +629,11 @@ class Life:
         self.charger.app_command(name, value)
         # On REVE the end of One Charge ends a Stop too: they are one setting.
         self.resumed = self.resumed or stopped and not self.charger.stop
+        if name in ("stop", "one") and self.resumed and not self.charger.stop and (
+            self.clock.monotonic() - self.limit_stop_at < 90
+        ):
+            # Home Assistant has not seen its Stop work yet and repeats it.
+            self.stopped_at = None
         self.say("app", name, value)
 
     def around_now(self, value: list | None) -> tuple | None:
@@ -686,8 +688,6 @@ class Life:
         if name == "stop_charging" and not value:
             # Even a release whose reply was lost may have reached the charger.
             self.resumed = True
-            if self.clock.monotonic() - self.limit_stop_at < 1:
-                self.stopped_at = None
         if name == "limit_disable_all" and value and (not refusal or self.all_limits_off):
             # The SOC limit goes off with the charger's yes, kept or not, and a
             # second time it changes nothing.

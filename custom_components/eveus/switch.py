@@ -243,12 +243,14 @@ class BaseSwitchEntity(
         """Remember accepted 1.x commands independently of device readings."""
         if self._can_assume_legacy_state:
             self._last_legacy_command = value
-        if self._command == "suspendLimits":
+        if self._command == "suspendLimits" or self._command == "evseEnabled" and not value:
             # Tell the SOC limit now: its next poll is a second or more away.
             runtime_data = getattr(self._updater.config_entry, "runtime_data", None)
             controller = getattr(runtime_data, "soc_limit", None)
-            if controller is not None:
+            if controller is not None and self._command == "suspendLimits":
                 controller.note_limits_suspended(bool(value))
+            elif controller is not None:
+                controller.note_resumed()
         super()._set_optimistic_value(value)
 
     def _read_device_value(self) -> bool | None:

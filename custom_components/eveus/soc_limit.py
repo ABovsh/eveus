@@ -249,6 +249,15 @@ class SocLimitController:
         if self._master_write_listener is not None:
             self._master_write_listener(suspended)
 
+    def note_resumed(self) -> None:
+        """Stop Charging was released here after the limit's own Stop was sent.
+
+        Until a poll shows that Stop it is sent again, which would stop the
+        charge the person has just resumed.
+        """
+        if self._pending is not None and self._stop_attempted:
+            self._emit_reached(*self._pending)
+
     @property
     def master_sample_is_stale(self) -> bool:
         """Whether the poll shows the master as it was before the last write."""
@@ -485,6 +494,19 @@ class SocLimitController:
                 self._rearm()
                 if clock_gap and self._clock_gap_listener is not None:
                     self._clock_gap_listener()
+        # Follow the counters, so a plug-in missed between polls shows as a
+        # counter that went down against the last poll rather than against the
+        # moment of the Stop. Before the Stop is confirmed, for its record too:
+        # after a crash that record is all there is.
+        if (
+            plugged is True
+            and measured
+            and (self._pending is not None or self._confirmed_target is not None)
+        ):
+            if energy is not None:
+                self._pending_energy = energy
+            if session_time is not None:
+                self._remember_session_time(session_time, in_stop=evse_enabled == 1)
         target = self._calc.target_soc
         # Attributable, causal confirmation: we issue Stop only while the charger
         # reports ``evseEnabled == 0`` (below), so a later 1 IS the 0->1 transition
@@ -503,18 +525,6 @@ class SocLimitController:
         if self._pending is not None and target is not None and target > self._pending[1]:
             # A late reply for the old target cannot confirm the new one.
             self._rearm(keep_confirmed=True)
-        if (
-            plugged is True
-            and measured
-            and (self._pending is not None or self._confirmed_target is not None)
-        ):
-            # Follow the counters, so a plug-in missed between polls shows as a
-            # counter that went down against the last poll rather than against
-            # the moment of the Stop.
-            if energy is not None:
-                self._pending_energy = energy
-            if session_time is not None:
-                self._remember_session_time(session_time, in_stop=evse_enabled == 1)
         if plugged is False:
             if (
                 self._confirmed_target is not None
