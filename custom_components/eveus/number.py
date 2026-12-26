@@ -1221,7 +1221,13 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         pause = self._session_start.began_after(clock)
         # Saved with the carried value, or a crash would carry it again.
         self._session_start.note(counter, energy)
-        if clock <= _JUST_RESTARTED_SECONDS or (pause is not None and pause <= latest):
+        reading = self._car_reading()
+        if clock <= _JUST_RESTARTED_SECONDS or (
+            pause is not None and pause <= latest
+        ) or (
+            # The same car, asleep since: its old level is not today's.
+            reading is not None and reading == self._seen_soc
+        ):
             self._carry_over_restart(moved)
 
     def _carry_unsaved(self, energy: float) -> None:

@@ -7,6 +7,7 @@ import pytest
 
 from conftest import EveusTestUpdater, HelperHass, disable_state_writes
 from custom_components.eveus import number as number_module
+from custom_components.eveus import session_start
 from custom_components.eveus.const import CONF_EXTERNAL_SOC_ENTITY
 from custom_components.eveus.ev_sensors import CachedSOCCalculator
 from custom_components.eveus.number import EveusInitialSocNumber
@@ -1335,3 +1336,32 @@ def test_energy_from_before_a_power_cut_is_carried_once_when_the_lifetime_meter_
         # As after a crash of Home Assistant: no reading confirmed it yet.
         entity._session_start.restore(entity._session_start.counter)
     assert entity.native_value == 24
+
+
+@pytest.mark.parametrize(("reading", "initial"), [(70, 72.0), (80, 77.0)], ids=["asleep", "read again"])
+def test_a_long_outage_with_a_power_cut_keeps_the_energy_before_it(monkeypatch, reading, initial):
+    """The new session's clock is past the old one and its start is long ago.
+
+    A car that still shows its old level has slept since: that level is not
+    today's. One that shows another level is read, less what this session took.
+    """
+    entity, updater, _ = _build(car_soc=70, capacity=50, correction=0, seed=70)
+    updater.last_update_success = True
+    now = 10_000.0
+    monkeypatch.setattr(session_start, "time", SimpleNamespace(monotonic=lambda: now, time=lambda: now))
+
+    def poll(clock, energy, counter):
+        updater.data = {
+            "state": 4, "sessionTime": clock, "sessionEnergy": energy,
+            "IEM1": counter, "totalEnergy": counter + 100, "powerMeas": 3000,
+        }
+        entity._handle_coordinator_update()
+
+    poll(0, 0, 100)
+    now += 1200
+    poll(1200, 1, 101)
+    entity.hass = HelperHass({CAR_SOC: reading})
+    now += 6000
+    poll(1800, 1.5, 102.5)
+
+    assert entity.native_value == pytest.approx(initial)
