@@ -571,6 +571,9 @@ class Life:
         if self.quick_swap and self.left_after < SWAP_UNSEEN:
             # The first one was gone before its session had a clock to compare.
             self.soc_known, self.mode_unknown = False, True
+        if self.quick_swap and self.left_after < 94 and not self.settled(90):
+            # With a poll missed as well, the clock lost less than it is trusted to.
+            self.mode_unknown = True
         self.same_level = same_level
         if same_level and (hidden or self.quick_swap):
             # Out of sight or between two polls, a car with the reading of the one
