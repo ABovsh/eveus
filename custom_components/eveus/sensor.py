@@ -62,33 +62,30 @@ async def async_setup_entry(
     sensors = standard_sensors + ev_sensors + last_session_sensors
     async_add_entities(sensors, update_before_add=False)
 
-    # REVE is known only once the charger has answered, as for the REVE API
-    # binary sensor: its station sensors are added on the first poll that
-    # identifies it. The last-session voltages come earlier when the entry
-    # already remembers REVE, so a restart with the station off keeps them.
-    added = False  # pragma: no mutate - only read for truthiness
-    voltages_added = built_for_reve(entry)
-    if voltages_added:
+    # The REVE station sensors are added on the first poll that hears REVE. The
+    # last-session voltages come with setup, so a restart with the station off
+    # keeps them. An entry not built for REVE is reloaded by that poll (see
+    # _finish_setup): added here they would stay on the coordinator it stops.
+    if built_for_reve(entry):
         async_add_entities(create_reve_last_session_sensors(updater, device_number))
+        added = False  # pragma: no mutate - only read for truthiness
 
-    @callback
-    def _add_reve_station_sensors() -> None:
-        nonlocal added, voltages_added
-        if added or getattr(updater, "firmware_family", FAMILY_CLASSIC) != FAMILY_REVE:
-            return
-        added = True
-        sensors = [
-            *create_reve_station_sensors(updater, device_number),
-            *create_reve_session_sensors(updater, device_number),
-        ]
-        if not voltages_added:
-            voltages_added = True
-            sensors += create_reve_last_session_sensors(updater, device_number)
-        async_add_entities(sensors)
+        @callback
+        def _add_reve_station_sensors() -> None:
+            nonlocal added
+            if added or getattr(updater, "firmware_family", FAMILY_CLASSIC) != FAMILY_REVE:
+                return
+            added = True
+            async_add_entities(
+                [
+                    *create_reve_station_sensors(updater, device_number),
+                    *create_reve_session_sensors(updater, device_number),
+                ]
+            )
 
-    _add_reve_station_sensors()
-    if not added:
-        entry.async_on_unload(updater.async_add_listener(_add_reve_station_sensors))
+        _add_reve_station_sensors()
+        if not added:
+            entry.async_on_unload(updater.async_add_listener(_add_reve_station_sensors))
 
     _LOGGER.debug(
         "Created %d sensors (%d standard, %d EV-specific) for entry %s (device %d)",

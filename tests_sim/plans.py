@@ -9,7 +9,7 @@ from typing import Any
 
 VERSIONS = {
     "classic": [None],
-    "legacy": ["1.51", "1.33"],
+    "legacy": ["1.51"],
     "reve": ["REVE_PLUS_1.0.0", "REVE_PLUS_1.0.5"],
 }
 SHORT, LONG = (20, 70, 400), (20, 70, 400, 4000)
@@ -181,7 +181,7 @@ class Author:
         rng = self.rng
         self.faults -= 1
         kinds = ["net", "power", "down", "down", "crash", "reload", "lose", "slow", "damage", "car", "error", "car_waits", "miss", "last"]
-        # A 1.33 charger is known to ignore commands, a REVE one is not.
+        # An Eveus charger may ignore a command, a REVE one is not known to.
         kinds += ["graphql"] * 3 if self.family == "reve" else ["ignore"]
         kinds += ["init"] if self.family == "legacy" else []
         kind = rng.choice(kinds)
@@ -452,6 +452,7 @@ MISHAPS = (
     [["net", False], ["wait", 100], ["net", True]], [["net", False], ["wait", 700], ["net", True]],
     [["power", False], ["wait", 60], ["power", True]], [["unplug"], ["plug", 55]],
     [["before_poll"]], [["mid_poll"]], [["miss_a_poll"]], [["app", "stop", True]], [["app", "stop", False]],
+    [["car_details"]],
 )
 
 

@@ -1126,7 +1126,7 @@ def test_graphql_is_read_every_five_minutes_while_healthy(monkeypatch: pytest.Mo
 # ---------------------------------------------------------------------------
 
 
-def _binary_setup(updater: Any) -> tuple[list[Any], list[Any]]:
+def _binary_setup(updater: Any, **data: Any) -> tuple[list[Any], list[Any]]:
     from types import SimpleNamespace
 
     # The real coordinator schedules its next poll when a listener is added;
@@ -1139,6 +1139,7 @@ def _binary_setup(updater: Any) -> tuple[list[Any], list[Any]]:
     added: list[Any] = []
     unloads: list[Any] = []
     entry = SimpleNamespace(
+        data={"firmware_family": updater.firmware_family, **data},
         runtime_data=EveusRuntimeData(
             updater=updater, device_number=1, title="Eveus Charger",
             soc_calculator=None, soc_limit=None, phases=1,
@@ -1182,17 +1183,17 @@ def test_classic_chargers_get_no_reve_api_sensor(monkeypatch: pytest.MonkeyPatch
     added, unloads = _binary_setup(updater)
     assert "eveus_reve_api" not in {e.unique_id for e in added}
     assert len(added) == 3
-    # Waiting for a REVE reply that never comes costs one listener, removed on unload.
-    assert len(unloads) == 1
+    # The first REVE reply reloads the entry, so nothing waits for it here.
+    assert unloads == []
 
 
 def test_reve_api_sensor_appears_when_the_charger_first_answers_as_reve(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Set up while the charger was switched off: the family is unknown yet.
+    # Restarted while the charger was switched off: the entry remembers REVE.
     charger = _Charger(_reve_main())
     updater = _updater(monkeypatch, charger)
-    added, _ = _binary_setup(updater)
+    added, _ = _binary_setup(updater, firmware_family="reve")
     assert "eveus_reve_api" not in {e.unique_id for e in added}
 
     asyncio.run(updater._async_update_data())
@@ -1213,6 +1214,7 @@ def test_reve_api_sensor_belongs_to_its_own_charger(monkeypatch: pytest.MonkeyPa
     updater._schedule_refresh = lambda: None
     added: list[Any] = []
     entry = SimpleNamespace(
+        data={"firmware_family": "reve"},
         runtime_data=SimpleNamespace(updater=updater, device_number=2),
         async_on_unload=lambda _unsub: None,
     )

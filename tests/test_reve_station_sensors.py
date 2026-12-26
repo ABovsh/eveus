@@ -41,7 +41,7 @@ def _sensors(updater: Any) -> tuple[list[Any], list[Any]]:
     unloads: list[Any] = []
     entry = SimpleNamespace(
         entry_id="e1",
-        data={"soc_mode": "basic"},
+        data={"soc_mode": "basic", "firmware_family": updater.firmware_family},
         runtime_data=EveusRuntimeData(
             updater=updater, device_number=1, title="Eveus Charger",
             soc_calculator=None, soc_limit=None, phases=1,
@@ -121,7 +121,7 @@ def test_classic_chargers_get_no_station_sensors(monkeypatch: pytest.MonkeyPatch
     asyncio.run(updater._async_update_data())
     station, unloads = _sensors(updater)
     assert station == []
-    assert len(unloads) == 1
+    assert unloads == []  # the first REVE reply reloads the entry instead
 
 
 def test_the_sensors_appear_when_the_charger_first_answers_as_reve(
@@ -139,7 +139,7 @@ def test_the_sensors_appear_when_the_charger_first_answers_as_reve(
 
     updater._schedule_refresh = lambda: None
     entry = SimpleNamespace(
-        entry_id="e1", data={"soc_mode": "basic"},
+        entry_id="e1", data={"soc_mode": "basic", "firmware_family": "reve"},
         runtime_data=EveusRuntimeData(
             updater=updater, device_number=1, title="Eveus Charger",
             soc_calculator=None, soc_limit=None, phases=1,

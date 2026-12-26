@@ -1,27 +1,70 @@
 [
   {
-    "since": "v4.34.1",
-    "entities": ["charging_finish_time", "time_to_target_soc", "cost_to_target_soc"],
-    "reason": "The forecast now stops at the end of the schedule and goes on in the next one"
+    "since": "v4.35.0",
+    "entities": [
+      "initial_soc", "soc_percent", "soc_energy", "energy_to_target_soc", "cost_to_target_soc",
+      "time_to_target_soc", "charging_finish_time"
+    ],
+    "reason": "The battery level keeps the energy delivered before a power cut or a crash, which the release lost. In every life that differs it now shows what the simulated car holds."
   },
   {
-    "since": "v4.34.1",
-    "entities": ["limit_soc_enabled"],
-    "reason": "A late reading of Disable all limits no longer switches the SOC limit off"
+    "since": "v4.35.0",
+    "entities": ["last_session_max_box_temperature", "last_session_max_voltage", "last_session_min_voltage"],
+    "reason": "REVE: after a quick replug these are read again for the new session; the release kept those of the older charge."
   },
   {
-    "since": "v4.34.1",
-    "entities": ["adaptive_charging", "adaptive_mode"],
-    "reason": "Auto 2 of 1.x firmware is shown by name"
+    "since": "v4.35.0",
+    "lives": ["reve 73", "reve 77", "reve 97", "legacy 71"],
+    "reason": "A power cut right after a stop at the target: the release let the car charge on past it, now the SOC limit stops it again."
   },
   {
-    "since": "v4.34.1",
-    "entities": ["last_session_min_voltage", "last_session_max_voltage", "last_session_max_box_temperature"],
-    "reason": "A REVE charge that ended with an unplug during a fault now shows its own record"
+    "since": "v4.35.0",
+    "lives": ["classic 95", "reve 15", "reve 137"],
+    "reason": "Without a car sensor the SOC limit stops at the level Home Assistant counts. That now holds the energy from before a power cut, so the charge ends up to three minutes earlier, and reaches the target at all in reve 15."
   },
   {
-    "since": "v4.34.1",
-    "entities": ["events", "last_session_energy", "last_session_cost", "last_session_duration"],
-    "reason": "A charge that starts or ends as one reply is lost is announced, and its end is the Last Session"
+    "since": "v4.35.0",
+    "lives": ["reve 54", "reve 161"],
+    "reason": "The charge ended soon after a gap in GraphQL: Last Session now has its energy and length to the end, as the simulated charger counted them; the release kept those from before the gap."
+  },
+  {
+    "since": "v4.35.0",
+    "lives": ["reve 278"],
+    "reason": "The same readings taken a few seconds apart: a minute of the session clock after one more GraphQL try at an unplug."
+  },
+  {
+    "since": "v4.35.0",
+    "lives": ["classic 126"],
+    "reason": "The SOC limit now stops this charge, with the car at 82.4 %; the release had lost energy from before an outage and charged on."
+  },
+  {
+    "since": "v4.35.0",
+    "lives": ["classic 263", "reve 139"],
+    "reason": "The car's sensor was off at the plug-in, so Initial SOC kept its last value, as documented. That value now holds the energy the release lost, and the SOC limit stops at once."
+  },
+  {
+    "since": "v4.35.0",
+    "lives": ["reve 45", "reve 63", "reve 83"],
+    "reason": "The first poll after an outage reads the charger's detailed data at once: the SOC limit stops 30 s earlier, and the polls that follow fall on other seconds."
+  },
+  {
+    "since": "v4.35.0",
+    "lives": ["reve 65"],
+    "reason": "Session Cost waits for counter A after a restart of Home Assistant, two polls here, and is then shown on other seconds of each minute. The session ends with the same cost."
+  },
+  {
+    "since": "v4.35.0",
+    "lives": ["classic 165"],
+    "reason": "Resumed after a stop at the target and dark in the same second: the new session is a new plug-in, so the SOC limit stops it at the target again. The release lost energy in the power cut and charged on."
+  },
+  {
+    "since": "v4.35.0",
+    "lives": ["classic 207", "legacy 279", "legacy 296", "legacy 299", "reve 111", "reve 129", "reve 163"],
+    "reason": "The SOC limit stops nearer to the target after a power cut, by up to five minutes, so the session is shorter and costs less. The release had lost energy from before the cut."
+  },
+  {
+    "since": "v4.35.0",
+    "lives": ["reve 113", "reve 151", "reve 177", "reve 193", "reve 195", "reve 217", "reve 225", "reve 293"],
+    "reason": "The polls, or the steps of the life after an earlier stop, fall on other seconds. Each session ends with what the simulated charger counted."
   }
 ]

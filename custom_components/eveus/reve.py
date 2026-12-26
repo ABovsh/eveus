@@ -139,6 +139,10 @@ _MINUTES_PER_DAY: Final = 1440
 # How far the station's session clock may trail Home Assistant's before a
 # restored manual mode is taken to belong to an older session.
 _RESTORE_SLACK_SECONDS: Final = 60
+# As the SOC limit compares the session clock over a gap in the readings.
+_LONG_GAP_SECONDS: Final = 300
+_LONG_GAP_SLACK_SECONDS: Final = 120
+_LONG_GAP_SLACK_RATIO: Final = 0.05
 
 # Settings written through GraphQL updateStationData, in the shape the
 # maker's apps send them: the local app's generic toggle sends 0/1 (PE
@@ -1043,6 +1047,8 @@ class ManualMode:
         self._restore_age_pending = False
         self._gap_age_pending = False
         self._session_time: float | None = None
+        self._session_time_at = 0.0
+        self._readings_missed = False
         self._unplugged = False
         self._reported: bool | None = None
         self._supported = False
@@ -1071,6 +1077,7 @@ class ManualMode:
         """A poll failed: an unplug and the next plug-in may have passed unseen,
         so the next session clock must be old enough to be the latched one."""
         self._gap_age_pending = self._started_at is not None
+        self._readings_missed = True
 
     @property
     def on(self) -> bool:
@@ -1129,18 +1136,29 @@ class ManualMode:
             self._session_time = None
             return
         elapsed = payload.get("sessionTime") if session_measured else None
+        self._readings_missed = self._readings_missed or not session_measured
         if type(elapsed) in (int, float):
-            if self._session_time is not None and elapsed < self._session_time:
+            now, at = time.time(), time.monotonic()
+            if self._session_time is not None and (
+                elapsed < self._session_time
+                or (
+                    # It advanced less than a long gap took: another plug-in.
+                    self._readings_missed and at - self._session_time_at > _LONG_GAP_SECONDS
+                    and elapsed - self._session_time + _LONG_GAP_SLACK_SECONDS
+                    < (1 - _LONG_GAP_SLACK_RATIO) * (at - self._session_time_at)
+                )
+            ):
                 self._started_at = None
             if self._restore_age_pending or self._gap_age_pending:
                 self._restore_age_pending = False
                 self._gap_age_pending = False
                 if (
                     self._started_at is not None
-                    and elapsed + _RESTORE_SLACK_SECONDS < time.time() - self._started_at
+                    and elapsed + _RESTORE_SLACK_SECONDS < now - self._started_at
                 ):
                     self._started_at = None
-            self._session_time = elapsed
+            self._session_time, self._session_time_at = elapsed, at
+            self._readings_missed = False
         if self._reported is False:
             self._started_at = None
             self._restore_age_pending = False

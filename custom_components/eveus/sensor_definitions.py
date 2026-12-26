@@ -35,8 +35,9 @@ from .charge_reason import (
     reve_schedule_wait_state,
 )
 from .reve import FAMILY_CLASSIC, FAMILY_REVE
+from .session_start import SessionStart, counter_a, stored_start
 from .soc_limit import session_clock_fell_behind, stored_nonnegative_number
-from .common_base import EveusSensorBase
+from .common_base import EveusSensorBase, save_soc_inputs, saved_soc_inputs
 from .const import (
     MAX_COST_VALUE,
     poll_failure_signal,
@@ -66,6 +67,8 @@ from .utils import (
 )
 
 _LOGGER = logging.getLogger(__name__)
+# Key of the Session Cost window among the values the config entry keeps.
+_COST_WINDOW: Final = "session_cost_window"
 _MAX_ERROR_LOG_KEYS = 64
 # WiFi Signal's band, shared with Connection Quality's wifi_rssi attribute.
 WIFI_RSSI_DEADBAND: Final[int] = 5
@@ -154,6 +157,7 @@ class OptimizedEveusSensor(EveusSensorBase):
         self._meter_context = None
         self._meter_clock = None
         self._meter_clock_at: float | None = None
+        self._session_start = SessionStart()
         self._meter_bucket = None
         self._publication_override = False
         self._publication_value = None
@@ -226,13 +230,26 @@ class OptimizedEveusSensor(EveusSensorBase):
         if remember:
             self._meter_clock = clock
             self._meter_clock_at = now if clock_running else None
-        return (
+        restarted = (
             (clock is not None and previous is not None and clock < previous)
             or (
                 remember and clock_running and previous_at is not None
                 and session_clock_fell_behind(clock, previous, now - previous_at)
             )
         )
+        if self._spec.key == "session_cost" and remember:
+            restarted = self._note_session_start() or restarted
+        return restarted
+
+    def _note_session_start(self) -> bool:
+        """Whether counter A shows a session that the clock does not."""
+        snapshot = self._updater.snapshot
+        energy, counter = snapshot.session_energy_kwh, counter_a(self._updater)
+        if energy is None:
+            return False
+        moved = self._session_start.moved(counter, energy, snapshot.session_time_s)
+        self._session_start.note(counter, energy)
+        return bool(moved)
 
     def _band_reached(self, energy: Any) -> bool:
         """Whether the energy has grown by the band since the last write; true
@@ -424,12 +441,13 @@ class _CostWindowData(ExtraStoredData):
 
     def __init__(
         self, last_reset: datetime | None, value: float | None, session_time: int | None,
-        session_time_at: float | None,
+        session_time_at: float | None, start: SessionStart,
     ) -> None:
         self.last_reset = last_reset
         self.value = value
         self.session_time = session_time
         self.session_time_at = session_time_at
+        self.start = start
 
     def as_dict(self) -> dict[str, Any]:
         data = {
@@ -440,6 +458,8 @@ class _CostWindowData(ExtraStoredData):
             data["session_time"] = self.session_time
             if self.session_time_at is not None:
                 data["session_time_at"] = self.session_time_at
+            if self.start.counter is not None:
+                data["session_start"] = self.start.counter
         return data
 
 
@@ -460,8 +480,26 @@ class MonetaryCostSensor(OptimizedEveusSensor):
         super().__init__(updater, spec, device_number)
         self._prev_cost_value: Optional[float] = None  # pragma: no mutate - unreachable: first _update_native_value always short-circuits on `_attr_last_reset is None` before reading this default
         self._attr_last_reset = None
+        # The Session Cost window the config entry holds: its start, and whether
+        # counter A was known.
+        self._window_saved: tuple[datetime | None, bool] | None = None
         # The cost shown from the updater's stored meters, until another is.
         self._stored_cost: Optional[float] = None  # pragma: no mutate - only compared with a cost, which no non-number equals
+
+    def _get_sensor_value(self) -> Any:
+        """The cost, once it is clear which session it belongs to.
+
+        Home Assistant and the charger can start together, and the first replies
+        then lack counter A. A cost shown before it is back would go into the
+        window of the last session, and the statistics would lose that one.
+        """
+        if (
+            self._spec.key == "session_cost" and self._session_start.restored
+            and not self._publication_override
+            and counter_a(self._updater) is None
+        ):
+            return None
+        return super()._get_sensor_value()
 
     def _update_native_value(self) -> bool:
         """Refresh value and advance last_reset when the meter resets."""
@@ -491,20 +529,67 @@ class MonetaryCostSensor(OptimizedEveusSensor):
                 self._attr_last_reset is None
                 or self._clock_restarted
                 or (self._prev_cost_value is not None and value < self._prev_cost_value)
+                or (self._prev_cost_value is None and self._unseen_meter_reset() is not None)
             )
             self._clock_restarted = False
             if window_restart:
-                now = dt_util.utcnow()
-                changed = changed or self._attr_last_reset != now
-                self._attr_last_reset = now
+                opened = self._unseen_meter_reset() or dt_util.utcnow()
+                changed = changed or self._attr_last_reset != opened
+                self._attr_last_reset = opened
+                if counter_a(self._updater) is None:
+                    # This is the new session. Counter A, once it is back, must
+                    # not announce it a second time.
+                    self._session_start.forget()
             self._prev_cost_value = value
+            if self._spec.key == "session_cost":
+                self._save_window()
         return changed
+
+    def _save_window(self) -> None:
+        """Keep a new Session Cost window at once, one write per session.
+
+        Restore data is up to 15 minutes old after a crash. The session would
+        then be found a second time, and its whole cost added to the long-term
+        statistics once more.
+        """
+        entry = getattr(self._updater, "config_entry", None)
+        window = (self._attr_last_reset, self._session_start.counter is not None)
+        if self.hass is None or entry is None or self._attr_last_reset is None or window == self._window_saved:
+            return
+        self._window_saved = window
+        record = {**self.extra_restore_state_data.as_dict(), "value": None}
+        save_soc_inputs(self.hass, entry, {_COST_WINDOW: record})
+
+    def _newer_window(self) -> dict[str, Any] | None:
+        """The window from the config entry, when restore data has missed it."""
+        saved = saved_soc_inputs(getattr(self._updater, "config_entry", None)).get(_COST_WINDOW)
+        opened = saved.get("last_reset") if isinstance(saved, dict) else None
+        at = dt_util.parse_datetime(opened) if isinstance(opened, str) else None
+        if at is None or at.tzinfo is None:
+            return None
+        known = self._attr_last_reset
+        self._window_saved = (at, saved.get("session_start") is not None)
+        if known is not None and at <= known:
+            return None
+        self._attr_last_reset, self._prev_cost_value = at, None
+        return saved
+
+    def _unseen_meter_reset(self) -> datetime | None:
+        """The counter's last reset, when it came after this window opened."""
+        known = getattr(self._updater, "meter_reset_at", None)
+        resets = [at for key in self._firmware_source_keys if known and (at := known(key))]
+        at = max(resets, default=None)
+        opened = self._attr_last_reset
+        return at if at is not None and (opened is None or at > opened) else None
 
     @property
     def extra_restore_state_data(self) -> _CostWindowData:
         """The accumulation window, saved even while the sensor is unavailable."""
         clock = self._meter_clock if self._spec.key == "session_cost" else None
-        return _CostWindowData(self._attr_last_reset, self._prev_cost_value, clock, self._meter_clock_at)
+        return _CostWindowData(
+            self._attr_last_reset, self._prev_cost_value, clock, self._meter_clock_at,
+            self._session_start,
+        )
 
     async def _async_restore_state(self, state) -> None:
         """Restore the previous accumulation window across restarts."""
@@ -535,6 +620,8 @@ class MonetaryCostSensor(OptimizedEveusSensor):
             parsed = dt_util.parse_datetime(data["last_reset"])
             if isinstance(parsed, datetime):
                 self._attr_last_reset = parsed
+        if self._spec.key == "session_cost":
+            data = self._newer_window() or data
         clock = data.get("session_time")
         if (
             self._spec.key == "session_cost"
@@ -543,6 +630,9 @@ class MonetaryCostSensor(OptimizedEveusSensor):
         ):
             self._meter_clock = clock
             self._meter_clock_at = stored_nonnegative_number(data.get("session_time_at"))
+            self._session_start.restore(
+                stored_start(data.get("session_start")), self._meter_clock_at,
+            )
         value = data.get("value")
         if (
             self._prev_cost_value is None
@@ -553,6 +643,12 @@ class MonetaryCostSensor(OptimizedEveusSensor):
             and -MAX_COST_VALUE <= value <= MAX_COST_VALUE
         ):
             self._prev_cost_value = float(value)
+        # A crash loses the window opened by a reset in the last quarter hour,
+        # but the charger's meters keep its moment. Reopen that very window: any
+        # other moment adds what the counter holds to the statistics once more.
+        reset_at = self._unseen_meter_reset()
+        if reset_at is not None:
+            self._attr_last_reset, self._prev_cost_value = reset_at, None
 
 
 def create_sensor(

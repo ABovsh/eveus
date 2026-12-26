@@ -108,7 +108,7 @@ def test_f032_a_zero_correction_replaces_a_damaged_false_in_the_entry(monkeypatc
 
 def test_f032_an_equal_stored_number_is_still_not_rewritten(monkeypatch) -> None:
     updater = _updater()
-    updater.config_entry.data = {"battery_capacity": 50}
+    updater.config_entry.data = {"battery_capacity": 50, "soc_saved": {"battery_capacity": 50}}
     entity = EveusBatteryCapacityNumber(updater, CachedSOCCalculator(), seed=50, device_number=1)
     entity.hass = _EntryHass()
     entity.async_write_ha_state = lambda: None

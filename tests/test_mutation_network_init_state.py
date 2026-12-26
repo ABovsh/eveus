@@ -13,7 +13,6 @@ from custom_components.eveus import common_network
 from custom_components.eveus.common_network import (
     EveusUpdater,
     _possible_legacy_pilot_fault,
-    _state_needs_firmware,
 )
 from custom_components.eveus.const import LEGACY_RAW_STATE_KEY
 from custom_components.eveus.snapshot import EveusSnapshot
@@ -30,33 +29,6 @@ class _Bus:
 def _updater() -> EveusUpdater:
     hass = SimpleNamespace(bus=_Bus(), is_stopping=False, loop=None)
     return EveusUpdater(TEST_HOST, TEST_USERNAME, TEST_PASSWORD, hass)
-
-
-def _publish(updater: EveusUpdater, data: dict, **parse_kwargs) -> None:
-    """Hand the coordinator a poll the way ``_async_update_data`` leaves it."""
-    updater.data = data
-    updater._snapshot = EveusSnapshot.parse(data, **parse_kwargs)
-
-
-@pytest.mark.parametrize(
-    ("data", "expected"),
-    [
-        ({"state": 1}, True),
-        ({"state": 2}, True),
-        ({"state": 4}, True),
-        ({"state": 7}, True),
-        ({"state": 0}, False),
-        ({"state": 3, "powerMeas": 1500}, True),
-        ({"state": 3, "curMeas1": 12}, True),
-        ({"state": 3, "powerMeas": 0}, False),
-        ({"state": 3}, False),
-        ({"state": 0, "powerMeas": 1500}, False),
-        ({"state": 20, "powerMeas": 1500}, False),
-        ({}, False),
-    ],
-)
-def test_state_needs_firmware(data, expected):
-    assert _state_needs_firmware(data) is expected
 
 
 @pytest.mark.parametrize(
@@ -217,11 +189,12 @@ async def test_discovery_after_a_known_standby_forgets_the_state_since(charger):
 
 
 async def test_discovery_keeps_the_state_of_a_charger_that_stopped_by_the_user(charger):
-    """A reading already translated keeps its raw code for the control mapping."""
+    """A reading already translated still gets its controls mapped."""
     updater = charger.updater
-    charger.main = {"state": 20, "currentSet": 16, "pilot": 2}
+    charger.main = {"state": 20, "currentSet": 16, "pilot": 2, "limitsStatus": 512}
     await charger.poll()
     assert updater.data[LEGACY_RAW_STATE_KEY] == 20
+    assert updater.snapshot.get_int("evseEnabled") is None
 
     charger.init = {"ESP_SW_version": 155}
     await updater.async_maybe_fetch_init_firmware()
@@ -338,7 +311,7 @@ async def test_refresh_without_a_polled_legacy_reply_publishes_nothing(charger):
     charger.listener.reset_mock()
     before = updater.data
 
-    updater._publish_refreshed_legacy_state((None, None, None, False, False))
+    updater._publish_refreshed_legacy_state((None, None, None, False))
 
     assert updater.data is before
     charger.listener.assert_not_called()
@@ -350,7 +323,7 @@ async def test_refresh_without_held_data_publishes_nothing(charger):
     updater._legacy_confirmed = True
     assert updater.data is None
 
-    updater._publish_refreshed_legacy_state((None, None, None, False, False))
+    updater._publish_refreshed_legacy_state((None, None, None, False))
 
     assert updater.data is None
     charger.listener.assert_not_called()
@@ -484,8 +457,7 @@ def test_probe_is_not_started_while_one_is_in_flight():
 
 @pytest.mark.parametrize("restored_on", [False, True], ids=["fresh", "restored_on"])
 async def test_an_unidentified_charger_hides_its_stop_flag_with_an_ambiguous_state(charger, restored_on):
-    """1.33 keeps evseEnabled at 1 while charging: before /init answers, the
-    flag means nothing, so the Stop switch must not read it as a stop."""
+    """Before /init answers, commands are held, so the Stop switch shows nothing."""
     import json
     from pathlib import Path
 
@@ -495,8 +467,10 @@ async def test_an_unidentified_charger_hides_its_stop_flag_with_an_ambiguous_sta
     stop = BaseSwitchEntity(updater, next(d for d in SWITCH_DESCRIPTIONS if d.key == "stop_charging"))
     stop.async_write_ha_state = Mock()
     charger.main = json.loads(
-        (Path(__file__).parent / "fixtures" / "fw133_charging_main.json").read_text()
-    )
+        (Path(__file__).parent / "fixtures" / "fw151_unknown_state_main.json").read_text()
+    ) | {
+        "state": 3, "pilot": 3, "evseEnabled": 0, "limitsStatus": 0, "curMeas1": 14.7, "powerMeas": 3250,
+    }
     charger.init = asyncio.TimeoutError()
     await charger.poll()
     if restored_on:
@@ -510,7 +484,7 @@ async def test_an_unidentified_charger_hides_its_stop_flag_with_an_ambiguous_sta
         stop._handle_coordinator_update()
         assert stop.is_on is None
 
-    charger.init = {"ESP_SW_version": 133}
+    charger.init = {"ESP_SW_version": 151}
     updater._init_fw_retry_at = None
     await updater.async_maybe_fetch_init_firmware()
     stop._handle_coordinator_update()

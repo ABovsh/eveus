@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 from pathlib import Path
+import time
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
@@ -145,6 +146,25 @@ def test_f018_unloading_keeps_the_stored_latch():
     ctrl, _, _ = _stopped_and_latched(updater)
     asyncio.run(ctrl.async_shutdown())
     assert _SharedStore.files["eveus_soc_limit_e1"]["target"] == 80
+
+
+def test_home_assistant_stopping_saves_the_last_session_clock():
+    updater = _with_entry(_updater(state=4, session_energy=30.0, ev=0))
+    ctrl, _, _ = _stopped_and_latched(updater)
+    updater.data = {**updater.data, "sessionTime": 5000}
+    ctrl.process()
+    asyncio.run(ctrl.async_save_at_stop())
+    assert _SharedStore.files["eveus_soc_limit_e1"]["session_time"] == 5000
+
+
+@pytest.mark.parametrize("save", ["async_save_at_stop", "async_shutdown"])
+def test_a_stop_that_was_only_queued_is_not_saved(save):
+    updater = _with_entry(_updater(state=4, session_energy=30.0, ev=0))
+    ctrl, _, _ = _make(_calc(target=80, initial=20, cap=50, corr=0), updater)
+    asyncio.run(ctrl.async_load())
+    ctrl._pending = (80, 80.0)
+    asyncio.run(getattr(ctrl, save)())
+    assert _SharedStore.files == {}
 
 
 def _lost_reply_updater():
@@ -503,6 +523,23 @@ def test_c1_the_session_clock_must_keep_up_with_the_gap(_wall, gap, advance, fel
     assert ctrl._clock_fell_behind(600.0 + advance) is fell_behind
 
 
+@pytest.mark.parametrize(
+    ("gap", "advance", "fell_behind"),
+    [
+        (60, 0, False),
+        (61, 0, True),
+        (1000, 920, False),  # 1000 s less 30 s and 5 % of the gap
+        (1000, 919, True),
+    ],
+)
+def test_c1_after_a_restart_a_short_gap_already_tells(_wall, gap, advance, fell_behind):
+    """The stored clock is that of the Stop, so the counters alone can miss a new session."""
+    ctrl = _clock_ctrl(_wall)
+    ctrl._session_time_monotonic = None  # as restored from storage
+    _wall[0] += gap
+    assert ctrl._clock_fell_behind(600.0 + advance) is fell_behind
+
+
 def test_c1_only_the_clock_advance_counts_not_its_reading(_wall):
     ctrl = _clock_ctrl(_wall, pending=5000.0)
     _wall[0] += 3000
@@ -586,7 +623,7 @@ def test_restored_reve_session_reads_car_before_enforcing_soc(_wall, monkeypatch
 
 @pytest.mark.parametrize("fallback_first", [False, True], ids=["measured_start", "fallback_start"])
 def test_restored_reve_session_without_a_stop_latch_reseeds_soc(_wall, monkeypatch, fallback_first):
-    monkeypatch.setattr(number, "time", SimpleNamespace(time=lambda: _wall[0]))
+    monkeypatch.setattr(number, "time", SimpleNamespace(time=lambda: _wall[0], monotonic=time.monotonic))
     monkeypatch.setattr(number.BaseEveusEntity, "_maybe_finalize_device_info", lambda self: None)
     monkeypatch.setattr(number, "async_dispatcher_send", lambda *args: None)
     initial, updater, calc = _build(car_soc=79, capacity=50, correction=0)
@@ -793,7 +830,8 @@ def test_unloading_waits_for_the_stop_it_is_saving(monkeypatch):
         await ctrl.async_shutdown()
         return list(done)
 
-    assert [record["pending"] for record in asyncio.run(scenario())] == [[80, 80]]
+    # The accepted Stop, and the same one with the last session clock.
+    assert [record["pending"] for record in asyncio.run(scenario())] == [[80, 80]] * 2
 
 
 def test_a_repeated_stop_the_charger_refuses_forgets_the_saved_one():

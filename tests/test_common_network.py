@@ -2271,44 +2271,10 @@ def test_firmware_1x_schedule_reads(
     expected = dict(payload)
     if aliases_expected:
         expected.update(
-            evseEnabled=0,
             sh1Start=1380, sh1Stop=420, sh1CurrentValue=16, sh1EnergyValue=4.5,
             sh2Start=0, sh2Stop=60, sh2CurrentValue=12, sh2EnergyValue=0,
         )
     assert updater._normalize_legacy_device_state(payload) == expected
-
-
-@pytest.mark.parametrize(
-    ("phase", "expected"),
-    [("charging", 0), ("after_stop", 1), ("after_resume", 0)],
-)
-def test_fw133_stop_flag_follows_raw_state(coordinator, fw133_main, phase, expected):
-    updater, session = coordinator
-    updater._legacy_confirmed = True
-    session.response.payload = fw133_main(phase)
-
-    data = asyncio.run(updater._async_update_data())
-
-    assert data["evseEnabled"] == expected
-    assert updater.snapshot.get_int("evseEnabled") == expected
-
-
-@pytest.mark.parametrize(
-    ("phase", "expected"), [("charging", 0), ("after_stop", 1)]
-)
-def test_fw133_stop_flag_after_init_confirms_first_main(
-    coordinator, fw133_main, phase, expected
-):
-    updater, session = coordinator
-    session.response.payload = fw133_main(phase)
-    updater.data = asyncio.run(updater._async_update_data())
-    assert updater.data["evseEnabled"] == 1
-
-    session.response.payload = {"ESP_SW_version": 133}
-    asyncio.run(updater.async_maybe_fetch_init_firmware())
-
-    assert updater.data["evseEnabled"] == expected
-    assert updater.snapshot.get_int("evseEnabled") == expected
 
 
 @pytest.mark.parametrize("filename", ["real_main_response.json", "reve_main_response.json"])
@@ -2347,11 +2313,10 @@ def test_stop_normalization_leaves_other_markerless_main_byte_identical(
 @pytest.mark.parametrize(
     ("version", "rates", "expected"),
     [
-        (133, (4.32, 2.16, 1.236), (432, 216, 124)),
         (151, (432, 216, 123), (432, 216, 123)),
         (151, (432.0, 216, 123), (432, 216, 123)),
     ],
-    ids=["currency-floats", "1.51-integers", "1.51-integral-float"],
+    ids=["1.51-integers", "1.51-integral-float"],
 )
 def test_firmware_1x_tariff_reads(coordinator, version, rates, expected):
     updater, session = coordinator
@@ -2374,48 +2339,6 @@ def test_firmware_1x_tariff_reads(coordinator, version, rates, expected):
     data = asyncio.run(updater._async_update_data())
     assert {key: data.get(key) for key in canonical} == canonical
     assert all(type(data[key]) is int for key in canonical)
-
-
-def test_fw133_all_integer_tariff_rates_from_mcu_version(coordinator, fw133_main):
-    updater, session = coordinator
-    session.response.payload = {
-        **fw133_main("charging"), "tarif": 5, "tarif_2": 3, "tarif_3": 1,
-    }
-    updater.data = asyncio.run(updater._async_update_data())
-    session.response.payload = {"MCU_SW_version": 133}
-    asyncio.run(updater.async_maybe_fetch_init_firmware())
-
-    assert [
-        updater.snapshot.get(key) for key in ("tarif", "tarifAValue", "tarifBValue")
-    ] == [500, 300, 100]
-
-
-@pytest.mark.parametrize("fractional_key", ["tarif", "tarif_2", "tarif_3"])
-def test_fw140_tariff_currency_units_persist_after_fractional_rate(
-    coordinator, fw133_main, fractional_key
-):
-    updater, session = coordinator
-    session.response.payload = {"ESP_SW_version": 140}
-    asyncio.run(updater.async_maybe_fetch_init_firmware())
-
-    whole_rates = {**fw133_main("charging"), "tarif": 5, "tarif_2": 3, "tarif_3": 1}
-    canonical_keys = ("tarif", "tarifAValue", "tarifBValue")
-    session.response.payload = dict(whole_rates)
-    data = asyncio.run(updater._async_update_data())
-    assert [data[key] for key in canonical_keys] == [5, 3, 1]
-
-    session.response.payload = {
-        **whole_rates, fractional_key: whole_rates[fractional_key] + 0.25,
-    }
-    data = asyncio.run(updater._async_update_data())
-    assert [data[key] for key in canonical_keys] == [
-        whole_rates[key] * 100 + (25 if key == fractional_key else 0)
-        for key in ("tarif", "tarif_2", "tarif_3")
-    ]
-
-    session.response.payload = whole_rates
-    data = asyncio.run(updater._async_update_data())
-    assert [data[key] for key in canonical_keys] == [500, 300, 100]
 
 
 def test_firmware_1x_tariff_aliases_keep_present_canonical_keys(updater):
@@ -2470,7 +2393,7 @@ def test_tariff_normalization_leaves_non_1x_main_byte_identical(
     assert json.dumps(updater._normalize_legacy_device_state(payload)).encode() == before
 
 
-def test_fw133_rate_sensor_values_after_init(coordinator, fw133_main):
+def test_fw151_rate_sensor_values_after_init(coordinator, fw151_main):
     from custom_components.eveus.sensor_definitions import (
         get_active_rate_cost,
         get_primary_rate_cost,
@@ -2479,9 +2402,9 @@ def test_fw133_rate_sensor_values_after_init(coordinator, fw133_main):
     )
 
     updater, session = coordinator
-    session.response.payload = fw133_main("charging")
+    session.response.payload = fw151_main("charging")
     updater.data = asyncio.run(updater._async_update_data())
-    session.response.payload = {"ESP_SW_version": 133}
+    session.response.payload = {"ESP_SW_version": 151}
     asyncio.run(updater.async_maybe_fetch_init_firmware())
 
     assert get_primary_rate_cost(updater, None) == 4.32
@@ -2506,19 +2429,19 @@ def test_ground_protection_reads_stay_raw_without_1x_proof(updater):
 
 
 @pytest.mark.parametrize(("pilot", "expected"), [(4, 3), (0, 3), (6, 3), (1, 2), (2, 3)])
-def test_fw133_stop_keeps_the_car_while_the_pilot_is_unknown(
-    coordinator, fw133_main, pilot, expected
+def test_1x_stop_keeps_the_car_while_the_pilot_is_unknown(
+    coordinator, fw151_main, pilot, expected
 ):
-    """1.33 reports pilot 4 (state F, shown as unknown on its page) after Stop.
+    """The 1.x page shows pilots 0, 4 and 6 as unknown.
 
     The car seen while charging is still there: the Stop must not read as
     Standby and fire a car-disconnected event, then a car-connected one on Resume.
     """
     updater, session = coordinator
     updater._legacy_confirmed = True
-    session.response.payload = fw133_main("charging")
+    session.response.payload = fw151_main("charging")
     asyncio.run(updater._async_update_data())
-    stopped = {**fw133_main("after_stop"), "pilot": pilot}
+    stopped = {**fw151_main("after_stop"), "pilot": pilot}
     session.response.payload = stopped
 
     data = asyncio.run(updater._async_update_data())
@@ -2711,7 +2634,7 @@ async def test_three_init_timeouts_restore_only_uncontradicted_modern_state(monk
     hass.bus.fired.clear()
 
     clock = 1900.0
-    legacy_reply = {"ESP_SW_version": 133}
+    legacy_reply = {"ESP_SW_version": 151}
     updater.data = await updater._async_update_data()
     await updater._init_fw_task
     assert attempts == [1000.0, 1300.0, 1600.0, 1900.0]
@@ -2727,12 +2650,12 @@ async def test_three_init_timeouts_restore_only_uncontradicted_modern_state(monk
     assert (common_network.EVENT_CHARGING_STARTED, {"device_number": 1}) in hass.bus.fired
 
 
-def test_fw133_stop_without_a_pilot_keeps_the_car(coordinator, fw133_main):
+def test_1x_stop_without_a_pilot_keeps_the_car(coordinator, fw151_main):
     updater, session = coordinator
     updater._legacy_confirmed = True
-    session.response.payload = fw133_main("charging")
+    session.response.payload = fw151_main("charging")
     asyncio.run(updater._async_update_data())
-    stopped = fw133_main("after_stop")
+    stopped = fw151_main("after_stop")
     del stopped["pilot"]
     session.response.payload = stopped
 
@@ -2765,7 +2688,7 @@ def test_confirming_1x_rebuilds_the_snapshot_for_the_model(monkeypatch: pytest.M
 
 
 # limitsStatus bit map, shared by the old and new 1.x pages and every pre-R3 ESP
-# build (133, 155, 254): see the 1.x Wi-Fi app images in the firmware archive.
+# build (155, 254): see the 1.x Wi-Fi app images in the firmware archive.
 _LIMITS_STATUS_BITS = {
     "energyLimitS": 0, "timeLimitS": 1, "moneyLimitS": 2,
     "sh1Enabled": 3, "sh2Enabled": 4, "sh1EnergyEnable": 5, "sh1CurrentEnable": 6,
@@ -2777,7 +2700,7 @@ _LIMITS_STATUS_BITS = {
 @pytest.mark.parametrize(("key", "bit"), sorted(_LIMITS_STATUS_BITS.items()))
 def test_1x_flags_come_from_limits_status_bits(updater, key, bit):
     updater._legacy_confirmed = True
-    # Explicit keys disagree with the word; 1.33 holds evseEnabled at 1 for good.
+    # Explicit keys disagree with the word, which is what the page reads.
     payload = {"state": 2, "limitsStatus": 1 << bit, **dict.fromkeys(_LIMITS_STATUS_BITS, 0)}
     payload["evseEnabled"] = 0 if key == "evseEnabled" else 1
 
@@ -2799,10 +2722,10 @@ def test_1x_stop_held_by_a_schedule_reads_the_stop_bit(updater):
     assert (data["evseEnabled"], data["sh1Enabled"]) == (1, 1)
 
 
-def test_fw133_schedule_flag_is_read_back(coordinator, fw133_main):
+def test_1x_schedule_flag_is_read_back(coordinator, fw151_main):
     updater, session = coordinator
     updater._legacy_confirmed = True
-    session.response.payload = fw133_main("charging")
+    session.response.payload = {**fw151_main("charging"), "limitsStatus": 8}
 
     asyncio.run(updater._async_update_data())
 
@@ -2811,11 +2734,11 @@ def test_fw133_schedule_flag_is_read_back(coordinator, fw133_main):
 
 
 @pytest.mark.parametrize("word", [-1, 1 << 16, 8.5, "8", True])
-def test_1x_unusable_limits_status_falls_back_to_the_stop_code(updater, word):
+def test_1x_unusable_limits_status_leaves_the_flags_as_reported(updater, word):
     updater._legacy_confirmed = True
 
     data = updater._normalize_legacy_device_state(
-        {"state": 20, "pilot": 2, "limitsStatus": word}
+        {"state": 20, "pilot": 2, "limitsStatus": word, "evseEnabled": 1}
     )
 
     assert data["evseEnabled"] == 1
@@ -3032,74 +2955,6 @@ def test_unambiguous_states_remain_usable_without_firmware_identification(
 
 
 @pytest.mark.parametrize(
-    ("initial_version", "recovered_version", "recovered_tarif", "expected"),
-    [(133, 155, 432, 432), (133, 133, 4, 400), (140, 140, 4, 400), (155, 155, 464, 464)],
-)
-def test_legacy_tariff_units_are_refreshed_after_the_gap(
-    monkeypatch, initial_version, recovered_version, recovered_tarif, expected
-):
-    tariff = 432 if initial_version == 155 else 4.32
-    replies = {"/init": {"ESP_SW_version": initial_version}}
-    monkeypatch.setattr(common_network, "time", SimpleNamespace(
-        monotonic=lambda: 1000.0, time=lambda: 1000.0,
-    ))
-
-    async def fetch(_session, url, **kwargs):
-        if url.endswith("/init"):
-            init_calls.append(url)
-            return replies["/init"]
-        if isinstance(replies["/main"], Exception):
-            raise replies["/main"]
-        return dict(replies["/main"])
-
-    init_calls = []
-    monkeypatch.setattr(common_network, "fetch_json", fetch)
-    monkeypatch.setattr(common_network, "async_get_clientsession", lambda hass: object())
-    updater = EveusUpdater(TEST_HOST, TEST_USERNAME, TEST_PASSWORD, _TaskHass())
-
-    async def scenario():
-        replies["/main"] = {
-            "state": 2, "currentSet": 16, "tarif": tariff, "tarif_2": tariff, "tarif_3": tariff,
-        }
-        updater.data = await updater._async_update_data()
-        await updater.async_maybe_fetch_init_firmware()
-        assert updater.snapshot.get_int("tarif") == 432
-        first_main = replies["/main"]
-        replies["/main"] = asyncio.TimeoutError()
-        with pytest.raises(UpdateFailed):
-            await updater._async_update_data()
-        assert len(init_calls) == 1
-
-        replies["/init"] = {"ESP_SW_version": recovered_version}
-        replies["/main"] = {
-            **first_main, "tarif": recovered_tarif, "tarif_2": recovered_tarif,
-            "tarif_3": recovered_tarif,
-        }
-        price_keys = ("tarif", "tarifAValue", "tarifBValue")
-        published = []
-
-        def record_update():
-            published.append((
-                updater._init_fw_fallback,
-                tuple(updater.snapshot.get_int(key) for key in price_keys),
-            ))
-
-        monkeypatch.setattr(updater, "async_update_listeners", record_update)
-        updater.data = await updater._async_update_data()
-        assert tuple(updater.snapshot.get_int(key) for key in price_keys) == (432, 432, 432)
-        await updater._init_fw_task
-        assert tuple(updater.snapshot.get_int(key) for key in price_keys) == (expected,) * 3, (
-            "refreshed tariff prices were not published until another /main poll"
-        )
-        assert published == [(f"{recovered_version / 100:.2f}", (expected,) * 3)]
-        updater.data = await updater._async_update_data()
-        assert tuple(updater.snapshot.get_int(key) for key in price_keys) == (expected,) * 3
-        assert len(init_calls) == 2
-
-    asyncio.run(scenario())
-
-
-@pytest.mark.parametrize(
     ("init_voltage", "main_voltage", "expected"),
     [(150, None, "150"), (175, None, "175"), (200, None, "200"),
      (190, None, None), (175.5, None, None), (True, None, None), (None, None, None),
@@ -3174,11 +3029,13 @@ def test_1x_confirmation_marks_car_unknown_on_the_first_reply(coordinator):
     updater, session = coordinator
     session.response.payload = {"state": 18, "pilot": 4, "currentSet": 16, "limitsStatus": 8}
     updater.data = asyncio.run(updater._async_update_data())
-    assert updater.snapshot.plugged_in is not None
+    # A 1.x charger may answer this: until the firmware is known it is no unplug.
+    assert updater.snapshot.plugged_in is None
 
     session.response.payload = {"ESP_SW_version": 155}
     asyncio.run(updater.async_maybe_fetch_init_firmware())
 
+    assert updater.snapshot.legacy_firmware is True
     assert updater.snapshot.plugged_in is None
 
 
@@ -3409,34 +3266,6 @@ def test_1x_second_minimum_voltage_write_during_init_also_beats_the_stale_reply(
     assert updater._legacy_min_voltage != 175
 
 
-async def test_legacy_tariff_stays_held_during_recovery_probe_backoff(monkeypatch):
-    updater, replies, _ = _gap_harness(monkeypatch)
-    now = 1000.0
-    monkeypatch.setattr(common_network, "time", SimpleNamespace(
-        monotonic=lambda: now, time=lambda: now,
-    ))
-    replies["/init"]["ESP_SW_version"] = 133
-    replies["/main"]["tarif"] = 4.32
-    await _confirm_then_gap(updater, replies)
-
-    now = 1060.0
-    replies["/init"] = TimeoutError()
-    replies["/main"]["tarif"] = 464  # 1.55 reports cents.
-    updater.data = await updater._async_update_data()
-    await updater._init_fw_task
-    assert updater.snapshot.get("tarif") == 432
-
-    now = 1120.0
-    updater.data = await updater._async_update_data()
-    assert updater.snapshot.get("tarif") == 432, "the new tariff used the old firmware scale"
-
-    now = 1360.0
-    replies["/init"] = {"ESP_SW_version": 155}
-    updater.data = await updater._async_update_data()
-    await updater._init_fw_task
-    assert updater.snapshot.get("tarif") == 464
-
-
 @pytest.mark.parametrize("unauthorized", [True, False], ids=["401", "success"])
 async def test_force_refresh_discards_a_reply_during_ha_shutdown(monkeypatch, tmp_path, unauthorized):
     from homeassistant.core import CoreState
@@ -3470,44 +3299,3 @@ async def test_force_refresh_discards_a_reply_during_ha_shutdown(monkeypatch, tm
     assert updater.data is None
     assert updater.snapshot.known_state is None
     assert not updater._grace_timer_unsubs
-
-
-async def test_legacy_tariff_404_returns_to_profile_refresh_after_one_recovery_probe(monkeypatch):
-    updater, replies, calls = _gap_harness(monkeypatch)
-    now = 1000.0
-    monkeypatch.setattr(common_network, "time", SimpleNamespace(
-        monotonic=lambda: now, time=lambda: now,
-    ))
-    replies["/init"]["ESP_SW_version"] = 133
-    replies["/main"]["tarif"] = 4.32
-    await _confirm_then_gap(updater, replies)
-
-    now = 1001.0
-    replies["/init"] = common_network.aiohttp.ClientResponseError(None, (), status=404)
-    replies["/main"]["tarif"] = 5
-    updater.data = await updater._async_update_data()
-    await updater._init_fw_task
-    assert updater.snapshot.get("tarif") == 432
-
-    replies["/main"]["tarif"] = 6
-    for now, expected_calls in (
-        (1301.0, 2), (1601.0, 2), (1901.0, 3),
-        (2201.0, 3), (2501.0, 3), (2801.0, 4),
-    ):
-        updater.data = await updater._async_update_data()
-        await updater._init_fw_task
-        assert len(calls) == expected_calls, f"unexpected /init cadence at {now}"
-        assert updater.available
-        assert updater.snapshot.get("tarif") is None, "the pre-outage tariff stayed current"
-
-    replies["/main"]["tarif"] = 6.25  # Fractional currency units identify their own scale.
-    updater.data = await updater._async_update_data()
-    assert updater.snapshot.get("tarif") == 625
-
-    now = 3701.0
-    replies["/init"] = {"ESP_SW_version": 155}
-    replies["/main"]["tarif"] = 464
-    updater.data = await updater._async_update_data()
-    await updater._init_fw_task
-    assert len(calls) == 5
-    assert updater.snapshot.get("tarif") == 464

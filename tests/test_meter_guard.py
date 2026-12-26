@@ -112,3 +112,37 @@ def test_a_stored_reading_is_marked_until_the_charger_gives_its_own() -> None:
     for _ in range(METER_DROP_CONFIRM_POLLS):
         guard.apply({"IEM1_money": 0})
     assert guard.stored == frozenset()
+
+
+def test_the_moment_of_a_reset_comes_back_from_storage_unchanged() -> None:
+    """Another moment, even by a microsecond, is a second reset to the statistics."""
+    guard = MeterGuard()
+    guard.seed({"IEM1_money": 400.0})
+    assert guard.reset_at("IEM1_money") is None
+    guard.expect_reset("rstEM1")
+    with guard.stage() as staged:
+        staged.apply({"IEM1_money": 2.5})
+    restored = MeterGuard()
+    restored.seed(guard.record())
+    assert guard.reset_at("IEM1_money") is not None
+    assert restored.reset_at("IEM1_money") == guard.reset_at("IEM1_money")
+    assert restored.baseline() == {"IEM1_money": 2.5}
+
+
+def test_a_drop_the_sensors_do_not_show_is_no_reset() -> None:
+    guard = MeterGuard()
+    guard.apply({"IEM1_money": 400.004})
+    for _ in range(METER_DROP_CONFIRM_POLLS):
+        guard.apply({"IEM1_money": 400.001})
+    assert guard.baseline() == {"IEM1_money": 400.001}
+    assert "reset_at" not in guard.record()
+
+
+@pytest.mark.parametrize(
+    "resets", [None, "soon", {"IEM1_money": 5}, {"IEM1_money": "never"}, {"IEM1_money": "2026-12-24T10:00:00"},
+               {"other": "2026-12-24T10:00:00+00:00"}],
+)
+def test_an_unusable_moment_from_storage_is_ignored(resets: Any) -> None:
+    guard = MeterGuard()
+    guard.seed({"IEM1_money": 400.0, "reset_at": resets})
+    assert guard.record() == {"IEM1_money": 400.0}

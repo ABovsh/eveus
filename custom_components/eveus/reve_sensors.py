@@ -36,6 +36,7 @@ from .const import (
     MIN_VALID_TEMPERATURE_C,
 )
 from .session_history import _LastSessionSensorBase
+from .soc_limit import session_clock_fell_behind
 
 _FREE_MEMORY_KEY = "heap_free"
 # KiB. The minimum only falls and the largest block moves in real steps of 2-4
@@ -228,6 +229,9 @@ class _ReveLastSessionRecordSensor(_LastSessionSensorBase):
         # A failed poll or a fault since the last healthy poll: an unplug in that gap
         # fires no event, so the first healthy poll reads the record once.
         self._after_gap = False  # pragma: no mutate - False and None are equally falsy; only `if self._after_gap` reads it
+        # The session clock of the last poll with a car plugged in.
+        self._session_clock: int | None = None
+        self._session_clock_at = 0.0  # pragma: no mutate - read only behind the clock, which is set with it
         super().__init__(updater, device_number)
 
     async def async_added_to_hass(self) -> None:
@@ -239,6 +243,7 @@ class _ReveLastSessionRecordSensor(_LastSessionSensorBase):
         self._owed = None
         # A fault setup already found hides the plug from this first read too.
         self._after_gap = self._plug_hidden()
+        self._replugged_unseen()  # Keeps the clock of the poll setup has made.
         self._start_reads(_AT_START_DELAYS, None)
 
     def _plug_hidden(self) -> bool:
@@ -270,6 +275,8 @@ class _ReveLastSessionRecordSensor(_LastSessionSensorBase):
         if self._plug_hidden():
             self._after_gap = True
             return
+        if self._replugged_unseen():
+            self._after_gap = True
         if self._after_gap:
             self._after_gap = False
             if self._read_task is None or self._read_task.done():
@@ -277,6 +284,19 @@ class _ReveLastSessionRecordSensor(_LastSessionSensorBase):
                 self._start_reads((0.0,), self._shown_stop_at)
                 return
         self._retry_owed_read()
+
+    def _replugged_unseen(self) -> bool:
+        """The car left and came back between two readings: only the session clock,
+        which starts over with each plug-in, tells."""
+        if not self._updater.session_energy_measured:
+            return False
+        snapshot = self._updater.snapshot
+        before, before_at = self._session_clock, self._session_clock_at
+        self._session_clock = clock = snapshot.session_time_s if snapshot.plugged_in else None
+        self._session_clock_at = now = time.monotonic()
+        return clock is not None and before is not None and (
+            clock < before or session_clock_fell_behind(clock, before, now - before_at)
+        )
 
     def _retry_owed_read(self) -> None:
         """One more read after a successful poll, while one is owed."""

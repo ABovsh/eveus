@@ -8,7 +8,6 @@ end, so the blueprints are proven against the integration's own entities.
 from __future__ import annotations
 
 import asyncio
-import shutil
 from datetime import timedelta
 from pathlib import Path
 from urllib.parse import parse_qs
@@ -23,6 +22,7 @@ from pytest_homeassistant_custom_component.common import (
     async_mock_service,
 )
 
+from .blueprint_files import install
 from .conftest import _REAL_MAIN, _entry, _mock_charger
 
 BLUEPRINT_DIR = Path(__file__).resolve().parents[1] / "blueprints" / "automation" / "eveus"
@@ -51,7 +51,7 @@ async def _setup(hass: HomeAssistant, *automations: dict):
     target = Path(hass.config.path("blueprints/automation/eveus"))
     target.mkdir(parents=True, exist_ok=True)
     for name in (STOP_BLUEPRINT, RESUME_BLUEPRINT):
-        shutil.copy(BLUEPRINT_DIR / name, target / name)
+        install(BLUEPRINT_DIR / name, target)
     if not hass.services.has_service("persistent_notification", "create"):
         assert await async_setup_component(hass, "persistent_notification", {})
     async_mock_service(hass, "persistent_notification", "dismiss")

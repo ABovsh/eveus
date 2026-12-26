@@ -14,11 +14,12 @@ import pytest
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers.entity_component import DATA_INSTANCES
 from pytest_homeassistant_custom_component.test_util.aiohttp import AiohttpClientMocker
 
 from custom_components.eveus.const import DOMAIN
 
-from .conftest import _entry, _setup
+from .conftest import _entry, _mock_charger, _setup
 
 pytestmark = pytest.mark.usefixtures("enable_custom_integrations")
 
@@ -92,6 +93,36 @@ async def test_reve_charger_publishes_its_real_settings(
     query = json.loads(graphql_calls[0][2])["query"]
     assert query.count("stationState") == 1
     assert "scheduleV2" in query and "ratesV2" in query
+
+
+async def test_a_charger_updated_to_reve_leaves_no_entity_on_the_old_poll(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The reload after the update builds the REVE entities, once."""
+    _mock_charger(aioclient_mock, HOST)
+    entry = _entry(hass, HOST)
+    await _setup(hass, entry)
+    before = entry.runtime_data.updater
+
+    aioclient_mock.clear_requests()
+    aioclient_mock.post(f"http://{HOST}/main", json=REVE_MAIN)
+    aioclient_mock.post(f"http://{HOST}/graphql", json=REVE_GRAPHQL)
+    aioclient_mock.post(f"http://{HOST}/pageEvent", text="ok")
+    for _ in range(3):
+        await entry.runtime_data.updater.async_refresh()
+        await hass.async_block_till_done()
+
+    updater = entry.runtime_data.updater
+    assert updater is not before
+    entities = [
+        hass.data[DATA_INSTANCES][state.domain].get_entity(state.entity_id)
+        for state in hass.states.async_all()
+        if state.entity_id.split(".")[1].startswith(_PREFIX)
+    ]
+    assert hass.states.get(f"binary_sensor.{_PREFIX}_manual_mode") is not None
+    assert hass.states.get(f"sensor.{_PREFIX}_last_session_max_voltage") is not None
+    assert [entity.entity_id for entity in entities if entity._updater is not updater] == []
+    assert "does not generate unique IDs" not in caplog.text
 
 
 async def test_reve_raw_leak_counts_raise_no_repair(

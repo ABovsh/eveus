@@ -45,6 +45,15 @@ _SESSION_RESET_EPS_KWH = 0.5
 _CLOCK_CHECK_GAP_S = 300.0
 _CLOCK_SLACK_S = 120.0
 _CLOCK_SLACK_RATIO = 0.05
+# In our own Stop the clock is known to run evenly, so a long outage excuses less:
+# over a nine-hour session it kept to the wall clock within 0.2 % (live 2026-12-05).
+_STOP_SLACK_RATIO = 0.002
+# After a restart the counters are compared with those of the Stop, not of the
+# last poll: a charge stopped in its first minute leaves a clock so low that a
+# power cut's new session is past it at the first poll. Polls missed one by one
+# need no patience here, so a much shorter gap already tells.
+_RESTORED_CHECK_GAP_S = 60.0
+_RESTORED_SLACK_S = 30.0
 # After an accepted "Disable limits" write the charger can answer with the old
 # flag for a moment, as it does with other settings. As long as the switch
 # itself waits out such a reading (``_reconcile_with_device``).
@@ -53,12 +62,21 @@ MASTER_SETTLE_SECONDS: Final = 16.0
 
 def session_clock_fell_behind(
     clock: float | None, previous: float | None, elapsed: float,
+    *, gap: float = _CLOCK_CHECK_GAP_S, slack: float = _CLOCK_SLACK_S,
+    ratio: float = _CLOCK_SLACK_RATIO,
 ) -> bool:
     """Whether a measured REVE session clock fell behind across a polling gap."""
-    if clock is None or previous is None or elapsed <= _CLOCK_CHECK_GAP_S:
+    if clock is None or previous is None or elapsed <= gap:
         return False
-    slack = _CLOCK_SLACK_S + _CLOCK_SLACK_RATIO * elapsed
+    slack += ratio * elapsed
     return clock - previous < elapsed - slack
+
+
+def session_clock_fell_behind_in_stop(clock: float, previous: float, elapsed: float) -> bool:
+    """The same after a reading in a Stop: REVE's clock is known to run on there."""
+    return session_clock_fell_behind(
+        clock, previous, elapsed, gap=0.0, slack=_RESTORED_SLACK_S, ratio=_STOP_SLACK_RATIO
+    )
 
 
 def _wall_clock() -> float:
@@ -152,6 +170,7 @@ class SocLimitController:
         # Both stamps are read only once _pending_session_time is set, and each
         # path that sets it (_remember_session_time, the restore) sets them too.
         self._session_time_at: float | None = None  # pragma: no mutate - overwritten before any read, see above
+        self._sampled_in_stop = False
         self._session_time_monotonic: float | None = None  # pragma: no mutate - overwritten before any read, see above
         # A monotonically increasing "attempt epoch". Each re-arm bumps it so an
         # in-flight _stop() spawned in an older epoch (the switch was toggled or
@@ -175,6 +194,9 @@ class SocLimitController:
         self._suspend_write_poll: int | None = None
         self._suspend_write_value = False  # pragma: no mutate - read only behind the poll count, which is set with it
         self._suspend_write_time = 0.0  # pragma: no mutate - as above
+        # No settled reading has answered that write yet; what the master was then.
+        self._suspend_write_open = False
+        self._suspended_before_write = False
         self._master_write_listener: Callable[[bool], None] | None = None
 
     async def async_load(self) -> None:
@@ -217,15 +239,39 @@ class SocLimitController:
         self._pending_session_time = stored_nonnegative_number(data.get("session_time"))
         self._session_time_at = stored_nonnegative_number(data.get("session_time_at"))
         self._session_time_monotonic = None
+        self._sampled_in_stop = data.get("in_stop") is True
 
     def note_limits_suspended(self, suspended: bool) -> None:
         """Remember a "Disable limits" write the charger has just accepted."""
+        if not self._suspend_write_open:
+            self._suspended_before_write = self._updater.snapshot.get_int("suspendLimits") == 1
+        elif suspended is not self._suspend_write_value:
+            self._suspended_before_write = self._suspend_write_value
+        # The same write again: what the charger was before the first one counts.
         self._suspend_write_accepted = suspended
         self._suspend_write_poll = self._updater.polls_started
         self._suspend_write_value = suspended
         self._suspend_write_time = time.monotonic()
+        self._suspend_write_open = True
         if self._master_write_listener is not None:
             self._master_write_listener(suspended)
+
+    def note_new_session(self) -> None:
+        """The meters show another session, whose clock had already passed the
+        last one read: the stop belonged to the one before."""
+        if self._stored:
+            self._stored = None
+            self._persist()
+        self._rearm()
+
+    def note_resumed(self) -> None:
+        """Stop Charging was released here after the limit's own Stop was sent.
+
+        Until a poll shows that Stop it is sent again, which would stop the
+        charge the person has just resumed.
+        """
+        if self._pending is not None and self._stop_attempted:
+            self._emit_reached(*self._pending)
 
     @property
     def master_sample_is_stale(self) -> bool:
@@ -238,6 +284,20 @@ class SocLimitController:
             self._updater.snapshot.get_int("suspendLimits") == int(not self._suspend_write_value)
             and time.monotonic() - self._suspend_write_time < MASTER_SETTLE_SECONDS
         )
+
+    def master_write_ignored(self, suspended: bool) -> bool:
+        """Whether this settled reading shows that the last accepted write never
+        took effect, rather than that someone switched the master since.
+
+        Asked once per settled reading: the first one closes the question.
+        """
+        ignored = (
+            self._suspend_write_open
+            and suspended is not self._suspend_write_value
+            and suspended is self._suspended_before_write
+        )
+        self._suspend_write_open = False
+        return ignored
 
     def listen_for_master_write(self, listener: Callable[[bool], None]) -> Callable[[], None]:
         """Tell the SOC switch about accepted master changes between polls."""
@@ -271,15 +331,34 @@ class SocLimitController:
             # still on its way to the disk and leave a stale latch behind.
             self._save_task = self._hass.async_create_task(store.async_save({}))
             return
+        self._save_task = self._hass.async_create_task(store.async_save(self._record()))
+
+    def _record(self) -> dict[str, Any]:
         record: dict[str, Any] = {
             "target": self._confirmed_target,
             "energy": self._pending_energy,
             "session_time": self._pending_session_time,
             "session_time_at": self._session_time_at,
+            "in_stop": self._sampled_in_stop,
         }
-        if self._pending is not None:
+        if self._pending is not None and self._stop_attempted:
             record["pending"] = list(self._pending)
-        self._save_task = self._hass.async_create_task(store.async_save(record))
+        return record
+
+    def _worth_saving(self) -> bool:
+        """A Stop still queued was never sent: a later one is not ours."""
+        return self._confirmed_target is not None or (
+            self._pending is not None and self._stop_attempted
+        )
+
+    async def async_save_at_stop(self, _event: Any = None) -> None:
+        """Keep the last session clock as Home Assistant stops.
+
+        The record otherwise holds the clock of the Stop. A car plugged in while
+        Home Assistant restarts can be past that one, but not past the last.
+        """
+        if self._store is not None and self._worth_saving():
+            await self._store.async_save(self._record())
 
     def set_enabled(self, enabled: bool) -> None:
         """Enable/disable enforcement; re-arm only on an actual change.
@@ -306,13 +385,15 @@ class SocLimitController:
         self._master_write_listener = None
         self._suspend_write_accepted = False
         self._suspend_write_poll = None
-        task = self._stop_task
-        if self._stop_attempted:
-            self._save_pending()  # sent, and its reply may still be on the way
-        # Unloading must not forget the latch: the next setup restores it.
+        task, saving = self._stop_task, self._save_task
+        # Unloading must not forget the latch: the next setup restores it, with
+        # the last session clock (see async_save_at_stop). A pending Stop too: it
+        # was sent, and its reply may still be on the way.
+        if self._worth_saving():
+            self._persist()
         self._rearm(persist=False)  # bumps the generation and cancels the in-flight task
-        # The save too: removing the entry deletes the file right after this.
-        running = [item for item in (task, self._save_task) if item is not None]
+        # The saves too: removing the entry deletes the file right after this.
+        running = [item for item in (task, saving, self._save_task) if item is not None]
         if running:
             await asyncio.gather(*running, return_exceptions=True)
 
@@ -428,6 +509,19 @@ class SocLimitController:
                 self._rearm()
                 if clock_gap and self._clock_gap_listener is not None:
                     self._clock_gap_listener()
+        # Follow the counters, so a plug-in missed between polls shows as a
+        # counter that went down against the last poll rather than against the
+        # moment of the Stop. Before the Stop is confirmed, for its record too:
+        # after a crash that record is all there is.
+        if (
+            plugged is True
+            and measured
+            and (self._pending is not None or self._confirmed_target is not None)
+        ):
+            if energy is not None:
+                self._pending_energy = energy
+            if session_time is not None:
+                self._remember_session_time(session_time, in_stop=evse_enabled == 1)
         target = self._calc.target_soc
         # Attributable, causal confirmation: we issue Stop only while the charger
         # reports ``evseEnabled == 0`` (below), so a later 1 IS the 0->1 transition
@@ -446,18 +540,6 @@ class SocLimitController:
         if self._pending is not None and target is not None and target > self._pending[1]:
             # A late reply for the old target cannot confirm the new one.
             self._rearm(keep_confirmed=True)
-        if (
-            plugged is True
-            and measured
-            and (self._pending is not None or self._confirmed_target is not None)
-        ):
-            # Follow the counters, so a plug-in missed between polls shows as a
-            # counter that went down against the last poll rather than against
-            # the moment of the Stop.
-            if energy is not None:
-                self._pending_energy = energy
-            if session_time is not None:
-                self._remember_session_time(session_time)
         if plugged is False:
             if (
                 self._confirmed_target is not None
@@ -516,9 +598,12 @@ class SocLimitController:
             self._stop(generation, round(current), target, energy, session_time)
         )
 
-    def _remember_session_time(self, session_time: float | None) -> None:
+    def _remember_session_time(
+        self, session_time: float | None, *, in_stop: bool = False
+    ) -> None:
         """Record a live sample and its clock stamps, or clear the sample."""
         self._pending_session_time = session_time
+        self._sampled_in_stop = in_stop
         self._session_time_at = None if session_time is None else _wall_clock()
         self._session_time_monotonic = None if session_time is None else time.monotonic()
 
@@ -533,8 +618,21 @@ class SocLimitController:
             return False
         if self._session_time_monotonic is not None:
             elapsed = time.monotonic() - self._session_time_monotonic
+            if self._pending_session_time < _CLOCK_CHECK_GAP_S and (
+                self._sampled_in_stop or self._pending is not None
+            ):
+                # A charge stopped in its first minutes has a clock so low that
+                # after a power cut the new one is past it at the next poll. In
+                # our Stop the clock is known to run on, so one poll tells.
+                return session_clock_fell_behind_in_stop(
+                    session_time, self._pending_session_time, elapsed
+                )
         elif self._session_time_at is not None:
-            elapsed = _wall_clock() - self._session_time_at
+            return session_clock_fell_behind(
+                session_time, self._pending_session_time, _wall_clock() - self._session_time_at,
+                gap=_RESTORED_CHECK_GAP_S, slack=_RESTORED_SLACK_S,
+                ratio=_STOP_SLACK_RATIO if self._sampled_in_stop else _CLOCK_SLACK_RATIO,
+            )
         else:
             return False
         return session_clock_fell_behind(session_time, self._pending_session_time, elapsed)

@@ -1,60 +1,60 @@
 # Changelog
 
+## 4.35.1 - 2026-12-26
+
+### 🐛 Fixed
+
+- **The SOC limit no longer lets a car charge past Target SOC.** It happened on REVE when a power cut followed an early stop, and on any charger when cars were swapped during a restart.
+- **The SOC limit no longer stops a charge again right after you resume it.** It happened when Stop Charging was turned off in Home Assistant within seconds of the stop at Target SOC.
+- **The SOC limit no longer switches itself off when the charger ignores a command.** It happened when the charger accepted turning Disable all limits off but left it on.
+- **Target SOC, Initial SOC and the SOC limit switch no longer go back to old values after a Home Assistant crash.** Changes from the last 15 minutes were lost.
+- **Battery level no longer reads too low after a power cut or a scheduled charge that began unseen.** It happened when Home Assistant or the network was down, or the car sensor silent.
+- **Long-term cost statistics no longer lose or repeat part of a charge.** A charge that began unseen was counted in part, and a Home Assistant crash could add costs twice.
+- **REVE: Last Session no longer keeps old or incomplete values.** It missed the end of a charge or an unseen replug; energy that was never read now shows Unknown, not 0 kWh.
+- **REVE: Manual mode, REVE API and the session voltages work right after an update from Eveus firmware.** Before, they did not work until Home Assistant restarted.
+
 ## 4.35.0 - 2026-12-23
 
 ### 🔧 Changed
 
-- **Card: a new look for every card.** The status line, battery figures and current slider are larger, and the sections form one list. Controls stay the same, and saved cards need no changes.
-- **Card: the current slider is always labelled “Current”.** It no longer changes to “Set to” while the charger is online.
+- **Card: a new look for every card.** The status line, battery figures and current slider are larger, and the sections form one list.
+- **Card: the current slider is always labelled “Current”.** Before, it changed to “Set to” while the charger was online.
 
 ### 🐛 Fixed
 
-- **Eveus 1.x and 2.x: Adaptive Charging showed Unknown in Auto 2.** Adaptive Mode already named the mode; the sensor now does too.
-- **During a scheduled charge, the finish time and cost ignored the end of the schedule.** Whatever does not fit before it closes is now counted in the next window.
-- **The SOC limit forgot its stop if Home Assistant reloaded in the next few seconds.** The “SOC limit reached” event still comes, and a charge you resume is not stopped again.
-- **Counter A and B energy and cost could be added to the long-term statistics again.** It took a Home Assistant restart or crash during a charge while the charger was starting too. This no longer looks like a reset.
-- **The SOC limit could turn itself off if you turned it on right after turning off “Limit: disable all”.** A late reading from the charger no longer switches it off.
-- **Card, REVE: schedule times could stay at a small size.** Beside tariff rows, one fit in a narrow or unfinished layout kept them small until the section was redrawn.
-- **Card: labels no longer lose their last letters on a phone.** “Tap to resume” is now “Resume”, a unit steps aside when its label needs the room, and the Ukrainian “Адаптивне заряджання” takes two lines on a narrow card.
-- **REVE: Last Session voltage and box temperature stayed from an older charge if the car was unplugged during a charger fault.** They are read again once the fault clears.
-- **Controls could go back to old values for a minute after a Home Assistant restart.** It took a setting changed while Home Assistant was off and a missed reply right after it started: Stop Charging, for example, showed off while it was on.
-- **A charge that started or ended just as one reply was lost was not announced.** The events, and Last Session after a finish, now come when the next reply arrives within a minute.
-- **A scheduled charge that began while the charger was offline could run past Target SOC.** If the car had not reported its battery since the plug-in, SOC came out too low by the energy already delivered.
-- **Battery level fell for a moment after a power cut during a charge.** It showed Initial SOC until the energy counted before the cut was added back, which could start an automation.
+- **Eveus 1.x and 2.x: Adaptive Charging no longer shows Unknown in Auto 2.** It now names the mode, as Adaptive Mode does.
+- **The finish time and cost of a scheduled charge no longer ignore the end of the schedule.** Whatever does not fit before it closes is counted in the next window.
+- **The SOC limit no longer forgets its stop or turns itself off by mistake.** It happened after a reload within seconds of the stop, or when turned on right after “Limit: disable all”.
+- **Counter A and B energy and cost are no longer added to the long-term statistics twice.** It happened when Home Assistant restarted or crashed during a charge while the charger was starting too.
+- **Card: text no longer shrinks or loses its last letters in narrow layouts.** REVE schedule times return to full size, and “Tap to resume” is now “Resume”.
+- **REVE: Last Session voltage and box temperature no longer stay from an older charge.** It happened when the car was unplugged during a charger fault; they are read again once the fault clears.
+- **Controls no longer go back to old values for a minute after a Home Assistant restart.** It happened when a setting was changed while Home Assistant was off and the first reply was missed.
+- **The start or end of a charge no longer goes unannounced when one reply is lost.** The events, and Last Session after a finish, come when the next reply arrives within a minute.
+- **A scheduled charge that begins while the charger is offline no longer runs past Target SOC.** It happened when the car had not reported its battery since the plug-in.
+- **Battery level no longer drops for a moment after a power cut during a charge.** It showed Initial SOC until the energy counted before the cut was added back.
 
 ## 4.34.1 - 2026-12-17
 
 ### 🔧 Changed
 
-- **Card: the Battery tiles stay visible when a plugged-in car stops at its Target SOC.** With the SOC limit on, the Target tile shows “Target reached” and “Hold to edit target”.
-- **Card: the light theme has clearer contrast.** Status text, battery figures and active buttons stand out more, while inactive buttons and tiles are more subdued.
-- **Card: the current slider says “Set to” when the charger is online.** The actual-current tick lines up with the slider position for the reading shown in the Meter.
-- **Card: finish times show the day when charging runs past midnight.** The Target tile and Status show “Tomorrow” or “tomorrow” for the next day, and a date for later days.
-- **Card: folded Limits shows which limits are on.** It shows the Target SOC percentage when that is the only active limit, or the number of active limits otherwise.
-- **Card, Eveus: the Ukrainian “Disable all” button is clearer.** In Limits it now says “Вимкнути всі” in place of “Без лімітів”.
-- **Card, REVE: locked limits show a padlock.** If the Target SOC control is available while session limits are locked until charging, the note starts with “Target SOC is editable now.”
-- **Card: faults and overheating stand out in Safety.** An alert shield flags the problem and any affected Safety reading is highlighted.
+- **Card: the Battery tiles stay visible when a plugged-in car stops at its Target SOC.** With the SOC limit on, the Target tile shows “Target reached”.
+- **Card: finish times show the day when charging runs past midnight.** The Target tile and Status show “Tomorrow” for the next day, and a date for later days.
+- **Card: Limits tells more at a glance.** Folded, it shows the active Target SOC or how many limits are on; on REVE a padlock marks locked limits.
+- **Card: faults and overheating stand out in Safety.** An alert shield flags the problem and the affected reading is highlighted.
+- **Card: the light theme and the current slider are easier to read.** Text and active buttons have more contrast.
 
 ### 🐛 Fixed
 
-- **The low house battery automation no longer mishandles brief dips or an already-low battery.** Recovery ends retries, and a new dip or low battery at Home Assistant restart or automation save gets a two-minute check.
-- **The grid automations no longer leave charging running during an outage or stopped after it.**
-  - Saving the grid outage automation during an outage starts a fresh five-minute check if the voltage sensor still reads below the threshold.
-  - The grid return automation waits up to an hour for an unreachable charger, requires five uninterrupted minutes above the return threshold and sends the release again if the charger missed it.
-- **Session Cost statistics no longer undercount a new charge that starts while Home Assistant is offline.** The full cost counts when the charger's session clock shows that a new session began.
-- **Eveus: “Limit: SOC enabled” no longer stays on after a quick toggle of “Limit: disable all”.** It switches off as soon as the charger accepts Limit: disable all and stays off until you re-enable it.
-- **Eveus: Stop Charging no longer shows on incorrectly during a charge at startup on firmware 1.33.** While identifying 1.x or 2.x firmware, Home Assistant shows unknown and blocks commands that could use the wrong format or units, asking you to retry in a few minutes.
-- **REVE: a replug missed while Home Assistant was offline or the charger was unreachable no longer carries the previous charge over.**
-  - The SOC limit reads the configured car sensor before deciding whether to stop, instead of the previous charge's Initial SOC.
-  - Before REVE_PLUS 1.0.3, Manual Mode clears when the session clock shows a new charge, so the limits can be set.
-- **REVE: releasing Stop Charging no longer restores One Charge after you cancel it in the charger app.** Home Assistant checks whether One Charge is still on before sending Stop Charging.
-- **REVE: a saved limit value is no longer lost around a failed reading or an unplug.**
-  - A limit that is off keeps showing its saved value, not 0, when the detailed charger reading fails.
-  - An edit made just as the car is unplugged is refused instead of replacing the saved value.
-- **REVE: Last Session sensors no longer show an older charge or become unknown after the charger was unreachable.**
-  - Last Session Min Voltage, Max Voltage and Max Box Temperature read the newest record once the charger answers after an unplug it missed.
-  - Last Session Energy, Cost and Duration keep the last reported values when a charge ends while the REVE interface has not answered for over five minutes.
-- **Card: an open edit no longer applies to another charger.** If the card has no charger selected and switches after its current charger is removed from Home Assistant, it closes open editors and lists.
+- **The low house battery and grid automations no longer leave charging running or stopped by mistake.**
+  - Low battery: recovery ends the retries, and a new dip or a restart gets a two-minute check.
+  - Grid outage: saving the automation during an outage starts a fresh five-minute check.
+  - Grid return: it waits up to an hour for an unreachable charger and sends a missed release again.
+- **Session Cost statistics no longer undercount a new charge that starts while Home Assistant is offline.** The full cost now counts.
+- **Eveus: “Limit: SOC enabled” no longer stays on after a quick toggle of “Limit: disable all”.** It switches off at once and stays off until you re-enable it.
+- **Eveus 1.x and 2.x: Stop Charging no longer shows on by mistake during a charge at startup.** Until the firmware is identified it shows Unknown and refuses unsafe commands.
+- **REVE: a missed replug no longer carries the previous charge over.** The SOC limit reads the car sensor first; before REVE_PLUS 1.0.3 Manual Mode clears, so the limits can be set.
+- **REVE: releasing Stop Charging no longer restores One Charge after you cancel it in the charger app.** Home Assistant first checks whether One Charge is still on.
+- **REVE: saved limits and Last Session values are no longer lost or outdated after a failed reading or an unplug.** Last Session reads the newest record once the charger answers.
 
 ## 4.34.0 - 2026-12-12
 

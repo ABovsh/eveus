@@ -77,6 +77,10 @@ FW151_MAIN = json.loads(
     (_FIXTURES / "fw151_unknown_state_main.json").read_text(encoding="utf-8")
 )
 FW151_INIT = json.loads((_FIXTURES / "fw151_init.json").read_text(encoding="utf-8"))
+# The recorded charger reports a Stop; this is the same one while it charges.
+FW151_CHARGING = FW151_MAIN | {
+    "state": 3, "pilot": 3, "evseEnabled": 0, "limitsStatus": 0, "curMeas1": 14.7, "powerMeas": 3250,
+}
 
 _TIMESTAMP_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}")
 
@@ -480,8 +484,9 @@ async def test_fw151(hass, aioclient_mock, monkeypatch, snapshot) -> None:
 
 async def test_fw1x_schedule_hold_without_a_car(hass, aioclient_mock, monkeypatch):
     """1.x code 18 holds the charger for schedule 1 whether or not a car is in."""
-    charging = json.loads((_FIXTURES / "fw133_charging_main.json").read_text())
-    held = {**charging, "state": 18, "pilot": 1, "curMeas1": 0, "powerMeas": 0}
+    held = {
+        **FW151_CHARGING, "state": 18, "pilot": 1, "limitsStatus": 8, "curMeas1": 0, "powerMeas": 0,
+    }
     entry = _entry(hass, HOST_A)
     _mock_charger(aioclient_mock, HOST_A, json=held)
     aioclient_mock.post(f"http://{HOST_A}/init", json={"ESP_SW_version": 155})
@@ -497,14 +502,12 @@ async def test_fw1x_schedule_hold_without_a_car(hass, aioclient_mock, monkeypatc
     assert hass.states.get("binary_sensor.eveus_ev_charger_car_connected").state == "on"
 
 
-async def test_fw133_stop_and_resume(hass, aioclient_mock, monkeypatch):
-    charging, stopped, resumed = (
-        json.loads((_FIXTURES / f"fw133_{phase}_main.json").read_text())
-        for phase in ("charging", "after_stop", "after_resume")
-    )
+async def test_fw151_stop_and_resume(hass, aioclient_mock, monkeypatch):
+    charging = resumed = FW151_CHARGING
+    stopped = FW151_MAIN | {"pilot": 4}  # the page shows this pilot as unknown
     entry = _entry(hass, HOST_A)
     _mock_charger(aioclient_mock, HOST_A, json=charging)
-    aioclient_mock.post(f"http://{HOST_A}/init", json={"ESP_SW_version": 133})
+    aioclient_mock.post(f"http://{HOST_A}/init", json=FW151_INIT)
     await _setup(hass, entry)
     scenario = Scenario(hass, aioclient_mock, monkeypatch, HOST_A, entry)
     stop = _entity_id(hass, entry, "stop_charging")
@@ -535,7 +538,7 @@ async def test_fw133_stop_and_resume(hass, aioclient_mock, monkeypatch):
 
     await set_stop("turn_on", 1, stopped, "on")
     assert hass.states.get(STATE_SENSOR).attributes["raw_state"] == 20
-    # 1.33 reports pilot 4 (unknown) after Stop; the car is still plugged in.
+    # The pilot says nothing about the car, which is still plugged in.
     assert hass.states.get(STATE_SENSOR).state == "Connected"
     await set_stop("turn_off", 0, resumed, "off")
     assert hass.states.get(STATE_SENSOR).state == "Charging"
@@ -684,11 +687,11 @@ async def test_soc_disabled(hass, aioclient_mock, monkeypatch, snapshot) -> None
     assert scenario.captures == snapshot
 
 
-async def test_fw133_tariffs(hass, aioclient_mock, monkeypatch):
-    payload = json.loads((_FIXTURES / "fw133_charging_main.json").read_text())
+async def test_fw151_tariffs(hass, aioclient_mock, monkeypatch):
+    payload = FW151_CHARGING
     entry = _entry(hass, HOST_A)
     _mock_charger(aioclient_mock, HOST_A, json=payload)
-    aioclient_mock.post(f"http://{HOST_A}/init", json={"ESP_SW_version": 133})
+    aioclient_mock.post(f"http://{HOST_A}/init", json={"ESP_SW_version": 151})
     await _setup(hass, entry)
     scenario = Scenario(hass, aioclient_mock, monkeypatch, HOST_A, entry)
     entities = {
@@ -721,11 +724,11 @@ async def test_fw133_tariffs(hass, aioclient_mock, monkeypatch):
     assert all(counts.get(entities[key], 0) == 0 for key in ("primary_rate_cost", "rate_2_cost"))
 
 
-async def test_fw133_minimum_voltage(hass, aioclient_mock, monkeypatch, hass_storage):
-    payload = json.loads((_FIXTURES / "fw133_charging_main.json").read_text())
+async def test_fw151_minimum_voltage(hass, aioclient_mock, monkeypatch, hass_storage):
+    payload = FW151_CHARGING
     entry = _entry(hass, HOST_A)
     _mock_charger(aioclient_mock, HOST_A, json=payload)
-    aioclient_mock.post(f"http://{HOST_A}/init", json={"ESP_SW_version": 133})
+    aioclient_mock.post(f"http://{HOST_A}/init", json={"ESP_SW_version": 151})
     await _setup(hass, entry)
     scenario = Scenario(hass, aioclient_mock, monkeypatch, HOST_A, entry)
     entity_id = _entity_id(hass, entry, "minimum_voltage")
@@ -746,7 +749,7 @@ async def test_fw133_minimum_voltage(hass, aioclient_mock, monkeypatch, hass_sto
 
     restore = await async_mock_restore_state_shutdown_restart(hass)
     assert restore.last_states[entity_id].extra_data.as_dict() == {"last_legacy_command": 175}
-    aioclient_mock.post(f"http://{HOST_A}/init", json={"ESP_SW_version": 133})
+    aioclient_mock.post(f"http://{HOST_A}/init", json={"ESP_SW_version": 151})
     request_count = len(_calls(aioclient_mock, HOST_A, "/pageEvent"))
     assert await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()

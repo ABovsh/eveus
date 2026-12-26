@@ -53,22 +53,6 @@ def test_an_ambiguous_state_hides_both_state_fields() -> None:
     assert kept.get("subState") == 2
 
 
-def test_an_ambiguous_state_hides_the_stop_flag() -> None:
-    payload = {"state": 3, "evseEnabled": 1, "currentSet": 16}
-    hidden = EveusSnapshot.parse(payload, None, state_ambiguous=True)
-    assert hidden.has("evseEnabled")  # still sent: the Stop switch reads unknown, not off
-    assert hidden.get_int("evseEnabled") is None
-    assert hidden.get("currentSet") == 16
-    assert EveusSnapshot.parse(payload, None).get_int("evseEnabled") == 1
-
-
-def test_an_ambiguous_state_with_no_state_fields_is_harmless() -> None:
-    snapshot = EveusSnapshot.parse({"currentSet": 16}, None, state_ambiguous=True)
-    assert snapshot.get("state") is None
-    assert snapshot.get("subState") is None
-    assert snapshot.get("currentSet") == 16
-
-
 # ---------------------------------------------------------------------------
 # safety: a repeated poll still reconciles a fault the firmware discovery resolved
 # ---------------------------------------------------------------------------

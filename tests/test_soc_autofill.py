@@ -7,6 +7,7 @@ import pytest
 
 from conftest import EveusTestUpdater, HelperHass, disable_state_writes
 from custom_components.eveus import number as number_module
+from custom_components.eveus import session_start
 from custom_components.eveus.const import CONF_EXTERNAL_SOC_ENTITY
 from custom_components.eveus.ev_sensors import CachedSOCCalculator
 from custom_components.eveus.number import EveusInitialSocNumber
@@ -85,7 +86,6 @@ def test_energy_already_delivered_is_backed_out_of_the_anchor() -> None:
     """A late-observed session start must not double-count delivered energy."""
     entity, updater, _ = _build(car_soc=60, capacity=60, correction=5)
 
-    _poll(entity, updater, 3)
     _poll(entity, updater, 4, session_energy=5.0)
 
     # 60% minus 5 kWh grid * 0.95 efficiency on a 60 kWh pack.
@@ -202,7 +202,7 @@ def test_a_restarted_session_seeds_after_a_failed_first_read() -> None:
     _poll(entity, updater, 3)
     _poll(entity, updater, 4)
     entity.hass = HelperHass({CAR_SOC: 62})
-    _poll(entity, updater, 5)
+    _poll(entity, updater, 5, session_energy=2.0)
     _poll(entity, updater, 4, session_energy=2.0)
 
     assert entity.native_value == pytest.approx(62 - 2.0 * 0.95 / 60 * 100)
@@ -380,7 +380,6 @@ def test_missing_battery_capacity_blocks_a_rebased_seed() -> None:
     entity, updater, calc = _build(car_soc=55, seed=20)
     calc.set_value("battery_capacity", None)
 
-    _poll(entity, updater, 3)
     _poll(entity, updater, 4, session_energy=3.0)
 
     assert entity.native_value == 20
@@ -583,7 +582,6 @@ def test_an_anchor_below_zero_is_rejected_not_clamped() -> None:
     """A nonsense rebase must leave the user's value alone, not read 0%."""
     entity, updater, _ = _build(car_soc=1, seed=20, capacity=60, correction=0)
 
-    _poll(entity, updater, 3)
     _poll(entity, updater, 4, session_energy=10.0)
 
     assert entity.native_value == 20
@@ -636,7 +634,6 @@ def test_a_missing_capacity_names_itself_in_the_log(caplog) -> None:
     calc.set_value("battery_capacity", None)
 
     with caplog.at_level(logging.WARNING, logger=number_module._LOGGER.name):
-        _poll(entity, updater, 3)
         _poll(entity, updater, 4, session_energy=3.0)
 
     warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
@@ -926,7 +923,6 @@ def test_an_out_of_range_correction_names_itself(caplog) -> None:
     calc.set_value("soc_correction", 150)
 
     with caplog.at_level(logging.WARNING, logger=number_module._LOGGER.name):
-        _poll(entity, updater, 3)
         _poll(entity, updater, 4, session_energy=3.0)
 
     assert entity.native_value == 20
@@ -966,7 +962,6 @@ def test_an_anchor_landing_exactly_on_zero_is_accepted() -> None:
     """A car at 0% with nothing delivered anchors at 0, it is not 'out of range'."""
     entity, updater, _ = _build(car_soc=10, seed=20, capacity=60, correction=0)
 
-    _poll(entity, updater, 3)
     # 10% of 60 kWh = 6 kWh; backing exactly that out lands on 0.
     _poll(entity, updater, 4, session_energy=6.0)
 
@@ -988,7 +983,6 @@ def test_the_extreme_usable_corrections_still_rebase(correction) -> None:
     """0% loss and just-under-100% loss are both usable in the rebase."""
     entity, updater, _ = _build(car_soc=80, seed=20, capacity=60, correction=correction)
 
-    _poll(entity, updater, 3)
     _poll(entity, updater, 4, session_energy=2.0)
 
     expected = 80 - 2.0 * (1 - correction / 100) / 60 * 100
@@ -999,7 +993,6 @@ def test_a_hundred_percent_correction_blocks_the_rebase(caplog) -> None:
     """A 100% loss means no energy reaches the battery — the rebase is undefined."""
     entity, updater, calc = _build(car_soc=80, seed=20, capacity=60, correction=100)
 
-    _poll(entity, updater, 3)
     _poll(entity, updater, 4, session_energy=2.0)
 
     assert entity.native_value == 20
@@ -1012,7 +1005,6 @@ def test_session_energy_exactly_at_the_ceiling_is_still_usable() -> None:
 
     entity, updater, _ = _build(car_soc=100, seed=20, capacity=MAX_ENERGY_KWH, correction=0)
 
-    _poll(entity, updater, 3)
     _poll(entity, updater, 4, session_energy=float(MAX_ENERGY_KWH))
 
     assert entity.native_value == 0
@@ -1328,3 +1320,48 @@ def test_a_restored_energy_without_a_restored_clock_carries_nothing(monkeypatch)
     _reload(entity, monkeypatch, restored_value=30, seeded=True, session_energy=28.74)
 
     assert entity.native_value == 30
+
+
+def test_energy_from_before_a_power_cut_is_carried_once_when_the_lifetime_meter_is_late() -> None:
+    """The clock shows the restart first, the lifetime meter a few polls later."""
+    entity, updater, _ = _build(external=None, capacity=50, correction=0, seed=20)
+    for reading in (
+        {"sessionTime": 900, "sessionEnergy": 2.0, "totalEnergy": 102.0},
+        {"sessionTime": 5, "sessionEnergy": 0.0},
+        {"sessionTime": 35, "sessionEnergy": 0.1, "totalEnergy": 102.1},
+    ):
+        updater.data = {"state": 4, **reading}
+        updater.last_update_success = True
+        entity._handle_coordinator_update()
+        # As after a crash of Home Assistant: no reading confirmed it yet.
+        entity._session_start.restore(entity._session_start.counter)
+    assert entity.native_value == 24
+
+
+@pytest.mark.parametrize(("reading", "initial"), [(70, 72.0), (80, 77.0)], ids=["asleep", "read again"])
+def test_a_long_outage_with_a_power_cut_keeps_the_energy_before_it(monkeypatch, reading, initial):
+    """The new session's clock is past the old one and its start is long ago.
+
+    A car that still shows its old level has slept since: that level is not
+    today's. One that shows another level is read, less what this session took.
+    """
+    entity, updater, _ = _build(car_soc=70, capacity=50, correction=0, seed=70)
+    updater.last_update_success = True
+    now = 10_000.0
+    monkeypatch.setattr(session_start, "time", SimpleNamespace(monotonic=lambda: now, time=lambda: now))
+
+    def poll(clock, energy, counter):
+        updater.data = {
+            "state": 4, "sessionTime": clock, "sessionEnergy": energy,
+            "IEM1": counter, "totalEnergy": counter + 100, "powerMeas": 3000,
+        }
+        entity._handle_coordinator_update()
+
+    poll(0, 0, 100)
+    now += 1200
+    poll(1200, 1, 101)
+    entity.hass = HelperHass({CAR_SOC: reading})
+    now += 6000
+    poll(1800, 1.5, 102.5)
+
+    assert entity.native_value == pytest.approx(initial)

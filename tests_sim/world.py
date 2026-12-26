@@ -227,13 +227,13 @@ class World:
 
     # -- what a person sees and does
 
-    def publish_car(self) -> None:
+    def publish_car(self, **details: Any) -> None:
         """Hand Home Assistant the car's battery sensor as it reads now."""
         if not self.car or self.hass is None:
             return
         value = "unavailable" if self.car_reading is None else str(self.car_reading)
         self.hass.states.async_set(
-            CAR_SENSOR, value, {"unit_of_measurement": "%", "device_class": "battery"}
+            CAR_SENSOR, value, {"unit_of_measurement": "%", "device_class": "battery", **details}
         )
 
     @property

@@ -6,7 +6,8 @@ that had the bug, and the same life keeps that rule on the release that fixed it
 Nothing here is told where to look: the lives are the ones every push runs.
 
 A bug with a ``life`` is one the rules can notice; ``verify`` replays them. One
-without signs is a known gap: no rule notices it yet.
+without signs is a known gap: no rule notices it yet. One caught before any
+release had it is ``broken`` nowhere (null): its life must only hold here.
 """
 
 from __future__ import annotations
@@ -44,7 +45,7 @@ def cured(plans: list[Plan], broken: str, fixed: str | None, jobs: int | None) -
 
 
 def score(plans: list[Plan], *, jobs: int | None = None, output: str | None = None) -> int:
-    bugs = known_bugs()
+    bugs = [bug for bug in known_bugs() if bug["broken"]]
     pairs = sorted({(bug["broken"], bug["fixed"] or "") for bug in bugs})
     cures = {}
     for pair in pairs:
@@ -89,7 +90,7 @@ def verify(jobs: int | None = None) -> int:
         if result["failures"]:
             wrong += 1
             print(f"back again: {bug['id']}: {bug['bug']}\n  {result['failures'][0]}")
-    for release in sorted({bug["broken"] for bug in bugs}):
+    for release in sorted({bug["broken"] for bug in bugs if bug["broken"]}):
         its = [bug for bug in bugs if bug["broken"] == release]
         results = run_lives([bug["life"] for bug in its], release, jobs=jobs)
         for bug, result in zip(its, results, strict=True):

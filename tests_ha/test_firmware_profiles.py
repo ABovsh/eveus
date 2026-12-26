@@ -485,7 +485,7 @@ async def test_1x_one_charge_uses_one_charge(hass, aioclient_mock, caplog, legac
 
 
 @pytest.mark.parametrize(
-    "variant", ["1.33-capture", "1.33-without-flag-word", "1.51-shaped"]
+    "variant", ["flag-word", "without-flags", "1.51-shaped"]
 )
 async def test_1x_switch_states_and_restore(
     hass, aioclient_mock, caplog, monkeypatch, legacy_profile, variant
@@ -503,19 +503,21 @@ async def test_1x_switch_states_and_restore(
         "limit_disable_all": "suspendLimits",
     }
     profile = legacy_profile
-    # The 1.33 capture reports its flags only inside limitsStatus (8: schedule 1
-    # on); without that word the switches can only remember their last command.
-    reported = variant != "1.33-without-flag-word"
-    device_on = {"sh1Enabled"} if variant == "1.33-capture" else set()
+    # The word limitsStatus holds every flag (8: schedule 1 on); without any
+    # flag the switches can only remember their last command.
+    reported = variant != "without-flags"
+    device_on = {"sh1Enabled"} if variant == "flag-word" else set()
     if variant != "1.51-shaped":
-        path = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "fw133_charging_main.json"
+        path = Path(__file__).resolve().parents[1] / "tests" / "fixtures" / "fw151_unknown_state_main.json"
         main = json.loads(path.read_text(encoding="utf-8"))
+        main = {key: value for key, value in main.items() if key not in flags.values()}
+        main["limitsStatus"] = 8
         if not reported:
             del main["limitsStatus"]
         profile = {
             "family": "classic",
             "main": {key: {"value": value} for key, value in main.items()},
-            "init": {"ESP_SW_version": {"value": 133}},
+            "init": {"ESP_SW_version": {"value": 151}},
         }
 
     now = real_time.monotonic()

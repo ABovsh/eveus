@@ -574,29 +574,31 @@ def test_main_fallback_keeps_manual_mode_during_a_continuing_session(monkeypatch
     def poll():
         updater.data = asyncio.run(updater._async_update_data())
 
+    _plugged(charger, session_time=1190)
     charger.main["state"] = 4
     charger.charging_command = 1
     offset[0] = 590
     poll()
-    assert updater.snapshot.session_time_s == 600
+    assert updater.snapshot.session_time_s == 1190
     assert updater.reve_manual_mode is True
     charger.graphql_status = charger.main_status = 503
     for elapsed in (30, 15):
         offset[0] += elapsed
         with pytest.raises(common_network.UpdateFailed):
             poll()
-    charger.graphql_status = charger.main_status = 200
+    charger.main_status = 200  # GraphQL stays silent for one more poll.
     offset[0] += 30
-    _plugged(charger, session_time=675)
+    _plugged(charger, session_time=1265)
     poll()
     assert updater.session_energy_measured is False
     assert updater.snapshot.known_state == 4
-    assert updater.snapshot.session_time_s == 600
+    assert updater.snapshot.session_time_s == 1190
     assert updater.reve_manual_mode is True
     assert updater.command_refusal("energyLimit") is not None
 
-    offset[0] += 15
-    _plugged(charger, session_time=690)
+    charger.graphql_status = 200
+    offset[0] += 60
+    _plugged(charger, session_time=1325)
     poll()
     assert updater.session_energy_measured is True
     assert updater.reve_manual_mode is True

@@ -17,7 +17,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import ExtraStoredData, RestoredExtraData
 from homeassistant.util import dt as dt_util
 
-from . import EveusConfigEntry
+from . import EveusConfigEntry, built_for_reve
 from .common_base import BaseEveusEntity, WriteOnChangeMixin
 from .reve import FAMILY_CLASSIC, FAMILY_REVE
 from .snapshot import EveusSnapshot
@@ -286,7 +286,11 @@ async def async_setup_entry(
 
     # REVE is known only once the charger has answered, which may be long after
     # setup (an entry can be set up with the charger switched off), so the REVE
-    # API sensor is added on the first poll that identifies it.
+    # API sensor is added on the first poll that identifies it. An entry not
+    # built for REVE is reloaded by that poll (see _finish_setup): entities
+    # added here would stay on the coordinator it stops.
+    if not built_for_reve(entry):
+        return
     added = False  # pragma: no mutate - only read for truthiness
 
     @callback

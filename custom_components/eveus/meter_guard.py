@@ -14,14 +14,19 @@ counter. Growth always passes through.
 The last accepted readings are kept in storage (``METER_STORE_VERSION``): a
 restart or reload of the entry begins without the guard's memory, usually with
 the charger switched off, and the first poll after it comes up can be the zero
-poll itself.
+poll itself. The moment each meter was last reset is kept beside them: a cost
+sensor names it as its ``last_reset``, and after a crash it must name the same
+moment again, or the statistics count everything since the reset twice.
 """
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 import time
+from datetime import datetime
 from typing import Any, Final
+
+from homeassistant.util import dt as dt_util
 
 from .const import MAX_COST_VALUE, MAX_ENERGY_KWH, OFFLINE_UPDATE_INTERVAL
 
@@ -46,6 +51,8 @@ _METER_MAXIMUMS: Final = {
     "IEM1_money": MAX_COST_VALUE,
     "IEM2_money": MAX_COST_VALUE,
 }
+# The stored record's key for the moments of the resets.
+RESET_AT: Final = "reset_at"
 # The counter reset commands and the meters each one zeroes.
 _RESETS: Final[dict[str, tuple[str, ...]]] = {
     "rstEM1": ("IEM1", "IEM1_money"),
@@ -67,6 +74,7 @@ class MeterGuard:
         self._drops: dict[str, int] = {}
         self._resets: dict[str, float] = {}
         self._stored: set[str] = set()
+        self._reset_at: dict[str, datetime] = {}
 
     @property
     def stored(self) -> frozenset[str]:
@@ -77,6 +85,17 @@ class MeterGuard:
         """The last accepted reading of each meter seen so far."""
         return dict(self._accepted)
 
+    def reset_at(self, key: str) -> datetime | None:
+        """When the meter's last reset was accepted, if one was seen."""
+        return self._reset_at.get(key)
+
+    def record(self) -> dict[str, Any]:
+        """What storage keeps: the readings, and the resets seen so far."""
+        record: dict[str, Any] = self.baseline()
+        if self._reset_at:
+            record[RESET_AT] = {key: at.isoformat() for key, at in self._reset_at.items()}
+        return record
+
     @contextmanager
     def stage(self) -> Iterator[MeterGuard]:
         """Keep the published readings until the poll can commit."""
@@ -84,6 +103,7 @@ class MeterGuard:
         staged._accepted = self._accepted.copy()
         staged._drops = self._drops.copy()
         staged._stored = self._stored.copy()
+        staged._reset_at = self._reset_at.copy()
         previous_resets = self._resets.copy()
         staged._resets = previous_resets.copy()
         yield staged
@@ -91,11 +111,17 @@ class MeterGuard:
         self._accepted = staged._accepted
         self._drops = staged._drops
         self._stored = staged._stored
+        self._reset_at = staged._reset_at
         # Keep commands acknowledged while the poll waited for storage.
         self._resets = staged._resets | {
             key: deadline for key, deadline in self._resets.items()
             if previous_resets.get(key) is not deadline
         }
+
+    @property
+    def held(self) -> frozenset[str]:
+        """The meters whose lower reading waits to be confirmed."""
+        return frozenset(self._drops)
 
     def seed(self, saved: Any) -> None:
         """Take the readings a previous run saved, for the meters not yet seen.
@@ -110,6 +136,11 @@ class MeterGuard:
             if value is not None and key not in self._accepted:
                 self._accepted[key] = value
                 self._stored.add(key)
+        resets = saved.get(RESET_AT)
+        for key, stamp in resets.items() if isinstance(resets, Mapping) else ():
+            at = dt_util.parse_datetime(stamp) if isinstance(stamp, str) else None
+            if key in self._stored and at is not None and at.tzinfo is not None:
+                self._reset_at[key] = at
 
     def forget_pending_drops(self) -> None:
         """A missed poll breaks the streak but keeps accepted readings and resets."""
@@ -147,6 +178,10 @@ class MeterGuard:
                     else:
                         out[key] = last
                     continue
+            # Only a drop the sensors show, to 2 digits, opens their window: a
+            # moment they never used would open one after the next restart.
+            if dropped and round(value, 2) < round(last, 2):
+                self._reset_at[key] = dt_util.utcnow()
             self._accepted[key] = value
             self._stored.discard(key)
             self._drops.pop(key, None)

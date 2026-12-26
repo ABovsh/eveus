@@ -396,12 +396,13 @@ def test_a_reset_seen_while_shutting_down_is_not_written(monkeypatch) -> None:
     updater = EveusUpdater.__new__(EveusUpdater)
     updater._meter_store = _Store()
     updater._meter_saved = {"totalEnergy": 500.0}
+    reset = {"totalEnergy": 1.0, "reset_at": {"totalEnergy": "2026-12-24T10:00:00+00:00"}}
     updater._shutting_down = True
-    asyncio.run(updater._persist_meter_reset({"totalEnergy": 1.0}))
+    asyncio.run(updater._persist_meter_reset(reset))
     assert saved == []
     updater._shutting_down = False
-    asyncio.run(updater._persist_meter_reset({"totalEnergy": 1.0}))
-    assert saved == [{"totalEnergy": 1.0}]
+    asyncio.run(updater._persist_meter_reset(reset))
+    assert saved == [reset]
 
 
 async def test_acknowledged_reset_survives_a_stale_meter_poll(monkeypatch):

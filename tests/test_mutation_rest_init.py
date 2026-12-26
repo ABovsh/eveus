@@ -13,7 +13,6 @@ from test_setup_entry import _ConfigEntries, _data, _Entry, _SafetyManager, _Upd
 
 import custom_components.eveus as eveus
 from custom_components.eveus.const import (
-    CONF_FIRMWARE_FAMILY,
     CONF_PHASES,
     CONF_SCHEME,
     CONF_SOC_MODE,
@@ -21,7 +20,6 @@ from custom_components.eveus.const import (
     SOC_MODE_ADVANCED,
     SOC_MODE_BASIC,
 )
-from custom_components.eveus.reve import FAMILY_CLASSIC, FAMILY_REVE
 
 # ---------------------------------------------------------------------------
 # _finish_setup: what each helper is handed
@@ -75,7 +73,16 @@ def _finish(
     _SafetyManager.instances.clear()
     monkeypatch.setattr(safety, "EveusSafetyManager", _SafetyManager)
 
-    hass = SimpleNamespace(config_entries=_ConfigEntries())
+    at_stop: list[Any] = []
+
+    def listen_once(event: str, listener: Any) -> Any:
+        assert event == "homeassistant_stop"
+        at_stop.append(listener)
+        return listener
+
+    hass = SimpleNamespace(
+        config_entries=_ConfigEntries(), bus=SimpleNamespace(async_listen_once=listen_once)
+    )
     if running is not None:
         hass.is_running = running
     entry = _Entry(_data(**(data or {})))
@@ -89,7 +96,8 @@ def _finish(
         loaded.append("load")
 
     soc_limit = SimpleNamespace(
-        async_shutdown=shutdown, async_load=load, process=lambda: loaded.append("process")
+        async_shutdown=shutdown, async_load=load, async_save_at_stop=shutdown,
+        process=lambda: loaded.append("process"),
     )
     ok = asyncio.run(
         eveus._finish_setup(hass, entry, updater, soc_limit, device_number, phases, phases_were_invalid)
@@ -104,6 +112,7 @@ def _finish(
         pruned=pruned,
         registered=registered,
         loaded=loaded,
+        at_stop=at_stop,
     )
 
 
@@ -164,6 +173,12 @@ def test_the_safety_manager_belongs_to_this_hass_and_follows_the_polls(monkeypat
     assert manager.process in run.updater.listeners
 
 
+def test_home_assistant_stopping_saves_the_soc_limit(monkeypatch) -> None:
+    run = _finish(monkeypatch)
+    assert run.at_stop == [run.soc_limit.async_save_at_stop]
+    assert run.soc_limit.async_save_at_stop in run.entry.unloads  # an unloaded entry stops listening
+
+
 def test_unloading_the_entry_shuts_the_soc_limit_down(monkeypatch) -> None:
     run = _finish(monkeypatch)
     assert run.soc_limit.async_shutdown in run.entry.unloads
@@ -174,33 +189,6 @@ def test_unloading_the_entry_shuts_the_soc_limit_down(monkeypatch) -> None:
 def test_the_platforms_are_forwarded_for_this_entry(monkeypatch) -> None:
     run = _finish(monkeypatch)
     assert run.hass.config_entries.forwarded == [(run.entry, eveus.PLATFORMS)]
-
-
-@pytest.mark.parametrize(
-    ("data", "family"),
-    [
-        ({}, FAMILY_CLASSIC),
-        ({CONF_FIRMWARE_FAMILY: FAMILY_REVE}, FAMILY_REVE),
-    ],
-)
-def test_unused_entities_are_pruned_for_this_charger(monkeypatch, data, family) -> None:
-    run = _finish(
-        monkeypatch,
-        data={CONF_SOC_MODE: SOC_MODE_BASIC, **data},
-        phases=3,
-        device_number=2,
-    )
-    assert run.pruned == [(run.hass, 2, SOC_MODE_BASIC, 3, family)]
-
-
-def test_a_valid_single_phase_count_is_not_widened_when_pruning(monkeypatch) -> None:
-    run = _finish(monkeypatch, phases=1, phases_were_invalid=False)
-    assert run.pruned[0][3] == 1
-
-
-def test_an_invalid_phase_count_does_not_prune_the_three_phase_rows(monkeypatch) -> None:
-    run = _finish(monkeypatch, phases=1, phases_were_invalid=True)
-    assert run.pruned[0][3] == 3
 
 
 def test_the_card_resource_is_restored_only_in_a_running_hass(monkeypatch) -> None:
