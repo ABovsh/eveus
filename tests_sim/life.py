@@ -186,6 +186,14 @@ class Life:
     def observe(self) -> None:
         now = self.clock.monotonic()
         if self.visible:
+            if (
+                self.world.car_reading is None and self.charger.seconds > 900
+                and self.dark_from <= self.power_cut_at
+                and now - self.charger.seconds - self.dark_from > 180
+            ):
+                # Minutes without power, then no network: a car that drove away
+                # and came back leaves the same meters and the same clock.
+                self.soc_known = False
             self.dark_from = now
             self.watch_old_reading()
         else:
@@ -384,7 +392,7 @@ class Life:
 
     were_off = crashed = mode_unknown = started_dark = False
     cut_at = power_cut_at = float("-inf")
-    shown_soc = started_at = stop_to_announce = stop_seconds = down_at = 0.0
+    cut_seconds = shown_soc = started_at = stop_to_announce = stop_seconds = down_at = 0.0
 
     def session_ends(self) -> None:
         seen_cost, self.seen_cost = self.seen_cost, 0.0
@@ -410,6 +418,12 @@ class Life:
         if self.last_seen is None and self.quick_swap and self.clock.monotonic() - self.plugged_at < 40:
             self.last_seen = (self.unplugged_at, self.left_after, self.charger.sessions[-1]["cost"])
 
+    def meters_tell(self, energy: float) -> bool:
+        """Counter A tells a session nobody saw end from the running one; the
+        lifetime meter, which can run 14 % ahead, does when A was reset."""
+        reset = self.clock.monotonic() - self.last_reset < self.charger.seconds + 7200
+        return energy > 0.2 + (0.2 * self.charger.energy if reset else 0.0)
+
     def watch_swapped_car(self) -> None:
         """Accept the one swap Home Assistant cannot notice.
 
@@ -422,7 +436,9 @@ class Life:
         if self.unseen_start:
             # Session Cost documents this: a charge that began unseen counts in
             # full only when the session clock shows it.
-            if self.charger.seconds + 90 >= self.unseen_start["seconds"]:
+            if self.charger.seconds + 90 >= self.unseen_start["seconds"] and not self.meters_tell(
+                self.unseen_start["energy"]
+            ):
                 self.unseen_cost += self.unseen_start["cost"]
             self.unseen_start = None
         if self.last_seen is None or self.charger.fault:
@@ -435,6 +451,7 @@ class Life:
         long_gap = blind > 600 and behind > 150 + 0.05 * blind
         if charger.plugged and charger.seconds + 90 >= seconds and not (
             charger.family == "reve" and long_gap
+            or charger.sessions and self.meters_tell(charger.sessions[-1]["energy"])
         ):
             self.soc_known = False
             self.unseen_cost += cost
@@ -444,7 +461,7 @@ class Life:
         its reading is from before the charge or from now."""
         if self.charger.family == "legacy" and self.charger.stop:
             # A Stop hides the car on 1.x, so after it the car may be another one.
-            self.seen_plug, self.hidden_by_stop = False, True
+            self.hidden_by_stop = True
             return
         # An ordinary plug-in waits for its first poll too, and hides nothing.
         hidden = not self.seen_plug and (self.hidden_by_stop or self.trouble > self.plugged_at)
@@ -770,9 +787,17 @@ class Life:
                     # Nor does older REVE tell that the Stop is over with the mode.
                     self.mode_unknown = True
             if self.plan["car"] != "live":
-                self.soc_known = self.soc_known and self.plan["car"] == "none"
+                # What a sleeping car said before the cut is older than the energy
+                # counted since, unless Home Assistant restarted in the dark too.
+                self.soc_known = self.soc_known and (
+                    self.plan["car"] == "none"
+                    or self.seen_plug and self.world.loaded and self.started_at < self.dark_from
+                    # A session this short hides behind the clock of the next.
+                    and self.cut_seconds > 90
+                )
         elif not works and charger.power:
             charger.tick()
+            self.cut_seconds = charger.seconds
             if charger.plugged:
                 self.session_ends()
                 if self.world.car_reading is None and self.clock.monotonic() - self.dark_from > 60:
@@ -975,7 +1000,7 @@ class Life:
         if self.clock.monotonic() - self.last_reset < (90 if crash else 10):
             # A reset not yet seen is hidden once the counter has passed its old reading.
             self.lost_energy += 6.0
-        if self.clock.monotonic() - self.plugged_at < (SAVED if crash else 90):
+        if self.clock.monotonic() - self.plugged_at < 90:
             # Home Assistant loses what the car's sensor said at the plug-in.
             self.seen_plug = False
         if crash and self.last_seen is None and self.clock.monotonic() - self.unplugged_at < SAVED:
@@ -1128,7 +1153,10 @@ class Life:
                 self.show(entities, "last_session_duration", last["seconds"], 95)
         records = getattr(charger, "records", None)
         # The record is read again once a fault that hid the unplug is over.
-        if records and charger.sessions[-1]["seconds"] > BLINK and not self.quick_swap and not charger.fault:
+        if records and charger.sessions[-1]["seconds"] > BLINK and not charger.fault and not (
+            # Out and in again so early in a charge that the clock hides it.
+            self.quick_swap and self.left_after < 240
+        ):
             self.show(entities, "last_session_min_voltage", records[-1]["minVoltageA"], 0.01)
             self.show(entities, "last_session_max_voltage", records[-1]["maxVoltageA"], 0.01)
 

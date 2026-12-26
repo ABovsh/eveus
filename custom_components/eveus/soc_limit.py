@@ -236,11 +236,11 @@ class SocLimitController:
 
     def note_limits_suspended(self, suspended: bool) -> None:
         """Remember a "Disable limits" write the charger has just accepted."""
-        self._suspended_before_write = (
-            self._suspend_write_value
-            if self._suspend_write_open
-            else self._updater.snapshot.get_int("suspendLimits") == 1
-        )
+        if not self._suspend_write_open:
+            self._suspended_before_write = self._updater.snapshot.get_int("suspendLimits") == 1
+        elif suspended is not self._suspend_write_value:
+            self._suspended_before_write = self._suspend_write_value
+        # The same write again: what the charger was before the first one counts.
         self._suspend_write_accepted = suspended
         self._suspend_write_poll = self._updater.polls_started
         self._suspend_write_value = suspended
@@ -248,6 +248,14 @@ class SocLimitController:
         self._suspend_write_open = True
         if self._master_write_listener is not None:
             self._master_write_listener(suspended)
+
+    def note_new_session(self) -> None:
+        """The meters show another session, whose clock had already passed the
+        last one read: the stop belonged to the one before."""
+        if self._stored:
+            self._stored = None
+            self._persist()
+        self._rearm()
 
     def note_resumed(self) -> None:
         """Stop Charging was released here after the limit's own Stop was sent.

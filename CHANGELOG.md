@@ -5,10 +5,10 @@
 ### 🐛 Fixed
 
 - **REVE: the SOC limit could let a car charge past Target SOC after a power cut.** It took a stop in the first minutes after the plug-in and a power cut right after it, also when the network was down or Home Assistant restarted then.
-- **The SOC limit missed a car swapped while Home Assistant restarted.** When the limit had just stopped the first car, the next one could charge past Target SOC.
+- **The SOC limit missed a car swapped while Home Assistant restarted.** When the limit had stopped the first car, the next one could charge past Target SOC.
 - **The SOC limit could stop a charge again right after you resumed it.** It took turning Stop Charging off in Home Assistant within seconds of the stop at Target SOC.
 - **Battery level was several percent low after some power cuts.** It took a crash of Home Assistant or a network outage together with the cut. With the SOC limit on, the charge could then run past Target SOC.
-- **Eveus 1.33: battery level fell back to Initial SOC after a power cut with Stop Charging on.** The energy delivered before the cut is now kept, also when Home Assistant restarts meanwhile.
+- **Eveus 1.33: battery level fell back after a Stop or a power cut.** This firmware starts a new session then. The energy delivered before is now kept, also when the car's sensor is asleep.
 - **Battery level was too low when Home Assistant missed the start of a scheduled charge.** After a restart or an outage, the car's reading from before the charge was taken as the level now.
 - **Initial SOC typed during a charger fault kept the car's own reading out.** With no car connected before the fault, the next charge started from the typed value.
 - **Target SOC, Initial SOC and the SOC limit switch could go back to old values after a Home Assistant crash.** Changes from the last 15 minutes were lost: a limit you had just turned on could be off again.
@@ -16,8 +16,8 @@
 - **REVE: Stop Charging showed on for up to a minute while the car was charging.** It took a power cut and a network outage right after a stop at Target SOC.
 - **REVE: Last Session showed 0 kWh for a charge whose energy was never read.** It now shows Unknown.
 - **REVE: Last Session energy and cost could miss the last minutes of a charge.** The charge ended soon after a gap in the charger's detailed data.
-- **REVE: Last Session voltages and box temperature stayed from the older charge after a quick replug.** They are now read again when a new session is found.
-- **REVE: Manual mode could stay on for the next car.** It took a quick replug: during a Stop, while the charger did not answer all requests, or while Home Assistant restarted.
+- **REVE: Last Session voltages and box temperature stayed from the older charge after an unseen replug.** They are now read again when a new session is found.
+- **REVE: Manual mode could stay on for the next car.** It took a replug during a Stop, during a gap in the charger's detailed data, or while Home Assistant restarted.
 - **Session Cost statistics were wrong when a new charge began unseen.** Part of a cost was lost, or the whole cost was added twice after a Home Assistant crash.
 - **Counter A and B cost since a reset could be added to the long-term statistics twice.** It took a Home Assistant crash within a quarter of an hour of the reset being seen.
 

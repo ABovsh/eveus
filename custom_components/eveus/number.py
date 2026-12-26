@@ -780,7 +780,8 @@ _UNTOUCHED_KWH: Final = 0.4
 _SOC_CYCLE: Final = "initial_soc_cycle"
 _SOC_CYCLE_KEYS: Final = (
     "seeded", "session_time", "session_time_at", "session_energy", "total_energy",
-    "session_start", "noted_at", "untouched_soc", "untouched_kwh", "car_was_out",
+    "session_start", "noted_at", "untouched_soc", "untouched_kwh", "carried_soc",
+    "car_was_out",
 )
 
 
@@ -810,6 +811,8 @@ class _InitialSocStoredData(NumberExtraStoredData):
     untouched_soc: float | None
     # What was already delivered then (kWh).
     untouched_kwh: float
+    # What it showed when energy was carried over a restart of the charger.
+    carried_soc: float | None
     # No car was connected when the charger last told.
     car_was_out: bool
 
@@ -879,6 +882,10 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         # What the car's sensor showed then. After a restart its timestamps are
         # new, and only the same value tells that the car has not spoken since.
         self._untouched_soc: float | None = None
+        # When the session was last read before this poll (Unix time), and what the
+        # car's sensor had said by then when energy was carried: the carry knows more.
+        self._noted_before: float | None = None
+        self._carried_soc: float | None = None
 
     @property
     def extra_restore_state_data(self) -> _InitialSocStoredData:
@@ -895,6 +902,7 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
             noted_at=self._session_start.noted_at,
             untouched_soc=self._untouched_soc,
             untouched_kwh=self._untouched_kwh,
+            carried_soc=self._carried_soc,
             car_was_out=self._car_was_out,
         )
 
@@ -951,12 +959,14 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
             self._cycle_total_energy = _stored_session_energy(data.get("total_energy"))
             self._untouched_soc = stored_nonnegative_number(data.get("untouched_soc"))
             self._untouched_kwh = stored_nonnegative_number(data.get("untouched_kwh")) or 0.0
+            self._carried_soc = stored_nonnegative_number(data.get("carried_soc"))
             self._car_was_out = data.get("car_was_out") is True
             self._session_start.restore(
                 stored_start(data.get("session_start")),
                 stored_nonnegative_number(data.get("noted_at")),
                 None if self._cycle_total_energy is None or self._cycle_session_energy is None
                 else self._cycle_total_energy - self._cycle_session_energy,
+                self._cycle_session_energy,
             )
         # Setup polls before entities restore. Reconcile that snapshot too:
         # an observed unplug ends the restored cycle, and an active unseeded
@@ -982,7 +992,7 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
     def _forget_seed(self) -> None:
         self._session_seeded = False
         self._seed_warned = False
-        self._untouched_at = self._untouched_soc = None
+        self._untouched_at = self._untouched_soc = self._carried_soc = None
         self._soc_calculator.last_seed = {}
 
     @callback
@@ -1061,13 +1071,15 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
                 self._cycle_saved = False
             self._note_session_clock(self._updater.snapshot.session_time_s)
             self._note_session_energy()
-            self._save_cycle_once()
             self._note_early_reading(self._cycle_session_energy)
+            self._save_cycle_once()
         if self._session_seeded or state not in SESSION_ACTIVE_STATES:
             return
         entity_id = self._external_soc_entity_id()
         if not entity_id or self.hass is None:
             return
+        if self._carried_soc is not None and self._car_reading() == self._carried_soc:
+            return  # The car has not spoken since; it is asked again every poll.
         anchor = self._external_soc_anchor(entity_id)
         if isinstance(anchor, str):
             # Nothing usable this poll. The attempt repeats on every poll for
@@ -1149,6 +1161,7 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         counter = counter_a(self._updater)
         total = self._updater.snapshot.get("totalEnergy")
         before = self._cycle_session_energy
+        self._noted_before = self._session_start.noted_at or self._noted_before
         # Noted first: a carried value is saved together with this reading.
         self._cycle_session_energy = energy
         self._cycle_total_energy = total
@@ -1157,8 +1170,14 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
             # after a boot, must not announce it a second time.
             last, self._session_start = self._session_start, SessionStart()
             if before is not None:
-                self._carry_over_restart(before)
-                self._carried_from = (last, before)
+                missed = 0.0
+                if counter is None:
+                    self._carried_from = (last, before)
+                else:
+                    missed = (last.delivered(counter, energy, total) or 0.0) - before
+                self._carry_over_restart(
+                    before + (missed if 0 < missed <= _UNSAVED_ENERGY_MAX_KWH else 0.0)
+                )
         else:
             self._find_unseen_session(before, energy, counter, total)
         self._clock_restarted = False  # pragma: no mutate - False and None are equally falsy here; the flag is only ever read for truthiness
@@ -1187,6 +1206,9 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         if not moved:
             return
         self._forget_seed()
+        runtime_data = getattr(self._updater.config_entry, "runtime_data", None)
+        if runtime_data is not None:
+            runtime_data.soc_limit.note_new_session()
         clock = self._updater.snapshot.session_time_s
         if before is None or clock is None or moved - before > _UNSAVED_ENERGY_MAX_KWH:
             return
@@ -1215,6 +1237,13 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         if not capacity or initial is None or not 0 <= correction < 100:
             return
         carried = round(initial + energy * (1 - correction / 100) / capacity * 100, 1)
+        reading = self._car_reading()
+        if (
+            reading is not None and self._noted_before is not None
+            and self.hass.states.get(self._external_soc_entity_id()).last_updated.timestamp()
+            <= self._noted_before
+        ):
+            self._carried_soc = reading
         self._apply_value(carried)
         calc.last_seed = {
             "seeded": False,
@@ -1279,10 +1308,10 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         if energy is None or energy > _UNTOUCHED_KWH:
             return
         reading = self._car_reading()
-        if (
-            energy and self._untouched_at is not None and energy != self._untouched_kwh
-            and reading == self._untouched_soc
-        ):
+        if reading != self._untouched_soc:
+            if not energy:
+                self._cycle_saved = False  # Worth keeping through a crash.
+        elif energy and energy != self._untouched_kwh and reading is not None:
             return  # Not a new one, though the charge has gone on since.
         self._untouched_at, self._untouched_soc = dt_util.utcnow(), reading
         self._untouched_kwh = energy

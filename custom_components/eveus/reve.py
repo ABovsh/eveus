@@ -145,6 +145,10 @@ _STOP_SLACK_SECONDS: Final = 30
 # Only a session shorter than this can be passed by the next one's clock during
 # a gap that the age check above does not notice.
 _SHORT_SESSION_SECONDS: Final = 300
+# As the SOC limit compares the session clock over a gap in the readings.
+_LONG_GAP_SECONDS: Final = 300
+_LONG_GAP_SLACK_SECONDS: Final = 120
+_LONG_GAP_SLACK_RATIO: Final = 0.05
 
 # Settings written through GraphQL updateStationData, in the shape the
 # maker's apps send them: the local app's generic toggle sends 0/1 (PE
@@ -1162,6 +1166,12 @@ class ManualMode:
                     self._readings_missed and self._session_time < _SHORT_SESSION_SECONDS
                     and elapsed - self._session_time + _RESTORE_SLACK_SECONDS
                     < now - self._session_time_at
+                )
+                or (
+                    # The same for a longer one, once the gap leaves no doubt.
+                    self._readings_missed and now - self._session_time_at > _LONG_GAP_SECONDS
+                    and elapsed - self._session_time + _LONG_GAP_SLACK_SECONDS
+                    < (1 - _LONG_GAP_SLACK_RATIO) * (now - self._session_time_at)
                 )
                 or (
                     self._stopped and charging_command not in (None, _COMMAND_STOP)

@@ -58,3 +58,17 @@ def test_the_lifetime_meter_stands_in_for_a_reset_counter(clock, total, delivere
 )
 def test_only_a_real_number_is_taken_for_a_saved_start(saved, start):
     assert stored_start(saved) == start
+
+
+@pytest.mark.parametrize(
+    ("total", "energy", "moved"),
+    [
+        (5006.27, 5.5, 0.0),  # 1.33: the lifetime meter took 14 % more, one session.
+        (5006.7, 1.0, 5.7),  # Another one began after 5.7 kWh.
+    ],
+)
+def test_a_lifetime_meter_running_ahead_is_no_new_session(clock, total, energy, moved):
+    start = SessionStart()
+    start.note(100.5, 0.5, 5000.5)
+    clock[0] += 5000
+    assert start.moved(energy, energy, 4990, total) == pytest.approx(moved)

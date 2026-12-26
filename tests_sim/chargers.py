@@ -615,11 +615,25 @@ class Legacy(Classic):
 
     def apply(self, key: str, value: Any) -> None:
         if key == "limitsStatus":
-            self.stop = bool(int(value) & self.STOP_BIT)
+            self.set_stop(bool(int(value) & self.STOP_BIT))
         elif key == "energyLimit":
             self.main[key] = value
         elif key != "evseEnabled" or not self.word_only:
             super().apply(key, value)
+
+    def set_stop(self, stop: bool) -> None:
+        # Recorded on 1.33: the session starts over when a Stop is released.
+        released, self.stop = self.stop and not stop, stop
+        if released and self.word_only and self.plugged:
+            self.new_session()
+
+    def app_command(self, name: str, value: Any) -> None:
+        if name != "stop":
+            super().app_command(name, value)
+            return
+        self.tick()
+        self.set_stop(value)
+        self._note_state()
 
     def controls(self) -> dict[str, Any]:
         # The page shows Ground control on for 2 and off for 1.

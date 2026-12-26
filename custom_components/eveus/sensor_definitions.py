@@ -247,8 +247,9 @@ class OptimizedEveusSensor(EveusSensorBase):
         energy, counter = snapshot.session_energy_kwh, counter_a(self._updater)
         if energy is None:
             return False
-        moved = self._session_start.moved(counter, energy, snapshot.session_time_s)
-        self._session_start.note(counter, energy)
+        total = snapshot.get("totalEnergy")
+        moved = self._session_start.moved(counter, energy, snapshot.session_time_s, total)
+        self._session_start.note(counter, energy, total)
         return bool(moved)
 
     def _band_reached(self, energy: Any) -> bool:
@@ -441,13 +442,13 @@ class _CostWindowData(ExtraStoredData):
 
     def __init__(
         self, last_reset: datetime | None, value: float | None, session_time: int | None,
-        session_time_at: float | None, session_start: float | None,
+        session_time_at: float | None, start: SessionStart,
     ) -> None:
         self.last_reset = last_reset
         self.value = value
         self.session_time = session_time
         self.session_time_at = session_time_at
-        self.session_start = session_start
+        self.start = start
 
     def as_dict(self) -> dict[str, Any]:
         data = {
@@ -458,8 +459,9 @@ class _CostWindowData(ExtraStoredData):
             data["session_time"] = self.session_time
             if self.session_time_at is not None:
                 data["session_time_at"] = self.session_time_at
-            if self.session_start is not None:
-                data["session_start"] = self.session_start
+            if self.start.counter is not None:
+                data["session_start"] = self.start.counter
+                data["session_total"], data["session_energy"] = self.start.total, self.start.energy
         return data
 
 
@@ -588,7 +590,7 @@ class MonetaryCostSensor(OptimizedEveusSensor):
         clock = self._meter_clock if self._spec.key == "session_cost" else None
         return _CostWindowData(
             self._attr_last_reset, self._prev_cost_value, clock, self._meter_clock_at,
-            self._session_start.counter,
+            self._session_start,
         )
 
     async def _async_restore_state(self, state) -> None:
@@ -631,7 +633,9 @@ class MonetaryCostSensor(OptimizedEveusSensor):
             self._meter_clock = clock
             self._meter_clock_at = stored_nonnegative_number(data.get("session_time_at"))
             self._session_start.restore(
-                stored_start(data.get("session_start")), self._meter_clock_at
+                stored_start(data.get("session_start")), self._meter_clock_at,
+                stored_start(data.get("session_total")),
+                stored_nonnegative_number(data.get("session_energy")),
             )
         value = data.get("value")
         if (

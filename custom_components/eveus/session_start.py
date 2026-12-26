@@ -17,6 +17,8 @@ from typing import Any, Final
 # The two meters run together within a session. They are rounded and can be read
 # a moment apart.
 _METERS_APART_KWH: Final = 0.12
+# What the lifetime meter may count more than the session: 14 % on 1.33.
+_LIFETIME_AHEAD: Final = 0.15
 # Readings closer than this leave no room for a session nobody saw.
 _READINGS_GAP_SECONDS: Final = 90
 # A session older than the last reading, by more than the clocks can differ.
@@ -43,6 +45,8 @@ class SessionStart:
     def __init__(self) -> None:
         self.counter: float | None = None
         self.total: float | None = None
+        # The session meter at the last reading.
+        self.energy = 0.0
         # When it was last confirmed; None for one restored after a restart.
         self._seen: float | None = None
         # The same as a Unix time, which a restart of Home Assistant keeps.
@@ -54,9 +58,11 @@ class SessionStart:
         return self.counter is not None and self._seen is None
 
     def restore(
-        self, counter: float | None, noted_at: float | None = None, total: float | None = None
+        self, counter: float | None, noted_at: float | None = None, total: float | None = None,
+        energy: float | None = None,
     ) -> None:
         self.counter, self.total, self._seen, self.noted_at = counter, total, None, noted_at
+        self.energy = energy or 0.0
 
     def forget(self) -> None:
         self.restore(None)
@@ -66,7 +72,7 @@ class SessionStart:
         if counter is not None:
             self.counter, self._seen = counter - energy, time.monotonic()
             self.total = None if total is None else total - energy
-            self.noted_at = time.time()
+            self.energy, self.noted_at = energy, time.time()
 
     def began_after(self, clock: float) -> float | None:
         """Seconds from the last reading noted to the start of a session whose
@@ -87,7 +93,10 @@ class SessionStart:
         if total is None or self.total is None:
             return None
         by_total = total - energy - self.total
-        return by_total if by_total >= -_METERS_APART_KWH else None
+        if by_total < -_METERS_APART_KWH:
+            return None
+        ahead = _METERS_APART_KWH + _LIFETIME_AHEAD * max(energy - self.energy, 0.0)
+        return by_total if by_total > ahead else 0.0
 
     def moved(
         self, counter: float | None, energy: float, clock: float | None = None,
