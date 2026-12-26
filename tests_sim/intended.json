@@ -19,8 +19,8 @@
   },
   {
     "since": "v4.35.0",
-    "lives": ["classic 95", "reve 137"],
-    "reason": "Without a car sensor the SOC limit stops at the level Home Assistant counts. That now holds the energy from before a power cut, so the charge ends up to three minutes earlier."
+    "lives": ["classic 95", "reve 15", "reve 137"],
+    "reason": "Without a car sensor the SOC limit stops at the level Home Assistant counts. That now holds the energy from before a power cut, so the charge ends up to three minutes earlier, and reaches the target at all in reve 15."
   },
   {
     "since": "v4.35.0",

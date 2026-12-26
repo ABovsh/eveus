@@ -18,7 +18,8 @@ from typing import Any, Final
 # a moment apart.
 _METERS_APART_KWH: Final = 0.12
 # What the lifetime meter may count more than the session: 14 % on 1.33.
-_LIFETIME_AHEAD: Final = 0.15
+_LIFETIME_AHEAD: Final = 0.02
+_LIFETIME_AHEAD_LEGACY: Final = 0.15
 # Readings closer than this leave no room for a session nobody saw.
 _READINGS_GAP_SECONDS: Final = 90
 # A session older than the last reading, by more than the clocks can differ.
@@ -42,7 +43,8 @@ def counter_a(updater: Any) -> float | None:
 class SessionStart:
     """What counter A, and the lifetime meter, had when the running session began."""
 
-    def __init__(self) -> None:
+    def __init__(self, updater: Any) -> None:
+        self._updater = updater
         self.counter: float | None = None
         self.total: float | None = None
         # The session meter at the last reading.
@@ -95,8 +97,10 @@ class SessionStart:
         by_total = total - energy - self.total
         if by_total < -_METERS_APART_KWH:
             return None
-        ahead = _METERS_APART_KWH + _LIFETIME_AHEAD * max(energy - self.energy, 0.0)
-        return by_total if by_total > ahead else 0.0
+        legacy = getattr(self._updater, "is_legacy_firmware", False) is True
+        ahead = _LIFETIME_AHEAD_LEGACY if legacy else _LIFETIME_AHEAD
+        slack = _METERS_APART_KWH + ahead * max(energy - self.energy, 0.0)
+        return by_total if by_total > slack else 0.0
 
     def moved(
         self, counter: float | None, energy: float, clock: float | None = None,

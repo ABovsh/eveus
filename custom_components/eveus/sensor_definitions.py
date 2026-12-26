@@ -157,7 +157,7 @@ class OptimizedEveusSensor(EveusSensorBase):
         self._meter_context = None
         self._meter_clock = None
         self._meter_clock_at: float | None = None
-        self._session_start = SessionStart()
+        self._session_start = SessionStart(updater)
         self._meter_bucket = None
         self._publication_override = False
         self._publication_value = None

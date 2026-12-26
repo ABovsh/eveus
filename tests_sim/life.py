@@ -420,9 +420,10 @@ class Life:
 
     def meters_tell(self, energy: float) -> bool:
         """Counter A tells a session nobody saw end from the running one; the
-        lifetime meter, which can run 14 % ahead, does when A was reset."""
+        lifetime meter, which runs 14 % ahead on 1.33, does when A was reset."""
         reset = self.clock.monotonic() - self.last_reset < self.charger.seconds + 7200
-        return energy > 0.2 + (0.2 * self.charger.energy if reset else 0.0)
+        ahead = 0.18 if self.charger.family == "legacy" else 0.03
+        return energy > 0.15 + (ahead * self.charger.energy if reset else 0.0)
 
     def watch_swapped_car(self) -> None:
         """Accept the one swap Home Assistant cannot notice.
@@ -449,6 +450,9 @@ class Life:
         # The clock is trusted to 2 minutes and 5 %; a swap within that stays hidden.
         behind = seconds + blind - charger.seconds
         long_gap = blind > 600 and behind > 150 + 0.05 * blind
+        if charger.family == "reve" and blind > 600 and not long_gap and charger.seconds >= seconds:
+            # Manual mode and the session record go by the clock alone.
+            self.mode_unknown = self.record_hidden = True
         if charger.plugged and charger.seconds + 90 >= seconds and not (
             charger.family == "reve" and long_gap
             or charger.sessions and self.meters_tell(charger.sessions[-1]["energy"])
@@ -475,6 +479,7 @@ class Life:
         if self.plan["car"] == "rare" and hidden and self.charger.soc > self.start_soc + 0.5:
             self.soc_known = False
 
+    fault_hides_car = typed_in_fault = record_hidden = False
     seen_plug = hidden_by_stop = faulted = car_waited = quick_swap = False
     swap_before_fault: float | None = None
     settings_off_until = float("-inf")
@@ -526,13 +531,16 @@ class Life:
         self.charger.plug(soc)
         self.start_soc = soc
         self.new_plug_in()
-        self.seen_plug = self.faulted = self.car_waited = False
+        self.seen_plug = self.faulted = self.car_waited = self.record_hidden = False
         self.plugged_at = self.clock.monotonic()
         # Out and in again between two polls: nobody saw the charge end.
         self.quick_swap = self.plugged_at - self.unplugged_at < 40
         if self.world.car_reading is not None:
             self.world.car_reading = float(soc)
         self.soc_known = self.world.car_reading is not None
+        if self.charger.fault and self.fault_hides_car and self.typed_in_fault:
+            # Typed for the car that left or for this one: the fault hides both.
+            self.soc_known = False
         if self.quick_swap and self.left_after < SWAP_UNSEEN:
             # The first one was gone before its session had a clock to compare.
             self.soc_known, self.mode_unknown = False, True
@@ -598,6 +606,8 @@ class Life:
     async def do_fault(self, code: int) -> None:
         self.faulted = True
         now = self.clock.monotonic()
+        if code:
+            self.fault_hides_car, self.typed_in_fault = self.charger.plugged, False
         if code and self.charger.plugged and self.quick_swap and now - self.plugged_at < 40:
             self.swap_before_fault = self.left_after
         self.charger.app_command("fault", code)
@@ -696,6 +706,8 @@ class Life:
             return
         # Until a poll confirms a command, what was read before it may return.
         self.asked_at[name] = self.clock.monotonic()
+        if name == "initial_soc" and self.charger.fault:
+            self.typed_in_fault = True
         if name == "one_charge" and not refusal:
             self.one_on = bool(value)
         if self.charger.family == "reve" and name == "stop_charging" and not value and (
@@ -1003,7 +1015,10 @@ class Life:
         if self.clock.monotonic() - self.plugged_at < 90:
             # Home Assistant loses what the car's sensor said at the plug-in.
             self.seen_plug = False
-        if crash and self.last_seen is None and self.clock.monotonic() - self.unplugged_at < SAVED:
+        if self.quick_swap and self.clock.monotonic() - self.plugged_at < 40 and self.left_after < 64:
+            # The clock is trusted to a minute over a restart.
+            self.mode_unknown = True
+        if crash and not self.seen_plug and self.last_seen is None and self.clock.monotonic() - self.unplugged_at < SAVED:
             if self.charger.sessions:
                 # It saw the last car leave but had not saved that.
                 left = max(0.0, self.left_after - SAVED)
@@ -1155,7 +1170,7 @@ class Life:
         # The record is read again once a fault that hid the unplug is over.
         if records and charger.sessions[-1]["seconds"] > BLINK and not charger.fault and not (
             # Out and in again so early in a charge that the clock hides it.
-            self.quick_swap and self.left_after < 240
+            self.record_hidden or self.quick_swap and self.left_after < 240
         ):
             self.show(entities, "last_session_min_voltage", records[-1]["minVoltageA"], 0.01)
             self.show(entities, "last_session_max_voltage", records[-1]["maxVoltageA"], 0.01)
