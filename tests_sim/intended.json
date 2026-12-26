@@ -14,7 +14,7 @@
   },
   {
     "since": "v4.35.0",
-    "lives": ["reve 73", "reve 77", "reve 97"],
+    "lives": ["reve 73", "reve 77", "reve 97", "legacy 71"],
     "reason": "A power cut right after a stop at the target: the release let the car charge on past it, now the SOC limit stops it again."
   },
   {
@@ -29,8 +29,8 @@
   },
   {
     "since": "v4.35.0",
-    "lives": ["reve 278", "legacy 110"],
-    "reason": "The same readings taken a few seconds apart: 2 s of a session's length, and a minute of its clock after one more GraphQL try at an unplug."
+    "lives": ["reve 278"],
+    "reason": "The same readings taken a few seconds apart: a minute of the session clock after one more GraphQL try at an unplug."
   },
   {
     "since": "v4.35.0",
