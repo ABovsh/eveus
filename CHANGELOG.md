@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 4.35.1 - 2026-12-26
 
 ### 🐛 Fixed
 
