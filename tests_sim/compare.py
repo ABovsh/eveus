@@ -78,6 +78,25 @@ def first_difference(old: dict[str, Any], new: dict[str, Any]) -> list[tuple[str
     return []
 
 
+def adjacent_charge_estimates(differences: list[tuple[str, Any, Any, float]]) -> bool:
+    """The remaining time and finish clock both moved by one five-minute display bucket."""
+    values = {name: (before, after) for name, before, after, _minute in differences}
+    if values.keys() != {"charging_finish_time", "time_to_target_soc"}:
+        return False
+    before, after = values["time_to_target_soc"]
+    old_duration = re.fullmatch(r"(\d+)m", str(before))
+    new_duration = re.fullmatch(r"(\d+)m", str(after))
+    if old_duration is None or new_duration is None:
+        return False
+    minutes = int(new_duration[1]) - int(old_duration[1])
+    before, after = values["charging_finish_time"]
+    try:
+        seconds = (datetime.fromisoformat(after) - datetime.fromisoformat(before)).total_seconds()
+    except (ValueError, TypeError):
+        return False
+    return abs(minutes) == 5 and seconds == minutes * 60
+
+
 def compare(
     plans: list[dict[str, Any]], release: str, results: list[dict[str, Any]] | None = None
 ) -> dict[str, list[dict[str, Any]]]:
@@ -96,8 +115,17 @@ def compare(
             continue
         if kinds(old) - kinds(new):
             continue  # The release breaks a rule here that this code keeps: a fix, not a change.
-        old, new = without(old, declared), without(new, declared)
-        for name, before, after, minute in first_difference(old, new):
+        differences = first_difference(without(old, declared), without(new, declared))
+        if adjacent_charge_estimates(differences) and not (kinds(old) or kinds(new)):
+            # A crowded worker pool can land on opposite sides of a display
+            # bucket even with identical charger behavior (classic life 93).
+            # Repeat both versions with fresh, serial workers. Stable ETA and
+            # non-ETA differences still block the gate.
+            baseline = run_lives([plan], release, jobs=1)[0]
+            candidate = run_lives([plan], jobs=1)[0]
+            if not (kinds(baseline) or kinds(candidate)):
+                differences = first_difference(without(baseline, declared), without(candidate, declared))
+        for name, before, after, minute in differences:
             found[name].append({"plan": plan, "minute": minute, "old": before, "new": after})
     return dict(found)
 
