@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable, Callable
 from datetime import datetime
-from typing import ClassVar, Optional
+from typing import Any, ClassVar, Optional
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -13,6 +13,7 @@ from homeassistant.components.sensor import (
 from homeassistant.const import UnitOfEnergy
 from homeassistant.core import callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .common_base import EveusSensorBase
@@ -91,6 +92,7 @@ class CachedSOCCalculator:
         self.last_seed: dict = {}
         # Set by the Initial SOC entity: brings it up to date with this poll.
         self.settle_initial_soc: Callable[[], None] | None = None
+        self.reset_checkpoint: Callable[[], Store[dict[str, Any]]] | None = None
         self.checkpoint_initial_soc: Callable[[], Awaitable[None]] | None = None
 
     def set_value(self, key: str, value: Optional[float]) -> None:

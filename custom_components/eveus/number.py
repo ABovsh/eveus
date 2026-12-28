@@ -5,6 +5,7 @@ import asyncio
 import logging
 import math
 import time
+from functools import partial
 from typing import Any, Final
 
 import dataclasses
@@ -37,8 +38,6 @@ from .const import (
     MIN_VOLTAGE_OPTIONS,
     CONF_MODEL,
     SOC_INPUT_LIMITS,
-    SOC_RESET_CHECKPOINT_VERSION,
-    soc_reset_checkpoint_key,
     UNUSABLE_RESTORED_STATES,
     DEFAULT_INITIAL_SOC,
     DEFAULT_TARGET_SOC,
@@ -957,10 +956,12 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
             data = stored.as_dict()
         # HA can load the entry while the charger is still off, before it can
         # identify the firmware. A checkpoint was already scoped at the write.
-        checkpoint = await self._reset_checkpoint_store().async_load()
-        if isinstance(checkpoint, dict) and self._newer_reset_checkpoint(checkpoint, data):
-            data = checkpoint
-        self._soc_calculator.checkpoint_initial_soc = self._checkpoint_before_reset
+        if (make_store := self._soc_calculator.reset_checkpoint) is not None:
+            store = make_store()
+            checkpoint = await store.async_load()
+            if isinstance(checkpoint, dict) and self._newer_reset_checkpoint(checkpoint, data):
+                data = checkpoint
+            self._soc_calculator.checkpoint_initial_soc = partial(self._checkpoint_before_reset, store)
         if isinstance(data, dict):
             # Only a real ``true`` next to a usable restored value counts: a
             # damaged record must not switch the car reading off for the cycle.
@@ -995,12 +996,6 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         self._soc_calculator.settle_initial_soc = None
         self._soc_calculator.checkpoint_initial_soc = None
 
-    def _reset_checkpoint_store(self) -> Store[dict[str, Any]]:
-        return Store(
-            self.hass, SOC_RESET_CHECKPOINT_VERSION,
-            soc_reset_checkpoint_key(self._updater.config_entry.entry_id),
-        )
-
     def _newer_reset_checkpoint(self, checkpoint: dict, current: Any) -> bool:
         total = _stored_session_energy(checkpoint.get("total_energy"))
         noted = stored_nonnegative_number(checkpoint.get("noted_at"))
@@ -1011,11 +1006,11 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
             and noted is not None and 0 <= time.time() - noted <= _SAVED_EVERY_SECONDS
         )
 
-    async def _checkpoint_before_reset(self) -> None:
+    async def _checkpoint_before_reset(self, store: Store[dict[str, Any]]) -> None:
         """Keep a measured session anchor before Counter A can lose its history."""
         if (self._updater.is_legacy_firmware is True and self._cycle_session_energy is not None
                 and self._session_start.counter is not None):
-            await self._reset_checkpoint_store().async_save(self.extra_restore_state_data.as_dict())
+            await store.async_save(self.extra_restore_state_data.as_dict())
 
     def _reseed_after_clock_gap(self) -> None:
         """Read the car when the SOC controller detects a missed replug."""

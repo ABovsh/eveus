@@ -38,6 +38,7 @@ from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
+from homeassistant.helpers import storage
 
 from .const import (
     SOC_RESET_CHECKPOINT_VERSION,
@@ -806,6 +807,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: EveusConfigEntry) -> boo
         from .soc_limit import SocLimitController
 
         soc_calculator = CachedSOCCalculator()
+        soc_calculator.reset_checkpoint = lambda: storage.Store(
+            hass, SOC_RESET_CHECKPOINT_VERSION, soc_reset_checkpoint_key(entry.entry_id)
+        )
         # Seed from stored config data so a disabled SOC-input number entity
         # (whose async_added_to_hass never runs) can't blank SOC Percent, the
         # ETA sensors, or the SOC limit. The entity still overrides this the

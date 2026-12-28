@@ -313,10 +313,6 @@ SOC_CORRECTION_MAX: Final[float] = 20
 SOC_LIMIT_MIN_TARGET: Final[float] = 20
 SOC_RESET_CHECKPOINT_VERSION: Final = 1
 
-
-def soc_reset_checkpoint_key(entry_id: str) -> str:
-    return f"eveus_soc_reset_checkpoint_{entry_id}"
-
 # (min, max) guardrails shared by number ranges and config-flow validation.
 SOC_INPUT_LIMITS: Final[Dict[str, tuple]] = {
     "initial_soc": (0, 100),
@@ -324,6 +320,11 @@ SOC_INPUT_LIMITS: Final[Dict[str, tuple]] = {
     "battery_capacity": (10, 160),
     "soc_correction": (0, SOC_CORRECTION_MAX),
 }
+
+
+def soc_reset_checkpoint_key(entry_id: str) -> str:
+    """Storage key for the reading kept before this entry resets Counter A."""
+    return f"eveus_soc_reset_checkpoint_{entry_id}"
 
 
 def soc_update_signal(entry_id: str) -> str:
