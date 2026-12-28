@@ -876,6 +876,7 @@ def test_async_remove_entry_hands_its_hass_to_every_cleanup(monkeypatch) -> None
         (hass, METER_STORE_VERSION, "eveus_meters_e1"),
         (hass, REVE_LIMIT_STORE_VERSION, "eveus_reve_limits_e1"),
         (hass, SOC_LIMIT_STORE_VERSION, "eveus_soc_limit_e1"),
+        (hass, eveus.SOC_RESET_CHECKPOINT_VERSION, "eveus_soc_reset_checkpoint_e1"),
     ]
     assert len(issues) == 6 + len(POLICIES)
     for issue_hass, domain, issue_id in issues:
