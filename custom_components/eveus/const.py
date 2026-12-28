@@ -311,6 +311,11 @@ SOC_CORRECTION_MAX: Final[float] = 20
 # The SOC limit stops only at a Target SOC of this much or more: below it any
 # real SOC is already past the target, so the stop would end the charge at once.
 SOC_LIMIT_MIN_TARGET: Final[float] = 20
+SOC_RESET_CHECKPOINT_VERSION: Final = 1
+
+
+def soc_reset_checkpoint_key(entry_id: str) -> str:
+    return f"eveus_soc_reset_checkpoint_{entry_id}"
 
 # (min, max) guardrails shared by number ranges and config-flow validation.
 SOC_INPUT_LIMITS: Final[Dict[str, tuple]] = {

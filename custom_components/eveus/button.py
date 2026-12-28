@@ -66,6 +66,12 @@ class _EveusResetCounterButton(BaseEveusEntity, ButtonEntity):
     async def async_press(self) -> None:
         """Send the reset command. Surfaces a toast in HA on failure."""
         async with self._reset_lock:
+            if self._command == "rstEM1":
+                runtime = getattr(self._updater.config_entry, "runtime_data", None)
+                calculator = getattr(runtime, "soc_calculator", None)
+                checkpoint = getattr(calculator, "checkpoint_initial_soc", None)
+                if checkpoint is not None:
+                    await checkpoint()
             success = await self._updater.send_command(self._command, 0, retry=False)
             if not success:
                 raise command_failure(

@@ -40,6 +40,8 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import issue_registry as ir
 
 from .const import (
+    SOC_RESET_CHECKPOINT_VERSION,
+    soc_reset_checkpoint_key,
     DOMAIN,
     MODEL_MAX_CURRENT,
     OFFLINE_UPDATE_INTERVAL,
@@ -1129,6 +1131,10 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         ).async_remove()
     except Exception:  # noqa: BLE001
         _LOGGER.debug("Could not remove SOC limit store for removed entry")
+    try:
+        await Store(hass, SOC_RESET_CHECKPOINT_VERSION, soc_reset_checkpoint_key(entry.entry_id)).async_remove()
+    except Exception:  # noqa: BLE001
+        _LOGGER.debug("Could not remove SOC reset checkpoint for removed entry")
 
     await _async_unregister_card(hass, entry.entry_id)
 

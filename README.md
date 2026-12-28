@@ -255,6 +255,8 @@ to the view.
 SOC is the car battery's charge level in percent. In **Advanced** mode the
 integration estimates it from the initial SOC, session energy, battery capacity
 and charging losses, so it is as accurate as these inputs.
+On Eveus 1.x and 2.x, resetting Counter A in Home Assistant saves the last
+session reading so the estimate can recover if the charger and Home Assistant restart.
 
 | Setting | What to enter |
 | --- | --- |

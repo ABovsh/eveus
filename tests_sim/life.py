@@ -402,7 +402,7 @@ class Life:
     were_off = crashed = mode_unknown = started_dark = False
     cut_at = power_cut_at = float("-inf")
     short_sessions = 0
-    reloaded_at = float("-inf")
+    reloaded_at = net_lost_at = float("-inf")
     cut_seconds = shown_soc = started_at = stop_to_announce = stop_seconds = down_at = 0.0
 
     def session_ends(self) -> None:
@@ -700,11 +700,15 @@ class Life:
         self.charger.app_command(name, value)
         # On REVE the end of One Charge ends a Stop too: they are one setting.
         self.resumed = self.resumed or stopped and not self.charger.stop
-        if name in ("stop", "one") and self.resumed and not self.charger.stop and (
-            self.clock.monotonic() - self.limit_stop_at < 90
-        ):
-            # Home Assistant has not seen its Stop work yet and repeats it.
-            self.stopped_at = None
+        if name in ("stop", "one") and stopped and not self.charger.stop and self.stopped_at is not None:
+            crossed_outage = self.net_lost_at >= self.limit_stop_at and not any(
+                kind == "soc_limit_reached" and when >= self.limit_stop_at
+                for when, kind, _data in self.world.events
+            )
+            if crossed_outage or self.clock.monotonic() - self.limit_stop_at < 90:
+                # An external resume before HA sees its Stop is indistinguishable
+                # from the original Stop having been lost. The retry still applies.
+                self.stopped_at = None
         self.say("app", name, value)
 
     def around_now(self, value: list | None) -> tuple | None:
@@ -822,6 +826,8 @@ class Life:
     async def do_net(self, works: bool) -> None:
         self.charger.tick()
         self.charger.net = works
+        if not works:
+            self.net_lost_at = self.clock.monotonic()
         self.note_trouble("net", works)
 
     async def do_power(self, works: bool) -> None:

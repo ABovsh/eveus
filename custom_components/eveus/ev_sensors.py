@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from typing import ClassVar, Optional
 
@@ -91,6 +91,7 @@ class CachedSOCCalculator:
         self.last_seed: dict = {}
         # Set by the Initial SOC entity: brings it up to date with this poll.
         self.settle_initial_soc: Callable[[], None] | None = None
+        self.checkpoint_initial_soc: Callable[[], Awaitable[None]] | None = None
 
     def set_value(self, key: str, value: Optional[float]) -> None:
         """Store a pushed SOC input value (None clears it)."""
