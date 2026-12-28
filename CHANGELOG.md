@@ -4,7 +4,7 @@
 
 ### 🐛 Fixed
 
-- **Eveus 1.x and 2.x keep the battery estimate across a power cut after resetting Counter A.** The session reading is saved before the reset so it can still be used if Home Assistant restarts while the charger is off.
+- **Eveus 1.x and 2.x keep the battery estimate after Counter A resets.** The session reading is saved before reset and remains available if Home Assistant restarts while the charger is off.
 
 ## 4.35.1 - 2026-12-26
 
