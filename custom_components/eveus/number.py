@@ -5,6 +5,7 @@ import asyncio
 import logging
 import math
 import time
+from datetime import datetime
 from functools import partial
 from typing import Any, Final
 
@@ -54,6 +55,7 @@ from .const import (
     CONNECTED_STATES,
     MAX_ENERGY_KWH,
     MAX_SESSION_TIME_SECONDS,
+    DEVICE_STATE_CHARGING,
     SESSION_ACTIVE_STATES,
 )
 from .common_base import (
@@ -67,6 +69,8 @@ from .control_base import CommandBackedEntity
 from .reve import FAMILY_REVE
 from .session_start import SessionStart, counter_a, stored_start
 from .soc_limit import (
+    CLOCK_CHECK_GAP_S,
+    running_clock_fell_behind,
     session_clock_fell_behind,
     stored_nonnegative_number,
 )
@@ -863,6 +867,8 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         # reading proves a plug-in nobody saw (the charger was switched off).
         self._cycle_session_time: int | None = None
         self._cycle_session_time_at: float | None = None
+        # The car was charging at that reading, taken since the last restart.
+        self._clock_in_charge = False
         # The session energy last measured in this plug-in cycle, and whether
         # the clock started over since: a charger restart with the car still
         # plugged in zeroes the meter, and this is what it had counted.
@@ -877,8 +883,10 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         self._session_start = SessionStart()
         # No car was connected when the charger last told.
         self._car_was_out = False
-        # The config entry already knows the session that is running.
+        # The config entry already knows the session that is running, as read
+        # after the last reset of counter A.
         self._cycle_saved = False
+        self._cycle_saved_reset: datetime | None = None
         # What the car's sensor showed when next to nothing was delivered yet, and
         # how much that was (kWh). Only the same value tells that the car has not
         # spoken since: its other details and a restart renew the timestamps.
@@ -922,14 +930,18 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
     def _save_cycle_once(self) -> None:
         """Keep the first full reading of a session, for a crash soon after it.
 
-        Later readings come with the restore data, every 15 minutes.
+        Later readings come with the restore data, every 15 minutes. The first
+        one after a reset of counter A is kept too: the counter no longer tells
+        the next session from this one, only a clock saved since then does.
         """
+        known = getattr(self._updater, "meter_reset_at", None)
+        reset = known("IEM1") if known else None
         if (
-            not self._cycle_saved
+            (not self._cycle_saved or reset != self._cycle_saved_reset)
             and self._cycle_session_energy is not None
             and self._cycle_total_energy is not None
         ):
-            self._cycle_saved = True
+            self._cycle_saved, self._cycle_saved_reset = True, reset
             save_soc_inputs(self.hass, self._updater.config_entry, self._cycle_record())
 
     async def async_added_to_hass(self) -> None:
@@ -1159,12 +1171,21 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         last_at = self._cycle_session_time_at
         is_reve = getattr(self._updater, "firmware_family", None) == FAMILY_REVE
         observed_at = time.time() if is_reve else None
+        in_charge = self._updater.snapshot.known_state == DEVICE_STATE_CHARGING
+        steady, self._clock_in_charge = self._clock_in_charge and in_charge, in_charge
         if last is not None and clock < last:
             self._clock_restarted = True
             self._forget_seed()
         elif (
             observed_at is not None and last_at is not None
-            and session_clock_fell_behind(clock, last, observed_at - last_at)
+            and (
+                session_clock_fell_behind(clock, last, observed_at - last_at)
+                # Another car within seconds, and a missed reply: its clock is
+                # already past the last one. Between two readings of a charge
+                # so close together the clock has no reason to stand still.
+                or steady and observed_at - last_at <= CLOCK_CHECK_GAP_S
+                and running_clock_fell_behind(clock, last, observed_at - last_at)
+            )
         ):
             self._forget_seed()
         self._cycle_session_time = clock

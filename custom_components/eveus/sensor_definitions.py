@@ -480,9 +480,9 @@ class MonetaryCostSensor(OptimizedEveusSensor):
         super().__init__(updater, spec, device_number)
         self._prev_cost_value: Optional[float] = None  # pragma: no mutate - unreachable: first _update_native_value always short-circuits on `_attr_last_reset is None` before reading this default
         self._attr_last_reset = None
-        # The Session Cost window the config entry holds: its start, and whether
-        # counter A was known.
-        self._window_saved: tuple[datetime | None, bool] | None = None
+        # The Session Cost window the config entry holds: its start, whether
+        # counter A was known, and the last reset of that counter.
+        self._window_saved: tuple[datetime | None, bool, str | None] | None = None
         # The cost shown from the updater's stored meters, until another is.
         self._stored_cost: Optional[float] = None  # pragma: no mutate - only compared with a cost, which no non-number equals
 
@@ -546,31 +546,40 @@ class MonetaryCostSensor(OptimizedEveusSensor):
         return changed
 
     def _save_window(self) -> None:
-        """Keep a new Session Cost window at once, one write per session.
+        """Keep a new Session Cost window at once, one write per session and per
+        reset of counter A.
 
         Restore data is up to 15 minutes old after a crash. The session would
         then be found a second time, and its whole cost added to the long-term
-        statistics once more.
+        statistics once more. After a reset the counter no longer tells the next
+        session from this one: only a clock saved since then does.
         """
         entry = getattr(self._updater, "config_entry", None)
-        window = (self._attr_last_reset, self._session_start.counter is not None)
+        known = getattr(self._updater, "meter_reset_at", None)
+        at = known("IEM1") if known else None
+        reset = at.isoformat() if at else None
+        window = (self._attr_last_reset, self._session_start.counter is not None, reset)
         if self.hass is None or entry is None or self._attr_last_reset is None or window == self._window_saved:
             return
         self._window_saved = window
-        record = {**self.extra_restore_state_data.as_dict(), "value": None}
+        record = {**self.extra_restore_state_data.as_dict(), "value": None, "counter_reset": reset}
         save_soc_inputs(self.hass, entry, {_COST_WINDOW: record})
 
-    def _newer_window(self) -> dict[str, Any] | None:
-        """The window from the config entry, when restore data has missed it."""
+    def _newer_window(self, data: dict[str, Any]) -> dict[str, Any] | None:
+        """The window from the config entry, when restore data has missed it or
+        what was read in it since."""
         saved = saved_soc_inputs(getattr(self._updater, "config_entry", None)).get(_COST_WINDOW)
         opened = saved.get("last_reset") if isinstance(saved, dict) else None
         at = dt_util.parse_datetime(opened) if isinstance(opened, str) else None
         if at is None or at.tzinfo is None:
             return None
         known = self._attr_last_reset
-        self._window_saved = (at, saved.get("session_start") is not None)
+        self._window_saved = (at, saved.get("session_start") is not None, saved.get("counter_reset"))
         if known is not None and at <= known:
-            return None
+            clock, last = (stored_nonnegative_number(one.get("session_time")) for one in (saved, data))
+            if at < known or clock is None or last is not None and clock <= last:
+                return None
+            return {**data, **{key: value for key, value in saved.items() if value is not None}}
         self._attr_last_reset, self._prev_cost_value = at, None
         return saved
 
@@ -621,7 +630,7 @@ class MonetaryCostSensor(OptimizedEveusSensor):
             if isinstance(parsed, datetime):
                 self._attr_last_reset = parsed
         if self._spec.key == "session_cost":
-            data = self._newer_window() or data
+            data = self._newer_window(data) or data
         clock = data.get("session_time")
         if (
             self._spec.key == "session_cost"

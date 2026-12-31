@@ -365,6 +365,9 @@ the lifetime total and counters A and B, which reset separately. For
 consumption history, add the charger to the [Energy dashboard](#energy-dashboard).
 If the charger's session clock starts over while Home Assistant is offline,
 **Session Cost** statistics count the new session's cost in full.
+If the network goes down right after you reset Counter A or B in Home Assistant,
+the counter shows 0 once when the charger answers again, and its statistics keep
+what it had counted before.
 
 While charging, energy and cost sensors update at most once a minute, and only
 after 0.1 kWh has been added since their last update (about every second minute

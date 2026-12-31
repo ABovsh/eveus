@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from custom_components.eveus import meter_guard
 from custom_components.eveus.meter_guard import METER_DROP_CONFIRM_POLLS, MeterGuard
 from test_reve_firmware import _Charger, _classic_main, _updater
 
@@ -61,6 +62,52 @@ def test_a_reset_from_home_assistant_shows_at_once() -> None:
     assert out == {"IEM1": 0, "IEM1_money": 0, "IEM2": 3845.51}
     assert guard.apply({"IEM1": 49.16})["IEM1"] == 49.16, "the reset was taken once"
     assert guard.apply({"IEM1": 0})["IEM1"] == 49.16
+
+
+def _reset_out_of_reach(monkeypatch: pytest.MonkeyPatch, seconds: float, **reading: float) -> tuple[MeterGuard, dict]:
+    """Counter A reset at 1.6 kWh, and the first reply that many seconds later."""
+    clock = [1000.0]
+    monkeypatch.setattr(meter_guard.time, "monotonic", lambda: clock[0])
+    guard = MeterGuard()
+    guard.apply({"IEM1": 1.6, "IEM1_money": 7.0, "IEM2": 50.0})
+    guard.expect_reset("rstEM1")
+    clock[0] += seconds
+    return guard, guard.apply({"IEM1": 1.8, "IEM1_money": 7.8, "IEM2": 51.8} | reading)
+
+
+@pytest.mark.parametrize("seconds", [30, 1800])
+def test_a_reset_the_counter_has_outgrown_is_told_by_the_other_counter(
+    monkeypatch: pytest.MonkeyPatch, seconds: float
+) -> None:
+    guard, out = _reset_out_of_reach(monkeypatch, seconds)
+    assert out == {"IEM1": 0, "IEM1_money": 0, "IEM2": 51.8}
+    assert guard.held == {"IEM1", "IEM1_money"}, "a zero that is not what the charger tells now"
+    assert guard.reset_at("IEM1") and guard.reset_at("IEM1_money") and not guard.reset_at("IEM2")
+    reading = {"IEM1": 1.81, "IEM1_money": 7.85, "IEM2": 51.81}
+    assert guard.apply(reading) == reading
+    assert guard.held == frozenset()
+
+
+@pytest.mark.parametrize(("energy", "shown"), [(1.5, 0), (1.2, 1.2), (0.3, 0.3)])
+def test_a_drop_the_statistics_would_not_take_for_a_reset_is_shown_as_zero(
+    monkeypatch: pytest.MonkeyPatch, energy: float, shown: float
+) -> None:
+    guard, out = _reset_out_of_reach(monkeypatch, 1800, IEM1=energy)
+    assert out["IEM1"] == shown
+    assert guard.apply({"IEM1": energy, "IEM2": 51.8})["IEM1"] == energy
+    assert guard.reset_at("IEM1")
+
+
+@pytest.mark.parametrize("reading", [{"IEM2": 50.2}, {"IEM2": 50.31}, {"IEM2": 0}, {"IEM2": None}])
+def test_a_reset_the_charger_ignored_leaves_the_counter(
+    monkeypatch: pytest.MonkeyPatch, reading: dict
+) -> None:
+    """Both counters grew by the same, give or take their rounding, or the other tells nothing."""
+    guard, out = _reset_out_of_reach(monkeypatch, 1800, **reading)
+    assert (out["IEM1"], out["IEM1_money"]) == (1.8, 7.8)
+    assert guard.held <= {"IEM2"} and guard.reset_at("IEM1") is None
+    guard.apply({"IEM1": 1.8, "IEM1_money": 7.8, "IEM2": 60.0})
+    assert guard.reset_at("IEM1") is None, "the reset was asked about once"
 
 
 @pytest.mark.parametrize("value", [None, "x", True, float("nan"), float("inf")])
@@ -127,6 +174,24 @@ def test_the_moment_of_a_reset_comes_back_from_storage_unchanged() -> None:
     assert guard.reset_at("IEM1_money") is not None
     assert restored.reset_at("IEM1_money") == guard.reset_at("IEM1_money")
     assert restored.baseline() == {"IEM1_money": 2.5}
+
+
+def test_a_reset_not_read_yet_outlives_a_restart(monkeypatch: pytest.MonkeyPatch) -> None:
+    guard = MeterGuard()
+    guard.apply({"IEM1": 1.6, "IEM2": 50.0})
+    guard.expect_reset("rstEM1")
+    for ends_at, shown in ((51.8, 0), (50.2, 1.8)):
+        restored = MeterGuard()
+        restored.seed(guard.record())
+        assert restored.apply({"IEM1": 1.8, "IEM2": ends_at})["IEM1"] == shown
+        assert "awaited" not in restored.record(), "asked about once"
+
+
+@pytest.mark.parametrize("awaited", [None, 5, "IEM1", ["totalEnergy", 7, None], {"IEM1": 1}, ["IEM1_money"]])
+def test_an_unusable_awaited_reset_from_storage_is_ignored(awaited: Any) -> None:
+    guard = MeterGuard()
+    guard.seed({"IEM1": 1.6, "IEM2": 50.0, "awaited": awaited})
+    assert guard.record() == {"IEM1": 1.6, "IEM2": 50.0}
 
 
 def test_a_drop_the_sensors_do_not_show_is_no_reset() -> None:

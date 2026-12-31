@@ -790,6 +790,17 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         self._meter_saved, self._meter_saved_at = record, time.monotonic()
         return True
 
+    def _expect_meter_reset(self, command: str) -> None:
+        """Await a counter's reset, also over a restart of Home Assistant while
+        the charger is out of reach: one write per press of the button."""
+        if not self._meter_guard.expect_reset(command):
+            return
+        store = self._meter_store
+        if store is not None and not self._shutting_down:
+            record = self._meter_guard.record()
+            self._meter_saved, self._meter_saved_at = record, time.monotonic()
+            store.async_delay_save(lambda: record, 1)
+
     def _save_meter_baseline(self) -> None:
         """Save the accepted readings once they changed; between saves only
         after ``METER_SAVE_INTERVAL_SECONDS``, so a charge writes a file every
@@ -1190,7 +1201,7 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
             if self._command_manager.reply_lost and not self._shutting_down:
                 # Sent, no answer: the charger may have applied it. Read it back,
                 # and take a counter reset's first drop as the reset it may be.
-                self._meter_guard.expect_reset(command)
+                self._expect_meter_reset(command)
                 self._schedule_post_command_refresh()
         if success and not self._shutting_down:
             if command == RESTRICTED_MODE_KEY and value == 1 and self.is_legacy_firmware:
@@ -1206,7 +1217,7 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
                 self._legacy_min_voltage_write = object()
                 if self._legacy_min_voltage is not None:
                     self._legacy_min_voltage = value
-            self._meter_guard.expect_reset(command)
+            self._expect_meter_reset(command)
             self._schedule_post_command_refresh()
         return success
 

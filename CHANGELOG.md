@@ -5,6 +5,9 @@
 ### 🐛 Fixed
 
 - **Eveus 1.x and 2.x keep the battery estimate after Counter A resets.** The session reading is saved before reset and remains available if Home Assistant restarts while the charger is off.
+- **Statistics of Counters A and B no longer lose energy and cost after a reset.** It happened when the network went down right after the reset in Home Assistant.
+- **Battery level and Session Cost statistics no longer miss a new car after a Counter A reset.** It happened on Eveus 1.x and 2.x when Home Assistant crashed as the cars were swapped.
+- **REVE: the battery level no longer stays that of the last car after a quick swap.** It happened when the first car had charged for about a minute and one reply was missed.
 
 ## 4.35.1 - 2026-12-26
 

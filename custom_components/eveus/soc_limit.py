@@ -42,7 +42,7 @@ _SESSION_RESET_EPS_KWH = 0.5
 # Checked only across a gap (Home Assistant down, the charger offline), not
 # between regular polls, and only on REVE: whether a classic charger's clock,
 # or REVE's in a pause the car makes, runs on is not known.
-_CLOCK_CHECK_GAP_S = 300.0
+CLOCK_CHECK_GAP_S = 300.0
 _CLOCK_SLACK_S = 120.0
 _CLOCK_SLACK_RATIO = 0.05
 # In our own Stop the clock is known to run evenly, so a long outage excuses less:
@@ -62,7 +62,7 @@ MASTER_SETTLE_SECONDS: Final = 16.0
 
 def session_clock_fell_behind(
     clock: float | None, previous: float | None, elapsed: float,
-    *, gap: float = _CLOCK_CHECK_GAP_S, slack: float = _CLOCK_SLACK_S,
+    *, gap: float = CLOCK_CHECK_GAP_S, slack: float = _CLOCK_SLACK_S,
     ratio: float = _CLOCK_SLACK_RATIO,
 ) -> bool:
     """Whether a measured REVE session clock fell behind across a polling gap."""
@@ -72,8 +72,9 @@ def session_clock_fell_behind(
     return clock - previous < elapsed - slack
 
 
-def session_clock_fell_behind_in_stop(clock: float, previous: float, elapsed: float) -> bool:
-    """The same after a reading in a Stop: REVE's clock is known to run on there."""
+def running_clock_fell_behind(clock: float | None, previous: float | None, elapsed: float) -> bool:
+    """The same where REVE's clock is known to run on: in a Stop, and in a charge
+    (live 2026-12-31: nine hours of charging and waiting, to the second)."""
     return session_clock_fell_behind(
         clock, previous, elapsed, gap=0.0, slack=_RESTORED_SLACK_S, ratio=_STOP_SLACK_RATIO
     )
@@ -618,13 +619,13 @@ class SocLimitController:
             return False
         if self._session_time_monotonic is not None:
             elapsed = time.monotonic() - self._session_time_monotonic
-            if self._pending_session_time < _CLOCK_CHECK_GAP_S and (
+            if self._pending_session_time < CLOCK_CHECK_GAP_S and (
                 self._sampled_in_stop or self._pending is not None
             ):
                 # A charge stopped in its first minutes has a clock so low that
                 # after a power cut the new one is past it at the next poll. In
                 # our Stop the clock is known to run on, so one poll tells.
-                return session_clock_fell_behind_in_stop(
+                return running_clock_fell_behind(
                     session_time, self._pending_session_time, elapsed
                 )
         elif self._session_time_at is not None:
