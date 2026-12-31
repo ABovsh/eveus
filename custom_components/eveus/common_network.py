@@ -799,7 +799,7 @@ class EveusUpdater(DataUpdateCoordinator[dict[str, Any]]):
         if store is not None and not self._shutting_down:
             record = self._meter_guard.record()
             self._meter_saved, self._meter_saved_at = record, time.monotonic()
-            store.async_delay_save(lambda: record, 1)
+            store.async_delay_save(lambda: record, 0)
 
     def _save_meter_baseline(self) -> None:
         """Save the accepted readings once they changed; between saves only

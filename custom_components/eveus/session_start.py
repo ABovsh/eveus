@@ -19,6 +19,8 @@ from typing import Any, Final
 _METERS_APART_KWH: Final = 0.12
 # Readings closer than this leave no room for a session nobody saw.
 _READINGS_GAP_SECONDS: Final = 90
+# Nor does this leave room for another car to take as much as the last one had.
+_ANOTHER_CAR_SECONDS: Final = 300
 # A session older than the last reading, by more than the clocks can differ.
 _OLDER_SESSION_SECONDS: Final = 60
 
@@ -46,14 +48,18 @@ class SessionStart:
         self._seen: float | None = None
         # The same as a Unix time, which a restart of Home Assistant keeps.
         self.noted_at: float | None = None
+        # What the session had taken by then (kWh).
+        self.energy: float | None = None
 
     @property
     def restored(self) -> bool:
         """Whether nothing was read yet since a restart of Home Assistant."""
         return self.counter is not None and self._seen is None
 
-    def restore(self, counter: float | None, noted_at: float | None = None) -> None:
-        self.counter, self._seen, self.noted_at = counter, None, noted_at
+    def restore(
+        self, counter: float | None, noted_at: float | None = None, energy: float | None = None
+    ) -> None:
+        self.counter, self._seen, self.noted_at, self.energy = counter, None, noted_at, energy
 
     def forget(self) -> None:
         self.restore(None)
@@ -62,7 +68,25 @@ class SessionStart:
         """Keep a reading of the running session."""
         if counter is not None:
             self.counter, self._seen = counter - energy, time.monotonic()
-            self.noted_at = time.time()
+            self.noted_at, self.energy = time.time(), energy
+
+    def continues(self, counter: float | None, energy: float | None) -> bool:
+        """Whether counter A shows that this is the session noted last.
+
+        Then a clock that seems to lag tells nothing: the server's clock was
+        corrected, or Home Assistant was slow to handle a reading. The next
+        session begins higher by all this one took, so one that had hardly
+        begun cannot be told from it. Nor can one that began at 0: a counter
+        reset at every plug-in shows that for each car, so then only a short
+        gap tells.
+        """
+        short = self._seen is not None and time.monotonic() - self._seen <= _ANOTHER_CAR_SECONDS
+        return (
+            None not in (counter, energy, self.counter, self.energy)
+            and self.energy > 2 * _METERS_APART_KWH and energy >= self.energy
+            and abs(counter - energy - self.counter) <= _METERS_APART_KWH
+            and (short or abs(self.counter) > _METERS_APART_KWH)
+        )
 
     def began_after(self, clock: float) -> float | None:
         """Seconds from the last reading noted to the start of a session whose

@@ -8,6 +8,7 @@
 - **Statistics of Counters A and B no longer lose energy and cost after a reset.** It happened when the network went down right after the reset in Home Assistant.
 - **Battery level and Session Cost statistics no longer miss a new car after a Counter A reset.** It happened on Eveus 1.x and 2.x when Home Assistant crashed as the cars were swapped.
 - **REVE: the battery level no longer stays that of the last car after a quick swap.** It happened when the first car had charged for about a minute and one reply was missed.
+- **REVE: a corrected server clock no longer changes the battery level or repeats Session Cost in statistics.** It happened when the clock jumped forward by more than five minutes during a charge.
 
 ## 4.35.1 - 2026-12-26
 

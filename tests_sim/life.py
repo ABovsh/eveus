@@ -628,6 +628,7 @@ class Life:
     async def do_clock(self, seconds: float) -> None:
         """The clock of the server is corrected."""
         self.clock.start += seconds
+        self.clock_ahead, self.clock_set_at = seconds, self.clock.monotonic()
 
     async def do_car_sensor(self, works: bool) -> None:
         """The car's own sensor goes away, as cars that fall asleep do."""
@@ -1012,6 +1013,25 @@ class Life:
             await self.run(0.2)
         self.say("a poll is under way")
 
+    async def do_freeze(self, seconds: float) -> None:
+        """Home Assistant hangs with a reply in hand, before the sensors see it."""
+        if self.world.hass is None or not self.world.loaded:
+            return
+        coordinator = self.world.entry.runtime_data.updater
+        publish = coordinator.async_update_listeners
+
+        def late() -> None:
+            del coordinator.async_update_listeners
+            self.clock.offset += seconds
+            publish()
+
+        coordinator.async_update_listeners = late
+        end = self.clock.monotonic() + 90
+        while "async_update_listeners" in vars(coordinator) and self.clock.monotonic() < end:
+            await self.run(1)
+        if vars(coordinator).pop("async_update_listeners", None) is None:
+            self.say("Home Assistant froze", seconds)
+
     async def do_before_poll(self) -> None:
         """Wait until Home Assistant is about to ask, judging by its last two polls.
 
@@ -1107,8 +1127,38 @@ class Life:
         self.down_at, self.crashed = self.clock.monotonic(), crash
         await self.world.stop(crash=crash)
 
+    clock_ahead, clock_set_at = 0.0, float("-inf")
+
+    def watch_corrected_clock(self) -> None:
+        """Accept the one correction that looks like another car.
+
+        Over a restart only the server's clock tells how long ago the last saved
+        reading was. Counter A tells the same charge from the next, unless it was
+        reset in it or the charge had hardly begun.
+        """
+        unsaved = SAVED if self.crashed else 60
+        if self.clock_ahead <= 120 or self.clock_set_at < self.down_at - unsaved or not self.charger.plugged:
+            return
+        taken = self.charger.energy * (1 - unsaved / max(self.charger.seconds, unsaved))
+        if taken < 0.3 or self.last_reset > self.plugged_at:
+            self.soc_known = False
+            self.mode_unknown = self.record_hidden = True
+            self.unseen_cost += self.charger.cost
+
+    def watch_lost_start(self) -> None:
+        """Accept REVE's estimate without what a cut session took, unsaved in a crash.
+
+        Counter A gives that energy back, unless it was reset in the same minutes.
+        """
+        if self.charger.family == "reve" and self.crashed and (
+            min(self.last_reset, self.power_cut_at) > max(self.plugged_at, self.down_at - SAVED)
+        ):
+            self.soc_known = False
+
     async def do_ha_up(self) -> None:
         if self.world.hass is None:
+            self.watch_corrected_clock()
+            self.watch_lost_start()
             # It never comes back in less: by then the charger shows the last command.
             await self.run(max(0.0, RESTART - (self.clock.monotonic() - self.down_at)))
             self.note_trouble("Home Assistant starts")

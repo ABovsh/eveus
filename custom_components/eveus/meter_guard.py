@@ -182,9 +182,14 @@ class MeterGuard:
         self._resets.update(dict.fromkeys(meters, deadline))
         return bool(meters)
 
-    def _reset_unseen(self, key: str, payload: Mapping[str, Any], before: Mapping[str, float]) -> bool:
-        """Whether the counter grew less than its twin since the last reading."""
+    def _reset_unseen(
+        self, key: str, payload: Mapping[str, Any], before: Mapping[str, float], awaited: set[str]
+    ) -> bool:
+        """Whether the counter grew less than its twin since the last reading,
+        or than the lifetime meter when both were reset."""
         counter, twin = _COUNTER_OF.get(key, key), _TWIN[key]
+        if twin in awaited:
+            twin = "totalEnergy"
         now = [_number(payload.get(name), _METER_MAXIMUMS[name]) for name in (counter, twin)]
         if None in now or counter not in before or twin not in before:
             return False
@@ -195,7 +200,7 @@ class MeterGuard:
         """The payload with every unconfirmed meter drop held back."""
         out = dict(payload)
         now = time.monotonic() if self._resets else 0.0
-        before = self.baseline()
+        before, awaited = self.baseline(), set(self._resets)
         self._zeroed.clear()
         for key, maximum in _METER_MAXIMUMS.items():
             deadline = self._resets.get(key)
@@ -205,7 +210,7 @@ class MeterGuard:
                 continue
             last = self._accepted.get(key)
             # A bare 0 can be a charger that is still starting: it has to repeat.
-            unseen = deadline is not None and value > 0 and self._reset_unseen(key, payload, before)
+            unseen = deadline is not None and value > 0 and self._reset_unseen(key, payload, before, awaited)
             if deadline is not None and now >= deadline:
                 # The first reading after the deadline still tells a reset the
                 # charger was out of reach for, by its twin.

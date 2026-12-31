@@ -867,7 +867,9 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         # reading proves a plug-in nobody saw (the charger was switched off).
         self._cycle_session_time: int | None = None
         self._cycle_session_time_at: float | None = None
-        # The car was charging at that reading, taken since the last restart.
+        # The same moment on a clock nobody corrects; None for a reading from
+        # before a restart. And whether the car was charging then.
+        self._clock_read_at: float | None = None
         self._clock_in_charge = False
         # The session energy last measured in this plug-in cycle, and whether
         # the clock started over since: a charger restart with the car still
@@ -989,7 +991,7 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
             self._car_was_out = data.get("car_was_out") is True
             self._session_start.restore(
                 stored_start(data.get("session_start")),
-                stored_nonnegative_number(data.get("noted_at")),
+                stored_nonnegative_number(data.get("noted_at")), self._cycle_session_energy,
             )
         # Setup polls before entities restore. Reconcile that snapshot too:
         # an observed unplug ends the restored cycle, and an active unseeded
@@ -1170,26 +1172,34 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         last = self._cycle_session_time
         last_at = self._cycle_session_time_at
         is_reve = getattr(self._updater, "firmware_family", None) == FAMILY_REVE
-        observed_at = time.time() if is_reve else None
+        observed_at, read_at = time.time() if is_reve else None, time.monotonic()
+        elapsed = None
+        if observed_at is not None and last_at is not None:
+            # The server's clock can be corrected in a charge: it counts only
+            # over a restart, when there is no other.
+            elapsed = observed_at - last_at if self._clock_read_at is None else read_at - self._clock_read_at
         in_charge = self._updater.snapshot.known_state == DEVICE_STATE_CHARGING
         steady, self._clock_in_charge = self._clock_in_charge and in_charge, in_charge
         if last is not None and clock < last:
             self._clock_restarted = True
             self._forget_seed()
         elif (
-            observed_at is not None and last_at is not None
+            elapsed is not None
             and (
-                session_clock_fell_behind(clock, last, observed_at - last_at)
+                session_clock_fell_behind(clock, last, elapsed)
                 # Another car within seconds, and a missed reply: its clock is
                 # already past the last one. Between two readings of a charge
                 # so close together the clock has no reason to stand still.
-                or steady and observed_at - last_at <= CLOCK_CHECK_GAP_S
-                and running_clock_fell_behind(clock, last, observed_at - last_at)
+                or steady and elapsed <= CLOCK_CHECK_GAP_S
+                and running_clock_fell_behind(clock, last, elapsed)
+            )
+            and not self._session_start.continues(
+                counter_a(self._updater), self._updater.snapshot.session_energy_kwh
             )
         ):
             self._forget_seed()
         self._cycle_session_time = clock
-        self._cycle_session_time_at = observed_at
+        self._cycle_session_time_at, self._clock_read_at = observed_at, read_at
 
     def _note_session_energy(self) -> None:
         """Carry the SOC estimate over a charger restart, then note the meter.

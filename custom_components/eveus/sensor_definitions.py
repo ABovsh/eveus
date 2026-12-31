@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import math
+import time
 from typing import Any, Callable, Dict, Final, Optional
 from datetime import datetime
 from functools import lru_cache
@@ -157,6 +158,9 @@ class OptimizedEveusSensor(EveusSensorBase):
         self._meter_context = None
         self._meter_clock = None
         self._meter_clock_at: float | None = None
+        # The same moment on a clock nobody corrects; None before the first
+        # reading since a restart.
+        self._meter_clock_read_at: float | None = None
         self._session_start = SessionStart()
         self._meter_bucket = None
         self._publication_override = False
@@ -225,16 +229,25 @@ class OptimizedEveusSensor(EveusSensorBase):
         ):
             # A cached /main clock must not replace the measured observation.
             return False
-        previous, previous_at = self._meter_clock, self._meter_clock_at
+        previous, previous_at, read_at = self._meter_clock, self._meter_clock_at, self._meter_clock_read_at
+        elapsed = 0.0
+        if previous_at is not None:
+            # The server's clock can be corrected in a charge: it counts only
+            # over a restart, when there is no other.
+            elapsed = now - previous_at if read_at is None else time.monotonic() - read_at
         clock_running = reve_cost and self._updater.snapshot.plugged_in is True
         if remember:
             self._meter_clock = clock
             self._meter_clock_at = now if clock_running else None
+            self._meter_clock_read_at = time.monotonic()
         restarted = (
             (clock is not None and previous is not None and clock < previous)
             or (
                 remember and clock_running and previous_at is not None
-                and session_clock_fell_behind(clock, previous, now - previous_at)
+                and session_clock_fell_behind(clock, previous, elapsed)
+                and not self._session_start.continues(
+                    counter_a(self._updater), self._updater.snapshot.session_energy_kwh
+                )
             )
         )
         if self._spec.key == "session_cost" and remember:
@@ -460,6 +473,7 @@ class _CostWindowData(ExtraStoredData):
                 data["session_time_at"] = self.session_time_at
             if self.start.counter is not None:
                 data["session_start"] = self.start.counter
+                data["session_energy"] = self.start.energy
         return data
 
 
@@ -480,6 +494,8 @@ class MonetaryCostSensor(OptimizedEveusSensor):
         super().__init__(updater, spec, device_number)
         self._prev_cost_value: Optional[float] = None  # pragma: no mutate - unreachable: first _update_native_value always short-circuits on `_attr_last_reset is None` before reading this default
         self._attr_last_reset = None
+        # No cost read since a restart of Home Assistant yet.
+        self._cost_restored = False
         # The Session Cost window the config entry holds: its start, whether
         # counter A was known, and the last reset of that counter.
         self._window_saved: tuple[datetime | None, bool, str | None] | None = None
@@ -529,9 +545,13 @@ class MonetaryCostSensor(OptimizedEveusSensor):
                 self._attr_last_reset is None
                 or self._clock_restarted
                 or (self._prev_cost_value is not None and value < self._prev_cost_value)
-                or (self._prev_cost_value is None and self._unseen_meter_reset() is not None)
+                # The value kept over a crash can be so old that a counter reset
+                # since is past it. Later the last cost from before a reset is
+                # still to be published in its own window.
+                or (self._prev_cost_value is None or self._cost_restored)
+                and self._unseen_meter_reset() is not None
             )
-            self._clock_restarted = False
+            self._clock_restarted = self._cost_restored = False
             if window_restart:
                 opened = self._unseen_meter_reset() or dt_util.utcnow()
                 changed = changed or self._attr_last_reset != opened
@@ -602,6 +622,7 @@ class MonetaryCostSensor(OptimizedEveusSensor):
 
     async def _async_restore_state(self, state) -> None:
         """Restore the previous accumulation window across restarts."""
+        self._cost_restored = True
         await super()._async_restore_state(state)
         last_reset = state.attributes.get("last_reset")
         if last_reset is not None:
@@ -641,6 +662,7 @@ class MonetaryCostSensor(OptimizedEveusSensor):
             self._meter_clock_at = stored_nonnegative_number(data.get("session_time_at"))
             self._session_start.restore(
                 stored_start(data.get("session_start")), self._meter_clock_at,
+                stored_nonnegative_number(data.get("session_energy")),
             )
         value = data.get("value")
         if (

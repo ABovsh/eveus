@@ -43,8 +43,12 @@ class _FakeStore:
         return _FakeStore.loaded
 
     def async_delay_save(self, data_func: Any, delay: float = 0) -> None:
-        assert delay > 0, "a delayed save needs a delay"
-        self.saves.append(data_func())
+        record = data_func()
+        if "awaited" in record:
+            assert delay == 0, "a crash may follow the button at once"
+        else:
+            assert delay > 0, "a delayed save needs a delay"
+        self.saves.append(record)
 
     async def async_save(self, data: Any) -> None:
         self.saves.append(dict(data))
