@@ -1345,6 +1345,7 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         delivered = snapshot.session_energy_kwh
         if delivered is None:
             return f"the charger reported an unusable session energy ({snapshot.raw['sessionEnergy']!r})"
+        reading = external
         if external == self._untouched_soc:
             # The car last spoke before the charge began: the charger was out of
             # reach for the start of a scheduled charge while the car slept.
@@ -1364,6 +1365,10 @@ class EveusInitialSocNumber(EveusSocConfigNumber):
         # rebase only subtracts, so an anchor above 100 cannot occur -- and
         # re-checking it here would mask the cap's own upper bound from tests.
         if external < 0:
+            if self._untouched_soc is None:
+                # The start of this charge was missed, and more was delivered since
+                # than the car shows: it last spoke before the charge.
+                return reading
             return f"the rebased anchor {external:.1f}% is below 0%"
         return external
 

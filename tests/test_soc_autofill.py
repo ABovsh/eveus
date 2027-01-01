@@ -580,11 +580,23 @@ def test_an_incomplete_reply_at_the_seed_point_is_retried() -> None:
 
 def test_an_anchor_below_zero_is_rejected_not_clamped() -> None:
     """A nonsense rebase must leave the user's value alone, not read 0%."""
-    entity, updater, _ = _build(car_soc=1, seed=20, capacity=60, correction=0)
+    entity, updater, _ = _build(car_soc=55, seed=20, capacity=60, correction=0)
+    _poll(entity, updater, 3)
+    entity.hass = HelperHass({CAR_SOC: 1})
 
     _poll(entity, updater, 4, session_energy=10.0)
 
     assert entity.native_value == 20
+
+
+def test_a_reading_below_what_was_delivered_is_the_level_at_a_missed_start() -> None:
+    """Nobody saw the charge begin and the car sleeps: it last spoke before it."""
+    entity, updater, calc = _build(car_soc=30, seed=55, capacity=12, correction=0)
+
+    _poll(entity, updater, 4, session_energy=4.0)
+
+    assert entity.native_value == 30
+    assert calc.last_seed["seeded"] is True
 
 
 # ---------------------------------------------------------------------------

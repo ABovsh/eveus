@@ -10,11 +10,12 @@ from custom_components.eveus.common_base import BaseEveusEntity
 from custom_components.eveus.ev_sensors import CachedSOCCalculator
 from custom_components.eveus.soc_limit import SocLimitController
 from custom_components.eveus.switch import EveusSocLimitSwitch
-from conftest import EV_HELPERS, EveusTestUpdater
+from conftest import EV_HELPERS, EveusTestUpdater, HelperHass
 from custom_components.eveus.ev_sensors import EVSocKwhSensor, EVSocPercentSensor
 from test_ev_sensor_entities import push_helpers
 from types import SimpleNamespace  # noqa: E402
 from test_soc_autofill import (  # noqa: E402
+    CAR_SOC,
     _build as _build_initial_soc,
     _no_dispatcher,  # noqa: F401 - autouse fixture, applies by being imported here
     _poll as _poll_soc,
@@ -315,7 +316,9 @@ def test_a_repeating_seed_failure_reports_one_steady_reason() -> None:
     reads differently on every poll of a running session — a recorder row per
     poll for the rest of the cycle, on the entity whose attribute it is.
     """
-    entity, updater, calc = _build(car_soc=10, seed=20)
+    entity, updater, calc = _build(car_soc=55, seed=20)
+    _poll(entity, updater, 3)
+    entity.hass = HelperHass({CAR_SOC: 10})
 
     _poll(entity, updater, 4, session_energy=20.0)
     first = dict(calc.last_seed)
